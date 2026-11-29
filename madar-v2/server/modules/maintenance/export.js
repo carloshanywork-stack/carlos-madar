@@ -530,7 +530,7 @@ function addReasonDividerSlide(pptx, groupName, entries, pageNumber, pageCount, 
   return slide;
 }
 
-async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo, primary, secondary, pageNumber, pageCount) {
+async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo, primary, secondary, pageNumber, pageCount, database = defaultDatabase) {
   const slide = pptx.addSlide();
   slide.background = { color: 'FFFFFF' };
   slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 13.333, h: 1.18, line: { color: 'F3F7FB' }, fill: { color: 'F3F7FB' } });
@@ -555,7 +555,16 @@ async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo,
     : (Array.isArray(card.reason_names) && card.reason_names.length
       ? card.reason_names.map((name, index) => ({ id: Array.isArray(card.reason_ids) ? Number(card.reason_ids[index]) : null, name: String(name ?? '').trim() }))
       : (card.reason_name ? card.reason_name.split(/ • |، /).map((name) => ({ id: null, name: String(name ?? '').trim() })) : []));
-  const reasons = reasonEntries.filter((entry) => entry.name && entry.name !== 'غير محدد');
+  const activeReasons = database.prepare('SELECT id, name FROM maintenance_reasons WHERE active = 1').all();
+  const activeReasonIds = new Set(activeReasons.map((r) => Number(r.id)));
+  const activeReasonNames = new Set(activeReasons.map((r) => r.name.trim()));
+  const reasons = reasonEntries.filter((entry) => {
+    if (!entry.name || entry.name === 'غير محدد') return false;
+    if (entry.id !== null && entry.id !== undefined && !Number.isNaN(entry.id)) {
+      return activeReasonIds.has(entry.id);
+    }
+    return activeReasonNames.has(entry.name);
+  });
   const linesByReasonId = new Map(
     (card.maintenance_lines ?? []).map((line) => [Number(line.reasonId), line])
   );
@@ -692,8 +701,8 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
   if (!orders.length) throw new HttpError(400, 'لا توجد أوامر صيانة مؤرشفة ضمن الشهر المحدد.');
   let reasonName = null;
   if (reasonId !== null) {
-    reasonName = database.prepare('SELECT name FROM maintenance_reasons WHERE id = ?').get(reasonId)?.name;
-    if (!reasonName) throw new HttpError(404, 'Maintenance reason was not found.');
+    reasonName = database.prepare('SELECT name FROM maintenance_reasons WHERE id = ? AND active = 1').get(reasonId)?.name;
+    if (!reasonName) throw new HttpError(404, 'Active maintenance reason was not found.');
   }
   const normalizedArea = area?.toLocaleLowerCase('ar-EG') ?? null;
   const cardCandidates = orders.flatMap((order) => order.cards.map((card) => ({ order, card })));
@@ -922,6 +931,7 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
           hexColor(order.client?.secondary_color, '24A6A0'),
           pageNumber,
           pageCount,
+          database,
         );
         processedCards += 1;
       }

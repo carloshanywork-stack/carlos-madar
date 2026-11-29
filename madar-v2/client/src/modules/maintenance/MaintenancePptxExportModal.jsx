@@ -36,7 +36,7 @@ export default function MaintenancePptxExportModal({
   const { data: inProgressOrders, loading: inProgressLoading } = useApi('/api/maintenance/orders?status=in_progress', { enabled: open });
   const { data: reviewOrders, loading: reviewLoading } = useApi('/api/maintenance/orders?status=review', { enabled: open });
   const { data: archivedOrders, loading: archivedLoading } = useApi(`/api/maintenance/orders?status=archived${archiveMonthFilter ? `&month=${encodeURIComponent(archiveMonthFilter)}` : ''}`, { enabled: open });
-  const { data: reasons, loading: reasonsLoading, error: reasonsError } = useApi('/api/maintenance/reasons?includeInactive=true', { enabled: open });
+  const { data: reasons, loading: reasonsLoading, error: reasonsError } = useApi('/api/maintenance/reasons', { enabled: open });
   const [scope, setScope] = useState(defaultScope);
   const [selectedOrderIds, setSelectedOrderIds] = useState([]);
   const [reasonId, setReasonId] = useState('');
@@ -227,7 +227,7 @@ export default function MaintenancePptxExportModal({
         <div className="madar-export-filter-grid">
           <Select label="تصنيف وتصفية الأعطال" value={reasonId} disabled={reasonsLoading} onChange={(event) => setReasonId(event.target.value)}>
             <option value="">جميع الأعطال والأعمال (شامل)</option>
-            {(reasons ?? []).map((reason) => <option key={reason.id} value={reason.id}>{reason.name}{reason.active ? '' : ' (معطّل)'}</option>)}
+            {(reasons ?? []).filter((r) => r.active !== 0 && r.active !== false).map((reason) => <option key={reason.id} value={reason.id}>{reason.name}</option>)}
           </Select>
           <Select label="تصفية المنطقة" value={area} onChange={(event) => setArea(event.target.value)}>
             <option value="">كل المناطق</option>

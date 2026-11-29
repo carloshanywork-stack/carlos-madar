@@ -131,7 +131,7 @@ export function getMaintenanceAnalysisRecords(input = {}, database = defaultDb) 
     FROM maintenance_cards card
     JOIN maintenance_orders order_record ON order_record.id = card.order_id
     JOIN machines machine ON machine.id = card.machine_id
-    LEFT JOIN maintenance_reasons reason ON reason.id = card.reason_id
+    LEFT JOIN maintenance_reasons reason ON reason.id = card.reason_id AND reason.active = 1
     WHERE ${conditions.join(' AND ')}
     ORDER BY machine.area COLLATE NOCASE, machine.code COLLATE NOCASE,
       ${SERVICE_DATE} DESC, order_record.id DESC, card.id
@@ -145,6 +145,7 @@ export function getMaintenanceAnalysisRecords(input = {}, database = defaultDb) 
         action_meaning_snapshot, quantity, unit_snapshot, quantity_provenance
       FROM maintenance_card_lines
       WHERE card_id IN (${cardIds.map(() => '?').join(',')})
+        AND (reason_id IS NULL OR reason_id IN (SELECT id FROM maintenance_reasons WHERE active = 1))
       ORDER BY card_id, id
     `).all(...cardIds);
     for (const line of lines) {

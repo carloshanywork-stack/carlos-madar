@@ -55,7 +55,7 @@ export default function MaintenanceAreaAnalysis({ month = '' }) {
         <Input label="إلى تاريخ الخدمة" type="date" disabled={Boolean(month)} value={to} onChange={(event) => setTo(event.target.value)} />
         <Select label="سبب العطل" value={reasonId} onChange={(event) => setReasonId(event.target.value)}>
           <option value="">كل الأسباب</option>
-          {(reasons ?? []).map((reason) => <option key={reason.id} value={reason.id}>{reason.name}</option>)}
+          {(reasons ?? []).filter((r) => r.active !== 0 && r.active !== false).map((reason) => <option key={reason.id} value={reason.id}>{reason.name}</option>)}
         </Select>
       </div>
 

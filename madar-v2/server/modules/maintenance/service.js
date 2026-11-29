@@ -3448,6 +3448,7 @@ export function getMaintenanceOrder(orderId, database = db) {
   const structuredLinesByCard = new Map();
   const structuredLines = database.prepare(`SELECT * FROM maintenance_card_lines
     WHERE card_id IN (SELECT id FROM maintenance_cards WHERE order_id = ? AND deleted_at IS NULL)
+      AND (reason_id IS NULL OR reason_id IN (SELECT id FROM maintenance_reasons WHERE active = 1))
     ORDER BY card_id, id`).all(order.id);
   for (const line of structuredLines) {
     const cardId = Number(line.card_id);
@@ -3465,7 +3466,7 @@ export function getMaintenanceOrder(orderId, database = db) {
     WHERE assigned.order_id = ?
     ORDER BY employee.name COLLATE NOCASE, employee.id
   `).all(order.id);
-  const allReasons = database.prepare('SELECT id, name FROM maintenance_reasons').all();
+  const allReasons = database.prepare('SELECT id, name FROM maintenance_reasons WHERE active = 1').all();
   const reasonMap = new Map(allReasons.map((r) => [r.id, r.name]));
   const repPhotosByCard = new Map();
   const repPhotoRows = database.prepare(`
@@ -3492,7 +3493,7 @@ export function getMaintenanceOrder(orderId, database = db) {
       machine.longitude AS machine_longitude, machine.is_location_locked AS machine_location_locked
     FROM maintenance_cards card
     JOIN machines machine ON machine.id = card.machine_id
-    LEFT JOIN maintenance_reasons reason ON reason.id = card.reason_id
+    LEFT JOIN maintenance_reasons reason ON reason.id = card.reason_id AND reason.active = 1
     WHERE card.order_id = ? AND card.deleted_at IS NULL
     ORDER BY card.id
   `).all(order.id);

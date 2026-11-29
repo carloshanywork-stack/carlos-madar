@@ -679,11 +679,13 @@ export function buildApprovedVisitsWorkbook(dayInput, database = defaultDatabase
   visits.sort((left, right) => arabicOrder.compare(left.region_name ?? '', right.region_name ?? '')
     || arabicOrder.compare(left.machine_name ?? left.machine_code, right.machine_name ?? right.machine_code)
     || arabicOrder.compare(left.machine_code, right.machine_code));
-  const reasons = database.prepare('SELECT id, name FROM maintenance_reasons').all();
+  const reasons = database.prepare('SELECT id, name FROM maintenance_reasons WHERE active = 1').all();
   const reasonsById = new Map(reasons.map((reason) => [Number(reason.id), reason.name]));
   const visitLines = visits.length ? database.prepare(`
-    SELECT visit_id, reason_label_snapshot, quantity, unit_snapshot
-    FROM rep_visit_lines WHERE visit_id IN (${visits.map(() => '?').join(',')})
+    SELECT line.visit_id, line.reason_label_snapshot, line.quantity, line.unit_snapshot
+    FROM rep_visit_lines line
+    JOIN maintenance_reasons reason ON reason.id = line.reason_id AND reason.active = 1
+    WHERE line.visit_id IN (${visits.map(() => '?').join(',')})
   `).all(...visits.map((v) => v.id)) : [];
   const linesByVisit = new Map();
   for (const line of visitLines) {
