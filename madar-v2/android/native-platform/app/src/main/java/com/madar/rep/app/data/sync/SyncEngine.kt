@@ -205,6 +205,55 @@ class SyncEngine(
             }
         }
 
+        if (!needsLogin) {
+            var afterVisitUuid = ""
+            while (!needsLogin) {
+                val pendingReviews = database.visits().pendingReviewForOwner(session.ownerScopeId, afterVisitUuid)
+                if (pendingReviews.isEmpty()) break
+                var stopReviewReconciliation = false
+                for (visit in pendingReviews) {
+                    afterVisitUuid = visit.visitUuid
+                    val response = try {
+                        api.getVisitReviewStatus(session.token, visit.visitUuid)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: MadarError.SessionExpired) {
+                        onSessionExpired()
+                        needsLogin = true
+                        break
+                    } catch (error: MadarError.Network) {
+                        stopReviewReconciliation = true
+                        break
+                    } catch (error: MadarError.Server) {
+                        stopReviewReconciliation = true
+                        break
+                    } catch (error: MadarError) {
+                        if (error !is MadarError.Protocol && error !is MadarError.Validation) throw error
+                        null
+                    } catch (_: Exception) {
+                        stopReviewReconciliation = true
+                        break
+                    }
+                    if (response == null) continue
+                    if (!response.success || response.visitUuid != visit.visitUuid) continue
+                    val state = when (response.status) {
+                        "approved" -> VisitState.APPROVED
+                        "reshoot_requested" -> VisitState.RESHOOT
+                        else -> continue
+                    }
+                    database.visits().applyReviewStatus(
+                        ownerScopeId = session.ownerScopeId,
+                        visitUuid = visit.visitUuid,
+                        newState = state,
+                        serverStatus = response.status,
+                        reviewNote = response.reviewNote,
+                        now = System.currentTimeMillis(),
+                    )
+                }
+                if (needsLogin || stopReviewReconciliation || pendingReviews.size < 20) break
+            }
+        }
+
         val remaining = database.visits().countPending(session.ownerScopeId) +
             database.machineActions().countPending(session.ownerScopeId) +
             database.attendanceActions().dueForSync(session.ownerScopeId, Long.MAX_VALUE).size +
@@ -325,7 +374,12 @@ class SyncEngine(
         }
         if (result.httpStatus >= 500) {
             diagnostics.record(session.ownerScopeId, DiagnosticOperation.VISIT_SYNC, DiagnosticFailure.SERVER, result.httpStatus)
-        } else if (result.httpStatus in 200..299 && result.success == null && result.status.isNullOrBlank()) {
+        } else if (result.httpStatus in 200..299 &&
+            result.status.equals("processing", ignoreCase = true)) {
+            // Processing is a valid interim acknowledgement and remains retryable.
+        } else if (result.httpStatus in 200..299 &&
+            (result.success != true || result.status !in setOf("approved", "pending_review", "reshoot_requested") ||
+                result.visitUuid != visit.visitUuid)) {
             diagnostics.record(session.ownerScopeId, DiagnosticOperation.VISIT_SYNC, DiagnosticFailure.PROTOCOL)
             scheduleRetry(visit, "لم يصل إقرار صالح للزيارة.", visit.attempts + 1, now)
             return SyncSignal.RETRY
@@ -342,10 +396,12 @@ class SyncEngine(
                     result.reasonCodes.mapNotNull(::reviewReasonLabel).distinct().joinToString(" ")
                         .ifBlank { null }
                 } else null
-                database.visits().updateSyncState(
-                    visit.visitUuid, state, reviewMessage, visit.attempts + 1, 0, serverStatus, now
-                )
-                database.photos().markUploaded(visit.visitUuid)
+                database.withTransaction {
+                    database.visits().updateSyncState(
+                        visit.visitUuid, state, reviewMessage, visit.attempts + 1, 0, serverStatus, now
+                    )
+                    database.photos().markUploaded(visit.visitUuid)
+                }
                 SyncSignal.ACK
             }
             SyncSignal.PROCESSING -> {

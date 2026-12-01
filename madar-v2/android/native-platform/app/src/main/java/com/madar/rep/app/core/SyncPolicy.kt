@@ -24,7 +24,13 @@ object SyncPolicy {
         }
         if (httpStatus == 202 || status.equals("processing", true)) return SyncSignal.PROCESSING
         if (httpStatus in 200..299) {
-            return if (success == false) SyncSignal.NEEDS_REVIEW else SyncSignal.ACK
+            return if (success == true && status in setOf("approved", "pending_review", "reshoot_requested")) {
+                SyncSignal.ACK
+            } else if (success == false) {
+                SyncSignal.NEEDS_REVIEW
+            } else {
+                SyncSignal.RETRY
+            }
         }
         if (httpStatus == 409) {
             val isTransientConflict = message?.contains("wait", ignoreCase = true) == true ||

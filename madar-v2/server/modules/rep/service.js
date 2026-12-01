@@ -620,7 +620,7 @@ function visitResult(row, database = db, { idempotent = false, processing = fals
   }));
   return {
     success: true,
-    status: reviewStatus === 'approved' ? 'approved' : reviewStatus === 'reshoot' ? 'reshoot_requested' : 'pending_review',
+    status: repFacingReviewStatus(reviewStatus),
     visitUuid: row.visit_uuid,
     cardId: Number(row.card_id),
     workOrderId: Number(row.order_id),
@@ -631,6 +631,41 @@ function visitResult(row, database = db, { idempotent = false, processing = fals
     afterPhotoCount: counts.after ?? 0,
     maintenanceLines,
     idempotent,
+  };
+}
+
+function repFacingReviewStatus(reviewStatus) {
+  return reviewStatus === 'approved' ? 'approved' : reviewStatus === 'reshoot' ? 'reshoot_requested' : 'pending_review';
+}
+
+/**
+ * Review decision for one uploaded visit, scoped to the authenticated representative.
+ * A visit belonging to another representative is indistinguishable from a missing one.
+ */
+export function getRepVisitReviewStatus(rep, visitUuidInput, database = db) {
+  if (rep?.role !== 'rep') throw new HttpError(403, 'Field representative access is required.');
+  const visitUuid = String(visitUuidInput ?? '').trim().toLowerCase();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(visitUuid)) {
+    throw new HttpError(404, 'Visit was not found.');
+  }
+  const row = database.prepare(`
+    SELECT visit.visit_uuid, visit.status AS visit_status,
+      review.status AS review_status, review.review_source,
+      review.review_note, review.reviewed_at
+    FROM rep_visits visit
+    LEFT JOIN rep_visit_reviews review ON review.visit_id = visit.id
+    WHERE visit.visit_uuid = ? AND visit.rep_user_id = ?
+  `).get(visitUuid, rep.id);
+  if (!row) throw new HttpError(404, 'Visit was not found.');
+  return {
+    success: true,
+    visitUuid: row.visit_uuid,
+    status: row.visit_status === 'receiving' ? 'processing'
+      : row.visit_status === 'failed' ? 'failed'
+      : repFacingReviewStatus(row.review_status),
+    reviewSource: row.review_status ? (row.review_source ?? 'supervisor') : null,
+    reviewNote: row.review_note ?? null,
+    reviewedAt: row.reviewed_at ?? null,
   };
 }
 

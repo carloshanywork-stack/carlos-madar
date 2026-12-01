@@ -54,6 +54,19 @@ interface VisitDao {
     )
     suspend fun dueForSync(repId: Long, now: Long, limit: Int = 10): List<VisitEntity>
 
+    @Query("SELECT * FROM visits WHERE ownerRepId = :ownerScopeId AND state = 'pending_review' AND visitUuid > :afterVisitUuid ORDER BY visitUuid LIMIT :limit")
+    suspend fun pendingReviewForOwner(ownerScopeId: Long, afterVisitUuid: String, limit: Int = 20): List<VisitEntity>
+
+    @Query("UPDATE visits SET state = :newState, serverStatus = :serverStatus, lastError = :reviewNote, updatedAt = :now WHERE ownerRepId = :ownerScopeId AND visitUuid = :visitUuid AND state = 'pending_review'")
+    suspend fun applyReviewStatus(
+        ownerScopeId: Long,
+        visitUuid: String,
+        newState: String,
+        serverStatus: String,
+        reviewNote: String?,
+        now: Long,
+    ): Int
+
     @Query("SELECT COUNT(*) FROM visits WHERE ownerRepId = :repId AND state IN ('queued','retry_wait','processing','syncing','needs_login','needs_review')")
     fun observePendingCount(repId: Long): Flow<Int>
 

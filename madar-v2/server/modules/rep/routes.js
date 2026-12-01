@@ -34,6 +34,7 @@ import {
   releaseRepMachineWork,
   getRepFaultReasons,
   getRepTodayRoute,
+  getRepVisitReviewStatus,
   confirmRepMachineLocation,
   recordRepDeviceHeartbeat,
   listLocationConfirmations,
@@ -508,6 +509,15 @@ router.post('/location-ping', (req, res, next) => {
       onDuty: result.onDuty,
     });
     res.json({ success: true, ...result });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/visits/:visitUuid/review-status', (req, res, next) => {
+  try {
+    res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+    res.json(getRepVisitReviewStatus(req.user, req.params.visitUuid));
   } catch (error) {
     next(error);
   }

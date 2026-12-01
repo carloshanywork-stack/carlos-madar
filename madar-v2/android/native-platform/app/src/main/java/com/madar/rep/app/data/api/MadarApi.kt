@@ -29,6 +29,17 @@ data class VisitSyncOutcome(
     val message: String?,
     val retryAfterMs: Long?,
     val reasonCodes: List<String> = emptyList(),
+    val visitUuid: String? = null,
+)
+
+@kotlinx.serialization.Serializable
+data class VisitReviewStatusResponse(
+    val success: Boolean = false,
+    val visitUuid: String = "",
+    val status: String = "",
+    val reviewSource: String? = null,
+    val reviewNote: String? = null,
+    val reviewedAt: String? = null,
 )
 
 data class VisitPhotoFile(
@@ -89,6 +100,13 @@ class MadarApi(
         val result = authorizedGet("/api/rep/today-route?username=$encoded", token)
         if (result.status !in 200..299) throw mapReadError(result)
         return parse(result.body, RouteResponse.serializer())
+    }
+
+    fun getVisitReviewStatus(token: String, visitUuid: String): VisitReviewStatusResponse {
+        val encoded = URLEncoder.encode(visitUuid, Charsets.UTF_8.name())
+        val result = authorizedGet("/api/rep/visits/$encoded/review-status", token)
+        if (result.status !in 200..299) throw mapReadError(result)
+        return parse(result.body, VisitReviewStatusResponse.serializer())
     }
 
     fun getApkStatus(token: String): ApkStatusResponse {
@@ -304,6 +322,7 @@ class MadarApi(
             message = parsed.error ?: parsed.message,
             retryAfterMs = parsed.retryAfterMs,
             reasonCodes = parsed.reasonCodes,
+            visitUuid = parsed.visitUuid,
         )
     }
 
@@ -665,4 +684,5 @@ private data class VisitSyncEnvelope(
     val message: String? = null,
     val retryAfterMs: Long? = null,
     val reasonCodes: List<String> = emptyList(),
+    val visitUuid: String? = null,
 )

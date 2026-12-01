@@ -91,6 +91,12 @@ class CoreSafetyTest {
         assertEquals(SyncSignal.NEEDS_LOGIN, SyncPolicy.classify(401))
         assertEquals(SyncSignal.NEEDS_REVIEW, SyncPolicy.classify(422, false))
         assertEquals(SyncSignal.ACK, SyncPolicy.classify(200, true, "pending_review"))
+        assertEquals(SyncSignal.ACK, SyncPolicy.classify(200, true, "approved"))
+        assertEquals(SyncSignal.ACK, SyncPolicy.classify(200, true, "reshoot_requested"))
+        assertEquals(SyncSignal.RETRY, SyncPolicy.classify(200))
+        assertEquals(SyncSignal.RETRY, SyncPolicy.classify(200, true))
+        assertEquals(SyncSignal.RETRY, SyncPolicy.classify(200, true, "unknown"))
+        assertEquals(SyncSignal.PROCESSING, SyncPolicy.classify(202, true, "processing"))
     }
 
     @Test
