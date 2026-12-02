@@ -2799,6 +2799,7 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateMaterialsCatalogFields(database);
     migrateAccountingPeriods(database);
     migrateInventoryReturnKind(database);
+    migratePayrollDisbursementColumns(database);
 
     const hasUsers = database.prepare('SELECT 1 FROM users LIMIT 1').get();
 
@@ -2874,13 +2875,6 @@ export function migrateAccountingPeriods(database) {
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
     `);
-    // P6 payroll disbursement markers on payroll_runs (additive; separate event after accrual).
-    const payrollCols = new Set(database.prepare('PRAGMA table_info(payroll_runs)').all().map((c) => c.name));
-    if (!payrollCols.has('disbursed_at')) database.exec('ALTER TABLE payroll_runs ADD COLUMN disbursed_at TEXT');
-    if (!payrollCols.has('disbursed_treasury_entry_id')) database.exec('ALTER TABLE payroll_runs ADD COLUMN disbursed_treasury_entry_id INTEGER');
-    // advances become 'settled' once their month payroll is disbursed.
-    const advCols = new Set(database.prepare('PRAGMA table_info(employee_salary_advances)').all().map((c) => c.name));
-    if (!advCols.has('settled_at')) database.exec('ALTER TABLE employee_salary_advances ADD COLUMN settled_at TEXT');
     database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(accountingPeriodsMigration);
   })();
 }
@@ -2930,5 +2924,25 @@ export function migrateInventoryReturnKind(database) {
       CREATE INDEX IF NOT EXISTS idx_inventory_movements_source ON inventory_movements(source_type, source_id, created_at);
     `);
     database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(inventoryReturnKindMigration);
+  })();
+}
+
+export const payrollDisbursementColumnsMigration = '20261202-payroll-disbursement-columns';
+
+// Additive: payroll disbursement markers (separate event after accrual) and advance settlement.
+// Kept as its own registered migration so databases that already recorded
+// 20261202-accounting-periods still receive the columns.
+export function migratePayrollDisbursementColumns(database) {
+  database.transaction(() => {
+    if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+      .get(payrollDisbursementColumnsMigration)) return;
+    const payrollCols = new Set(database.prepare('PRAGMA table_info(payroll_runs)').all().map((c) => c.name));
+    if (!payrollCols.has('disbursed_at')) database.exec('ALTER TABLE payroll_runs ADD COLUMN disbursed_at TEXT');
+    if (!payrollCols.has('disbursed_treasury_entry_id')) {
+      database.exec('ALTER TABLE payroll_runs ADD COLUMN disbursed_treasury_entry_id INTEGER');
+    }
+    const advanceCols = new Set(database.prepare('PRAGMA table_info(employee_salary_advances)').all().map((c) => c.name));
+    if (!advanceCols.has('settled_at')) database.exec('ALTER TABLE employee_salary_advances ADD COLUMN settled_at TEXT');
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(payrollDisbursementColumnsMigration);
   })();
 }

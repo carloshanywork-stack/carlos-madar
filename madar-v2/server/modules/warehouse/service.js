@@ -679,6 +679,7 @@ export function listOffcuts(status = 'available', database = db) {
   if (!allowedStatuses.includes(status)) {
     throw new HttpError(400, `status must be one of: ${allowedStatuses.join(', ')}.`);
   }
+  ensureWarehouseSchema(database);
   let where = '';
   const parameters = [];
   if (status === 'available') {
