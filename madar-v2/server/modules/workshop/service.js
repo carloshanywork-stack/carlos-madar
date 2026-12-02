@@ -21,6 +21,7 @@ import { removeStorageFile, storageDirectory, writeStorageFile } from '../storag
 const WORKSHOP_STATUSES = ['in_production', 'ready', 'delivered_archived'];
 const MACHINE_TYPES = ['cnc_router', 'laser', 'both', 'manual'];
 const DESIGN_EXTENSIONS = new Set(['.dxf', '.cdr', '.ai', '.pdf']);
+export const WORKSHOP_PRODUCTION_GATE_VERSION = process.env.MADAR_WORKSHOP_PRODUCTION_GATE === '1' ? 1 : 0;
 
 function findWorkshopOrder(orderId, database = db) {
   const id = positiveId(orderId, 'orderId');
@@ -76,7 +77,8 @@ export function listWorkshopOrders(status, database = db, filters = {}) {
     SELECT order_record.id, order_record.order_code, order_record.client_id,
       client.code AS client_code, client.name AS client_name,
       order_record.product_name, order_record.description, order_record.machine_type,
-      order_record.status, order_record.target_delivery_date, order_record.sale_price_cents,
+      order_record.status, order_record.production_gate_version, order_record.production_started_at,
+      order_record.target_delivery_date, order_record.sale_price_cents,
       order_record.delivered_at, order_record.archive_month, order_record.created_at, order_record.updated_at,
       (SELECT COUNT(*) FROM workshop_order_technicians assigned WHERE assigned.order_id = order_record.id) AS technician_count,
       (SELECT COUNT(*) FROM workshop_design_files design WHERE design.order_id = order_record.id) AS design_file_count
@@ -110,8 +112,8 @@ export function createWorkshopOrder(input, actorId = null, database = db) {
     const result = database.prepare(`
       INSERT INTO workshop_orders
         (order_code, client_id, product_name, description, machine_type,
-         target_delivery_date, sale_price_cents, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         target_delivery_date, sale_price_cents, created_by, production_gate_version, production_started_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
     `).run(
       orderCode,
       clientId,
@@ -121,6 +123,7 @@ export function createWorkshopOrder(input, actorId = null, database = db) {
       targetDeliveryDate,
       salePriceCents,
       actorId,
+      WORKSHOP_PRODUCTION_GATE_VERSION,
     );
     const orderId = Number(result.lastInsertRowid);
     const assign = database.prepare(`
@@ -146,6 +149,109 @@ export function createWorkshopOrder(input, actorId = null, database = db) {
   }).immediate();
 
   return getWorkshopOrder(id, database);
+}
+
+export function saveProductionPreparation(orderId, input, actorId, database = db) {
+  const id = positiveId(orderId, 'orderId');
+  const body = requireObject(input);
+  allowOnlyKeys(body, ['designFileId', 'materialsMode', 'materials']);
+  const designFileId = positiveId(body.designFileId, 'designFileId');
+  const materialsMode = body.materialsMode;
+  if (!['required', 'none'].includes(materialsMode)) {
+    throw new HttpError(400, 'materialsMode must be required or none.');
+  }
+  if (!Array.isArray(body.materials)) throw new HttpError(400, 'materials must be an array.');
+  if (materialsMode === 'required' && body.materials.length === 0) {
+    throw new HttpError(400, 'At least one material requirement is required.');
+  }
+  if (materialsMode === 'none' && body.materials.length !== 0) {
+    throw new HttpError(400, 'Materials must be empty when materialsMode is none.');
+  }
+  const materials = body.materials.map((item, index) => {
+    const entry = requireObject(item, `materials[${index}]`);
+    allowOnlyKeys(entry, ['materialId', 'quantity']);
+    const materialId = positiveId(entry.materialId, `materials[${index}].materialId`);
+    const quantity = Number(entry.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new HttpError(400, `materials[${index}].quantity must be positive.`);
+    }
+    return { materialId, quantity };
+  });
+  if (new Set(materials.map((item) => item.materialId)).size !== materials.length) {
+    throw new HttpError(400, 'Duplicate material requirements are not allowed.');
+  }
+
+  return database.transaction(() => {
+    const order = findWorkshopOrder(id, database);
+    if (order.production_gate_version !== 1 || order.production_started_at) {
+      throw new HttpError(409, 'Production preparation can only be changed before production starts.');
+    }
+    const design = database.prepare(`
+      SELECT id FROM workshop_design_files WHERE order_id = ? ORDER BY id DESC LIMIT 1
+    `).get(id);
+    if (!design || Number(design.id) !== designFileId) {
+      throw new HttpError(409, 'The approved design must be the latest file for this order.');
+    }
+    const activeMaterial = database.prepare(
+      'SELECT 1 FROM materials WHERE id = ? AND active = 1 AND deleted_at IS NULL'
+    );
+    for (const item of materials) {
+      if (!activeMaterial.get(item.materialId)) throw new HttpError(400, 'A required material is inactive or unavailable.');
+    }
+    database.prepare(`
+      INSERT INTO workshop_production_preparations
+        (order_id, approved_design_file_id, materials_mode, updated_by, updated_at)
+      VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(order_id) DO UPDATE SET approved_design_file_id = excluded.approved_design_file_id,
+        materials_mode = excluded.materials_mode, updated_by = excluded.updated_by,
+        updated_at = CURRENT_TIMESTAMP
+    `).run(id, designFileId, materialsMode, actorId);
+    database.prepare('DELETE FROM workshop_production_material_requirements WHERE order_id = ?').run(id);
+    const insertRequirement = database.prepare(`
+      INSERT INTO workshop_production_material_requirements (order_id, material_id, required_quantity)
+      VALUES (?, ?, ?)
+    `);
+    for (const item of materials) insertRequirement.run(id, item.materialId, item.quantity);
+    return { success: true, orderId: id, designFileId, materialsMode, materials };
+  }).immediate();
+}
+
+export function startWorkshopProduction(orderId, actorId, database = db) {
+  const id = positiveId(orderId, 'orderId');
+  return database.transaction(() => {
+    const order = findWorkshopOrder(id, database);
+    if (order.production_gate_version !== 1) throw new HttpError(409, 'Order does not use the production readiness gate.');
+    if (order.production_started_at) return { success: true, orderId: id, startedAt: order.production_started_at, alreadyStarted: true };
+    const blockers = [];
+    const prep = database.prepare('SELECT approved_design_file_id, materials_mode FROM workshop_production_preparations WHERE order_id = ?').get(id);
+    const latest = database.prepare('SELECT id FROM workshop_design_files WHERE order_id = ? ORDER BY id DESC LIMIT 1').get(id);
+    if (!latest || Number(prep?.approved_design_file_id) !== Number(latest.id)) blockers.push('LATEST_DESIGN_NOT_APPROVED');
+    if (order.status !== 'in_production') blockers.push('ORDER_NOT_IN_PRODUCTION');
+    if (!database.prepare(`SELECT 1 FROM workshop_order_technicians t JOIN employees e ON e.id=t.employee_id
+      WHERE t.order_id=? AND e.active=1 AND e.deleted_at IS NULL LIMIT 1`).get(id)) blockers.push('ACTIVE_TECHNICIAN_REQUIRED');
+    if (!prep || prep.materials_mode === 'unset') blockers.push('MATERIALS_DECISION_REQUIRED');
+    if (prep?.materials_mode === 'required') {
+      const requirements = database.prepare('SELECT material_id, required_quantity FROM workshop_production_material_requirements WHERE order_id=?').all(id);
+      if (!requirements.length) blockers.push('MATERIAL_REQUIREMENTS_MISSING');
+      for (const requirement of requirements) {
+        const stock = database.prepare(`SELECT stock, active, deleted_at FROM materials WHERE id=?`).get(requirement.material_id);
+        const reservations = database.prepare(`SELECT COALESCE(SUM(reserved_quantity),0) AS quantity FROM inventory_reservations
+          WHERE workshop_order_id=? AND material_id=? AND status='active'`).get(id, requirement.material_id);
+        if (!stock || stock.active !== 1 || stock.deleted_at || Number(stock.stock) < requirement.required_quantity ||
+            Number(reservations.quantity) < requirement.required_quantity) blockers.push('MATERIAL_RESERVATION_INSUFFICIENT');
+      }
+    }
+    if (blockers.length) {
+      throw new HttpError(409, 'Workshop order is waiting for production readiness.', {
+        apiCode: 'PRODUCTION_NOT_READY',
+      });
+    }
+    const startedAt = new Date().toISOString();
+    database.prepare('UPDATE workshop_orders SET production_started_at=?, updated_at=CURRENT_TIMESTAMP WHERE id=?').run(startedAt, id);
+    recordAudit({ database, actorId, action: 'start_production', entityType: 'workshop_order', entityId: id,
+      newValues: { production_started_at: startedAt } });
+    return { success: true, orderId: id, startedAt, alreadyStarted: false };
+  }).immediate();
 }
 
 export function getWorkshopOrder(orderId, database = db) {
@@ -196,7 +302,20 @@ export function getWorkshopOrder(orderId, database = db) {
     `).get(order.sales_invoice_id);
   const publicOrder = { ...order };
   delete publicOrder.client_storage_code;
-  return { ...publicOrder, client, technicians, designFiles, materialConsumption, offcuts, salesInvoice };
+  const preparation = order.production_gate_version === 1
+    ? database.prepare(`
+      SELECT approved_design_file_id AS designFileId, materials_mode AS materialsMode
+      FROM workshop_production_preparations WHERE order_id = ?
+    `).get(order.id)
+    : null;
+  const productionPreparation = preparation ? {
+    ...preparation,
+    materials: database.prepare(`
+      SELECT material_id AS materialId, required_quantity AS quantity
+      FROM workshop_production_material_requirements WHERE order_id = ? ORDER BY material_id
+    `).all(order.id),
+  } : null;
+  return { ...publicOrder, client, technicians, designFiles, materialConsumption, offcuts, salesInvoice, productionPreparation };
 }
 
 export async function saveWorkshopDesign(orderId, file, actorId = null, database = db) {
@@ -211,11 +330,20 @@ export async function saveWorkshopDesign(orderId, file, actorId = null, database
   const savedFile = await writeStorageFile(storedPath, file.buffer);
   try {
     const fileId = database.transaction(() => {
+      const current = findWorkshopOrder(id, database);
+      if (current.status === 'delivered_archived'
+          || (current.production_gate_version === 1 && current.status !== 'in_production')) {
+        throw new HttpError(409, 'A new design cannot be uploaded after this order has passed production.');
+      }
       const result = database.prepare(`
         INSERT INTO workshop_design_files (order_id, original_name, stored_path, extension, byte_size)
         VALUES (?, ?, ?, ?, ?)
       `).run(id, originalName, storedPath, extension, file.buffer.length);
       const newId = Number(result.lastInsertRowid);
+      if (current.production_gate_version === 1) {
+        database.prepare(`UPDATE workshop_orders SET production_started_at = NULL, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?`).run(id);
+      }
       recordAudit({
         database,
         actorId,
@@ -291,6 +419,9 @@ export function transitionWorkshopToReady(orderId, input, actorId = null, databa
   database.transaction(() => {
     const order = findWorkshopOrder(id, database);
     if (order.status !== 'in_production') throw new HttpError(409, 'Only in-production workshop orders can be marked ready.');
+    if (order.production_gate_version === 1 && !order.production_started_at) {
+      throw new HttpError(409, 'Workshop order is waiting for production readiness.');
+    }
     database.prepare(`
       UPDATE workshop_orders SET status = 'ready', updated_at = CURRENT_TIMESTAMP WHERE id = ?
     `).run(id);

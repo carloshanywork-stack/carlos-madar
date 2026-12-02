@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requestActorId } from '../actor.js';
 import { requireFinanceOrAdmin } from '../auth/authorization.js';
-import { createPurchaseInvoice, createMatchedPurchaseInvoice, listInvoices, recordPurchasePayment, recordSalesReceipt } from './invoices.service.js';
+import { createMatchedPurchaseInvoice, createPurchaseInvoice, getSettlementOperation, listInvoices, recordPurchasePayment, recordSalesReceipt } from './invoices.service.js';
 import { createTreasuryEntry, getTreasury } from './treasury.service.js';
 
 const router = Router();
@@ -16,6 +16,12 @@ router.post('/treasury/entries', requireFinanceOrAdmin, (req, res) => {
 
 router.get('/invoices', requireFinanceOrAdmin, (req, res) => {
   res.json(listInvoices(req.query.kind));
+});
+
+// Verification path for a client that lost the response of a settlement: it
+// proves whether the money moved before a new attempt is started.
+router.get('/settlement-operations/:operationId', requireFinanceOrAdmin, (req, res) => {
+  res.json(getSettlementOperation(req.params.operationId, requestActorId(req)));
 });
 
 router.post('/invoices/purchase', requireFinanceOrAdmin, (req, res) => {

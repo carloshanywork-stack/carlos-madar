@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../lib/api.js';
 import { egpToCents, errorMessage, formatDate, formatMoney } from '../../lib/format.js';
+import { clearPendingSettlementOperation, markSettlementVerificationRequired, planSettlementVerification, resolveSettlementAttempt } from './finance-operation-id.js';
 import { useApi } from '../../lib/useApi.js';
 import { useToast } from '../../lib/useToast.js';
 import Alert from '../../components/ui/Alert.jsx';
@@ -22,14 +23,7 @@ const tabs = [
   { value: 'purchase', label: 'فواتير المشتريات' },
 ];
 
-function settlementOperationKey(userId, invoiceId, operationType) {
-  return `madar.finance.settlement.pending.v1:${userId}:${operationType}:${invoiceId}`;
-}
-
-function createSettlementOperationId() {
-  if (!globalThis.crypto?.randomUUID) throw new Error('This browser cannot create a secure payment retry identifier.');
-  return globalThis.crypto.randomUUID();
-}
+const SETTLEMENT_STORAGE_ERROR = 'تعذر حفظ معرف إعادة المحاولة على هذا المتصفح (التخزين المحلي معطّل أو ممتلئ). لن يُسجَّل السند حتى يمكن ضمان عدم تكراره؛ فعّل التخزين المحلي أو أفرغ مساحة ثم أعد المحاولة.';
 
 export default function FinancePage() {
   const [tab, setTab] = useState('treasury');
@@ -44,6 +38,9 @@ export default function FinancePage() {
   const [purchaseLines, setPurchaseLines] = useState([{ materialId: '', quantity: '1', unitCost: '0.00' }]);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  // Set only when a conflicted identifier could not be written back to storage.
+  // It keeps the form from starting a fresh operation after a reload-less retry.
+  const [unverifiedOperation, setUnverifiedOperation] = useState(null);
   const [search, setSearch] = useState('');
   const { notice, showToast, clearToast } = useToast();
 
@@ -136,6 +133,14 @@ export default function FinancePage() {
     }
   }
 
+  async function lookupSettlement(operationId) {
+    try {
+      return { verification: 'recorded', recorded: await api.get(`/api/finance/settlement-operations/${operationId}`) };
+    } catch (caught) {
+      return { verification: caught?.status === 404 ? 'missing' : 'unavailable', recorded: null };
+    }
+  }
+
   async function settleInvoice(event) {
     event.preventDefault();
     if (!selectedInvoice) return;
@@ -150,34 +155,153 @@ export default function FinancePage() {
     const isPurchase = selectedInvoice.kind === 'purchase';
     const operationType = isPurchase ? 'purchase_payment' : 'sales_receipt';
     const amountCents = egpToCents(form.get('amount'), { allowZero: false });
-    const notes = String(form.get('notes') || '').trim();
-    const operationId = createSettlementOperationId();
+    const notes = String(form.get('notes') || '').trim() || null;
     const endpoint = `/api/finance/invoices/${selectedInvoice.id}/${isPurchase ? 'payment' : 'receipt'}`;
-    const payload = {
-      amountCents,
-      notes: notes || undefined,
-      operationId,
-    };
+    const label = isPurchase ? 'سند الصرف' : 'سند القبض';
+    const actorId = authStatus?.user?.id;
 
-    let operationKey;
-    try {
-      operationKey = settlementOperationKey(authStatus?.user?.id, selectedInvoice.id, operationType);
-      const result = await api.post(endpoint, payload);
-      if (operationKey) {
-        try { window.localStorage.removeItem(operationKey); } catch {}
+    if (!Number.isSafeInteger(actorId) || actorId < 1) {
+      // Without the actor the retry key would be scoped to nobody, so a reload
+      // could forget an attempt that already reached the server.
+      setFormError('تعذر تحديد المستخدم الحالي بعد. انتظر تحميل الصفحة ثم أعد المحاولة؛ لم يُسجَّل أي سند.');
+      setSaving(false);
+      return;
+    }
+
+    if (unverifiedOperation
+      && unverifiedOperation.invoiceId === selectedInvoice.id
+      && unverifiedOperation.operationType === operationType) {
+      // Storage refused the write-back after a conflict, so the identifier only
+      // survives in memory. Verify it before allowing any new operation.
+      const { verification, recorded } = await lookupSettlement(unverifiedOperation.operationId);
+      if (verification === 'recorded') {
+        setUnverifiedOperation(null);
+        await Promise.all([reloadSales(), reloadPurchases(), reloadTreasury()]);
+        setFormError(`تم التحقق: العملية السابقة مسجلة بمبلغ ${recorded?.amountCents ? formatMoney(recorded.amountCents) : 'غير معروف'} ولم يُسجَّل مبلغ جديد.`);
+        setSaving(false);
+        return;
       }
+      if (verification === 'missing') {
+        setUnverifiedOperation(null);
+      } else {
+        setFormError('توجد عملية سابقة غير مؤكدة وتعذر التحقق منها الآن. لم يُسجَّل أي مبلغ جديد؛ أعد المحاولة عند استقرار الاتصال.');
+        setSaving(false);
+        return;
+      }
+    }
+
+    let attempt;
+    try {
+      // Reads the attempt pinned by a previous submit, so a retry never starts a
+      // second operation with a fresh identifier while money may have moved.
+      attempt = resolveSettlementAttempt({
+        userId: actorId,
+        invoiceId: selectedInvoice.id,
+        operationType,
+        amountCents,
+        notes,
+      });
+    } catch (caught) {
+      setFormError(errorMessage(caught));
+      setSaving(false);
+      return;
+    }
+
+    if (attempt.status === 'fresh' && !attempt.durable) {
+      setFormError(SETTLEMENT_STORAGE_ERROR);
+      setSaving(false);
+      return;
+    }
+
+    if (attempt.status === 'mismatch' || attempt.status === 'verify') {
+      // A previous attempt ended without a definite answer and the operator is
+      // now sending different content (or the server already flagged this
+      // identifier). Ask the server whether that attempt was recorded before
+      // anything else is allowed to move money.
+      const { verification, recorded } = await lookupSettlement(attempt.operationId);
+      const pendingAmount = attempt.pending?.amountCents;
+      const pendingAmountText = pendingAmount ? formatMoney(pendingAmount) : 'غير محدد';
+      const decision = planSettlementVerification({ attempt, verification, amountCents, notes });
+      if (decision.action === 'resolved') {
+        clearPendingSettlementOperation(attempt.key, attempt.operationId);
+        await Promise.all([reloadSales(), reloadPurchases(), reloadTreasury()]);
+        setFormError(`تم التحقق: المحاولة السابقة بمبلغ ${recorded?.amountCents ? formatMoney(recorded.amountCents) : pendingAmountText} مسجلة فعلاً ولم تُضف مرة أخرى. حُدّثت الفاتورة بالمتبقي الحالي؛ أعد إرسال أي مبلغ إضافي كمعاملة جديدة منفصلة.`);
+        setSaving(false);
+        return;
+      }
+      if (decision.action === 'reset') {
+        clearPendingSettlementOperation(attempt.key, attempt.operationId);
+        await Promise.all([reloadSales(), reloadPurchases(), reloadTreasury()]);
+        setFormError('معرّف المحاولة السابقة مرتبط بعملية مالية خارج هذا الحساب، وأُلغي بأمان دون أي حركة على الفاتورة. أعد الإرسال ليُسجَّل المبلغ بمعرّف جديد.');
+        setSaving(false);
+        return;
+      }
+      if (decision.action === 'block') {
+        setFormError(decision.reason === 'storage'
+          ? SETTLEMENT_STORAGE_ERROR
+          : `توجد محاولة سابقة غير مؤكدة بمبلغ ${pendingAmountText} وتعذر التحقق منها الآن. أعد إرسال نفس المبلغ والملاحظات، أو أعد المحاولة عند استقرار الاتصال.`);
+        setSaving(false);
+        return;
+      }
+      // decision.action === 'send': the identifier was verified as unused and is
+      // now pinned to this new payload, so a late original request cannot settle
+      // a second time under a different identifier.
+    }
+
+    try {
+      const result = await api.post(endpoint, {
+        amountCents,
+        notes: notes || undefined,
+        operationId: attempt.operationId,
+      });
+      clearPendingSettlementOperation(attempt.key, attempt.operationId);
       setModal('');
       setSelectedInvoice(null);
       await Promise.all([reloadSales(), reloadPurchases(), reloadTreasury()]);
-      showToast(`${isPurchase ? 'تم تسجيل سند الصرف' : 'تم تسجيل سند القبض'}. الرصيد المتبقي ${formatMoney(result.invoice.remaining_cents)}.`);
+      showToast(result.idempotent
+        ? `تم تأكيد ${label} السابق دون خصم جديد. الرصيد المتبقي ${formatMoney(result.invoice.remaining_cents)}.`
+        : `تم تسجيل ${label}. الرصيد المتبقي ${formatMoney(result.invoice.remaining_cents)}.`);
     } catch (caught) {
-      if (!caught?.status || caught.status === 0) {
-        setFormError('تعذر الاتصال بالخادم. تتطلب المعاملات المالية اتصالاً مباشراً بالخادم لحماية الأرصدة.');
-      } else {
-        if (caught?.status >= 400 && caught.status < 500
-            && caught?.payload?.code !== 'FINANCE_OPERATION_ID_CONFLICT' && operationKey) {
-          try { window.localStorage.removeItem(operationKey); } catch {}
+      if (caught?.payload?.code === 'FINANCE_OPERATION_ID_CONFLICT') {
+        // The identifier is already known to the server, so an earlier attempt
+        // under it may have moved money. Never drop it: verify right away and
+        // only clear it once the outcome is known.
+        const kept = markSettlementVerificationRequired(attempt.key, attempt.operationId);
+        if (!kept) {
+          // Storage refused the write-back; hold the identifier in memory so the
+          // next submit in this page cannot silently start a new operation.
+          setUnverifiedOperation({
+            invoiceId: selectedInvoice.id,
+            operationType,
+            operationId: attempt.operationId,
+          });
         }
+        const { verification, recorded } = await lookupSettlement(attempt.operationId);
+        const decision = planSettlementVerification({
+          attempt: { ...attempt, status: 'verify' }, verification, amountCents, notes,
+        });
+        await Promise.all([reloadSales(), reloadPurchases(), reloadTreasury()]);
+        if (decision.action === 'resolved') {
+          clearPendingSettlementOperation(attempt.key, attempt.operationId);
+          setUnverifiedOperation(null);
+          setFormError(`تم التحقق: هذا المعرّف مرتبط بعملية مسجلة بمبلغ ${recorded?.amountCents ? formatMoney(recorded.amountCents) : 'غير معروف'} في هذا الحساب، ولم يُسجَّل مبلغ جديد الآن. راجع الفاتورة والخزينة قبل أي إرسال آخر.`);
+        } else if (decision.action === 'reset') {
+          clearPendingSettlementOperation(attempt.key, attempt.operationId);
+          setUnverifiedOperation(null);
+          setFormError('هذا المعرّف مرتبط بعملية مالية خارج هذا الحساب، ولم تتحرك أموال على هذه الفاتورة. أعد الإرسال ليُسجَّل المبلغ بمعرّف جديد.');
+        } else {
+          setFormError(kept
+            ? 'المعرّف مرتبط بعملية مالية مختلفة على الخادم ولم تُسجَّل حركة جديدة. أعد المحاولة للتحقق من العملية المسجلة قبل أي إرسال آخر.'
+            : SETTLEMENT_STORAGE_ERROR);
+        }
+      } else if (!caught?.status || caught.status === 0 || caught.status >= 500) {
+        // Keep the pinned record: the server may have committed before the
+        // connection dropped, and the retry must replay or verify it.
+        setFormError('تعذر إتمام الاتصال قبل تأكيد العملية. أعد الإرسال بنفس المبلغ والملاحظات؛ سيُعاد استخدام نفس معرف العملية ولن تُخصم مرتين.');
+      } else {
+        // The server definitively rejected this attempt, but the identifier stays
+        // pending: the next attempt verifies it first instead of silently
+        // generating a new one.
         setFormError(errorMessage(caught));
       }
     } finally {

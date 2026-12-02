@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { db } from '../../database/connection.js';
 import { recordAudit } from '../audit.js';
+import { WORKSHOP_PRODUCTION_GATE_VERSION } from './service.js';
 import {
   allowOnlyKeys,
   HttpError,
@@ -398,8 +399,8 @@ export function convertQuotationToWorkshopOrder(quotationId, input = {}, actorId
     const result = database.prepare(`
       INSERT INTO workshop_orders
         (order_code, client_id, quotation_id, product_name, description, machine_type,
-         target_delivery_date, sale_price_cents, status, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_production', ?)
+         target_delivery_date, sale_price_cents, status, created_by, production_gate_version, production_started_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_production', ?, ?, NULL)
     `).run(
       orderCode,
       quote.client_id,
@@ -410,6 +411,7 @@ export function convertQuotationToWorkshopOrder(quotationId, input = {}, actorId
       targetDeliveryDate,
       quote.net_sale_price_cents,
       actorId,
+      WORKSHOP_PRODUCTION_GATE_VERSION,
     );
     const orderId = Number(result.lastInsertRowid);
 

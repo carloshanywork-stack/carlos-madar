@@ -15,6 +15,8 @@ import {
   getWorkshopOrder,
   listWorkshopOrders,
   saveWorkshopDesign,
+  saveProductionPreparation,
+  startWorkshopProduction,
   transitionWorkshopToDelivered,
   transitionWorkshopToReady,
 } from './service.js';
@@ -27,6 +29,7 @@ import {
   getQuotation,
   listQuotations,
 } from './quotations.service.js';
+import { calculateCutPlanning } from './cut-planning.service.js';
 import {
   listTechnicianJobs,
   logStageAction,
@@ -92,6 +95,15 @@ router.post('/quotations/estimate-preview', (req, res, next) => {
       req.body.targetMargin,
     );
     res.json(roleAware(result, req));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/cut-plan/preview', (req, res, next) => {
+  try {
+    // Pure deterministic calculation; no reservations, movements, invoices, or audit rows are written.
+    res.json(roleAware(calculateCutPlanning(req.body ?? {}), req));
   } catch (error) {
     next(error);
   }
@@ -176,9 +188,13 @@ router.post('/orders/:id/qa-submit', (req, res, next) => {
       return;
     }
     const orderId = Number(req.params.id);
-    const order = db.prepare('SELECT id, order_code, status FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(orderId);
+    const order = db.prepare('SELECT id, order_code, status, production_gate_version, production_started_at FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(orderId);
     if (!order) {
       res.status(404).json({ error: 'Workshop order was not found.' });
+      return;
+    }
+    if (order.production_gate_version === 1 && !order.production_started_at) {
+      res.status(409).json({ error: 'Workshop order is waiting for production readiness.' });
       return;
     }
     if (order.status !== 'in_production') {
@@ -287,6 +303,22 @@ router.post('/orders/:id/designs', requireWorkshopMutationAccess, designUpload, 
   }
   res.status(201).json(await saveWorkshopDesign(req.params.id, files[0], requestActorId(req)));
 }));
+
+router.put('/orders/:id/production-preparation', requireWorkshopMutationAccess, (req, res, next) => {
+  try {
+    res.json(roleAware(saveProductionPreparation(req.params.id, req.body, requestActorId(req)), req));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/orders/:id/start-production', requireWorkshopMutationAccess, (req, res, next) => {
+  try {
+    res.json(roleAware(startWorkshopProduction(req.params.id, requestActorId(req)), req));
+  } catch (error) {
+    next(error);
+  }
+});
 
 router.post('/orders/:id/ready', requireWorkshopMutationAccess, (req, res, next) => {
   try {

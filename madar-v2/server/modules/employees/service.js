@@ -704,3 +704,47 @@ export function finalizePayroll(input, actorId = null, database = db) {
   }).immediate();
   return calculateDraftPayroll(draft.month, database);
 }
+
+
+/**
+ * P6 disbursement: separate event AFTER accrual (`finalizePayroll`).
+ * Requires a finalized run; rejects a second disbursement; cash payout from treasury;
+ * resets (settles) this month's advances for the new cycle; returns a printable payslip snapshot.
+ */
+export function disbursePayroll(input, actorId = null, database = db) {
+  const body = requireObject(input);
+  allowOnlyKeys(body, ['month']);
+  const { month } = parseMonth(body.month);
+  return database.transaction(() => {
+    const run = database.prepare('SELECT * FROM payroll_runs WHERE month_year = ?').get(month);
+    if (!run) throw new HttpError(404, `No payroll run for ${month}.`);
+    if (run.status !== 'finalized') throw new HttpError(409, `Payroll for ${month} must be accrued (finalized) before disbursement.`);
+    if (run.disbursed_at) throw new HttpError(409, `Payroll for ${month} has already been disbursed.`);
+    const lines = database.prepare('SELECT * FROM payroll_lines WHERE run_id = ? ORDER BY id').all(run.id);
+    const netTotal = Number(run.net_total_cents);
+    if (netTotal < 0) throw new HttpError(409, `Payroll for ${month} has a negative net total.`);
+    // single cash payout from treasury
+    assertCashAvailable(netTotal, database);
+    const entryId = insertTreasuryEntry({
+      database, kind: 'expense', category: 'صرف رواتب', amountCents: netTotal,
+      reference: `Payroll ${month}`, notes: `صرف رواتب ${month}`, actorId,
+    });
+    database.prepare(`UPDATE payroll_runs SET disbursed_at = CURRENT_TIMESTAMP, disbursed_treasury_entry_id = ? WHERE id = ?`)
+      .run(entryId, run.id);
+    // reset monthly advances for the new billing cycle
+    database.prepare(`UPDATE employee_salary_advances SET settled_at = CURRENT_TIMESTAMP WHERE month_year = ? AND settled_at IS NULL`).run(month);
+    recordAudit({ database, actorId, action: 'disburse_payroll', entityType: 'payroll_run', entityId: run.id,
+      newValues: { month, net_total_cents: netTotal, treasury_entry_id: entryId, employee_count: lines.length } });
+    return {
+      disbursed: true, month, treasuryEntryId: entryId, net_total_cents: netTotal,
+      payslips: lines.map((l) => ({
+        employee_id: l.employee_id, name: l.employee_name, department: l.department,
+        base_salary_cents: l.base_salary_cents, absent_days: l.absent_days, absence_deduction_cents: l.absence_deduction_cents,
+        normal_overtime_hours: l.normal_overtime_hours, holiday_overtime_hours: l.holiday_overtime_hours,
+        normal_overtime_amount_cents: l.normal_overtime_amount_cents, holiday_overtime_amount_cents: l.holiday_overtime_amount_cents,
+        bonus_cents: l.bonus_cents, other_deductions_cents: l.other_deductions_cents,
+        advances_cents: l.advances_cents, net_salary_cents: l.net_salary_cents,
+      })),
+    };
+  })();
+}

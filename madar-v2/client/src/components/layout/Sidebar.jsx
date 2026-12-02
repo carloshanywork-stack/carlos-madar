@@ -5,11 +5,11 @@ const sections = [
   { path: '/', label: 'لوحة المتابعة', icon: 'grid', end: true },
   { path: '/clients', label: 'العملاء', icon: 'users' },
   { path: '/maintenance', label: 'الصيانة الميدانية', icon: 'wrench' },
-  { path: '/workshop', label: 'تشغيل الورشة', icon: 'factory' },
+  { path: '/workshop', label: 'أمر التشغيل', icon: 'factory' },
   { path: '/my-workshop', label: 'شغلي في الورشة', icon: 'wrench' },
   { path: '/warehouse', label: 'المخزون والمواد', icon: 'boxes' },
-  { path: '/finance', label: 'الخزينة والفواتير', icon: 'wallet' },
-  { path: '/accounting', label: 'المحاسبة والموظفون', icon: 'chart' },
+  { path: '/finance', label: 'الفواتير', icon: 'wallet' },
+  { path: '/accounting', label: 'الخزينة والمحاسبة', icon: 'chart' },
   { path: '/rep-support', label: 'دعم تطبيق المندوبين', icon: 'notifications' },
   { path: '/archive', label: 'الأرشيف والتقارير', icon: 'archive' },
   { path: '/settings', label: 'إعدادات النظام', icon: 'settings' },
@@ -23,7 +23,7 @@ export default function Sidebar({ open, onNavigate, user }) {
   const visibleSections = [
     ...sections.slice(0, 3),
     ...(canViewSupervisor ? [{ path: '/supervisor', label: 'رادار المشرف', icon: 'map' }] : []),
-    ...(canViewAttendance ? [{ path: '/attendance', label: 'الحضور والورديات', icon: 'fingerprint' }] : []),
+    ...(canViewAttendance ? [{ path: '/attendance', label: 'متابعة الموظفين', icon: 'fingerprint' }] : []),
     ...sections.slice(3),
   ]
     .filter((item) => item.path !== '/rep-support' || canViewSupervisor)

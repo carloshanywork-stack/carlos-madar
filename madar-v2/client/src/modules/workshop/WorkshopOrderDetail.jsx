@@ -14,6 +14,7 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import Toast from '../../components/ui/Toast.jsx';
 import { Input } from '../../components/ui/Field.jsx';
 import OrderTraceStepper from './OrderTraceStepper.jsx';
+import ProductionPreparationPanel from './ProductionPreparationPanel.jsx';
 import './workshop.css';
 
 export default function WorkshopOrderDetail({ canMutate = false, canViewFinance = false }) {
@@ -138,6 +139,15 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
         }
       />
 
+      {canMutate && order.status === 'in_production' && order.production_gate_version === 1
+        && !order.production_started_at && (
+        <ProductionPreparationPanel
+          key={order.id}
+          order={order}
+          onSaved={() => Promise.all([reload(), reloadTrace()])}
+        />
+      )}
+
       {/* Hero Section */}
       <section className="madar-panel madar-order-hero">
         <div>
@@ -160,9 +170,14 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
           {order.description && <p className="madar-order-notes">{order.description}</p>}
         </div>
         <div className="madar-inline-wrap">
+          {order.production_gate_version === 1 && !order.production_started_at && (
+            <Alert variant="info">بانتظار جاهزية الإنتاج.</Alert>
+          )}
           {canMutate && order.status === 'in_production' && (
             <>
-              <Button icon="check" disabled={saving} onClick={markReady}>جاهز للتسليم</Button>
+              {!(order.production_gate_version === 1 && !order.production_started_at) && (
+                <Button icon="check" disabled={saving} onClick={markReady}>جاهز للتسليم</Button>
+              )}
               <Button variant="secondary" icon="shield" disabled={saving} onClick={() => handleQAReview('approved')}>اعتماد الجودة</Button>
             </>
           )}
@@ -377,7 +392,8 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
           ) : (
             <EmptyState icon="file" title="لا توجد ملفات تصميم" description="ارفع ملف الرسم المتجهي المرتبط بهذا الأمر." />
           )}
-          {canMutate && order.status !== 'delivered_archived' && (
+          {canMutate && order.status !== 'delivered_archived'
+            && (order.production_gate_version !== 1 || order.status === 'in_production') && (
             <label
               className={`madar-upload-zone ${dragging ? 'dragging' : ''}`}
               onDragOver={(event) => { event.preventDefault(); setDragging(true); }}

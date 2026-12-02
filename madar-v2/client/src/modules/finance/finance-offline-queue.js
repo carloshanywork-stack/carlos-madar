@@ -1,6 +1,8 @@
 import { api } from '../../lib/api.js';
+import { createFinanceOperationId, isFinanceOperationId } from './finance-operation-id.js';
 
 const STORAGE_KEY = 'madar-finance-offline-queue';
+const SETTLEMENT_ENDPOINT_PATTERN = /^\/api\/finance\/invoices\/[1-9]\d*\/(?:receipt|payment)(?:\?.*)?$/;
 let isSyncing = false;
 
 function generateId() {
@@ -22,13 +24,33 @@ export function getFinanceQueue() {
 }
 
 function persistQueue(queue) {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined') return false;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(queue));
     window.dispatchEvent(new CustomEvent('madar-finance-queue-updated', { detail: { queue } }));
+    return true;
   } catch (err) {
     console.error('Could not persist finance offline queue:', err);
+    return false;
   }
+}
+
+export function isSettlementEndpoint(endpoint) {
+  return typeof endpoint === 'string' && SETTLEMENT_ENDPOINT_PATTERN.test(endpoint);
+}
+
+/**
+ * Pin exactly one retry identifier on a queued settlement. This runs when the
+ * item is enqueued and again immediately before dispatch, so items queued by
+ * older clients still gain an identifier and every retry of the same item
+ * sends the identical value. Returns true when the payload changed.
+ */
+export function pinSettlementOperationId(item) {
+  if (!item || !isSettlementEndpoint(item.endpoint)) return false;
+  if (!item.payload || typeof item.payload !== 'object' || Array.isArray(item.payload)) return false;
+  if (isFinanceOperationId(item.payload.operationId)) return false;
+  item.payload = { ...item.payload, operationId: createFinanceOperationId() };
+  return true;
 }
 
 export function enqueueFinanceOperation({ type, label, endpoint, payload }) {
@@ -42,6 +64,7 @@ export function enqueueFinanceOperation({ type, label, endpoint, payload }) {
     status: 'queued',
     attempts: 0,
   };
+  pinSettlementOperationId(item);
   const current = getFinanceQueue();
   const updated = [...current, item];
   persistQueue(updated);
@@ -71,6 +94,23 @@ export async function syncFinanceQueue(onProgress) {
 
     for (const item of [...queue]) {
       if (item.status === 'syncing') continue;
+
+      try {
+        // A settlement must have its retry identifier on disk before the request
+        // leaves, otherwise a lost response could be retried with a new one.
+        if (pinSettlementOperationId(item) && !persistQueue(queue)) {
+          failedCount += 1;
+          item.status = 'failed';
+          item.lastError = 'تعذر حفظ معرف العملية قبل الإرسال؛ لم تُرسل المعاملة.';
+          continue;
+        }
+      } catch (err) {
+        failedCount += 1;
+        item.status = 'failed';
+        item.lastError = err.message || 'تعذر إنشاء معرف إعادة آمن للعملية.';
+        persistQueue(queue);
+        continue;
+      }
 
       item.status = 'syncing';
       item.attempts = (item.attempts || 0) + 1;

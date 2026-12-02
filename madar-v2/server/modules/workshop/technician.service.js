@@ -155,8 +155,11 @@ export function logStageAction(orderId, user, input, database = db) {
     : 10000; // 100 EGP / hr fallback
 
   return database.transaction(() => {
-    const order = database.prepare('SELECT id, status FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(id);
+    const order = database.prepare('SELECT id, status, production_gate_version, production_started_at FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(id);
     if (!order) throw new HttpError(404, 'Workshop order was not found.');
+    if (order.production_gate_version === 1 && !order.production_started_at) {
+      throw new HttpError(409, 'Workshop order is waiting for production readiness.');
+    }
 
     const result = database.prepare(`
       INSERT INTO workshop_stage_logs
@@ -196,8 +199,11 @@ export function submitOrderQualityInspection(orderId, user, input = {}, database
   const photoPaths = Array.isArray(body.photoPaths) ? body.photoPaths : [];
 
   return database.transaction(() => {
-    const order = database.prepare('SELECT id, order_code, status FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(id);
+    const order = database.prepare('SELECT id, order_code, status, production_gate_version, production_started_at FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(id);
     if (!order) throw new HttpError(404, 'Workshop order was not found.');
+    if (order.production_gate_version === 1 && !order.production_started_at) {
+      throw new HttpError(409, 'Workshop order is waiting for production readiness.');
+    }
 
     const result = database.prepare(`
       INSERT INTO workshop_quality_inspections

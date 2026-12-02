@@ -6087,3 +6087,89 @@ export function getMachineOrCardRoute({
     limitations,
   };
 }
+
+
+/* ------------------------------------------------------------------ *
+ * P5 consumables: issue/return linked to order + card + technician.   *
+ * Single inventory movement reference; no over-return; custody value  *
+ * is separate from cash petty custody.                                *
+ * ------------------------------------------------------------------ */
+
+function consumableMovements(database, orderId, cardId, employeeId, materialId) {
+  return database.prepare(`SELECT kind, COALESCE(SUM(quantity),0) AS qty
+    FROM inventory_movements
+    WHERE source_type = 'maintenance_custody' AND source_id = ?
+      AND material_id IS ? AND notes LIKE ? AND notes LIKE ?
+    GROUP BY kind`).all(orderId, materialId, `%card:${cardId ?? 'order'}%`, `%emp:${employeeId ?? 'none'}%`);
+}
+
+/** Issue a consumable material from the main warehouse into a technician's custody on a maintenance order/card. */
+export function issueMaintenanceConsumable(orderId, input, actorId = null, database = db) {
+  const id = positiveId(orderId, 'orderId');
+  const body = requireObject(input);
+  allowOnlyKeys(body, ['materialId', 'quantity', 'employeeId', 'cardId', 'notes']);
+  const materialId = positiveId(body.materialId, 'materialId');
+  const qty = Number(body.quantity);
+  if (!Number.isFinite(qty) || qty <= 0) throw new HttpError(400, 'quantity must be a positive number.');
+  const employeeId = body.employeeId === undefined || body.employeeId === null ? null : positiveId(body.employeeId, 'employeeId');
+  const cardId = body.cardId === undefined || body.cardId === null ? null : positiveId(body.cardId, 'cardId');
+  const notes = optionalText(body.notes, 'notes', { maxLength: 1000 });
+
+  return database.transaction(() => {
+    const order = findMaintenanceOrder(id, database);
+    if (order.status === 'archived') throw new HttpError(409, 'Archived maintenance orders cannot receive consumables.');
+    const material = database.prepare('SELECT id, stock, unit_cost_cents FROM materials WHERE id = ? AND active = 1 AND deleted_at IS NULL').get(materialId);
+    if (!material) throw new HttpError(404, 'Active material was not found.');
+    // atomic last-unit guard
+    const updated = database.prepare('UPDATE materials SET stock = stock - ? WHERE id = ? AND stock >= ?').run(qty, materialId, qty);
+    if (updated.changes === 0) throw new HttpError(409, 'Insufficient material stock for consumable issue.');
+    const tag = `card:${cardId ?? 'order'} emp:${employeeId ?? 'none'}${notes ? ` ${notes}` : ''}`;
+    const result = database.prepare(`INSERT INTO inventory_movements
+      (material_id, kind, quantity, warehouse, unit_cost_cents, reference, source_type, source_id, notes, created_by)
+      VALUES (?, 'issue', ?, 'main', ?, ?, 'maintenance_custody', ?, ?, ?)`)
+      .run(materialId, qty, material.unit_cost_cents, order.order_code, id, tag, actorId);
+    const movementId = Number(result.lastInsertRowid);
+    recordAudit({ database, actorId, action: 'issue_consumable', entityType: 'maintenance_order', entityId: id,
+      newValues: { movement_id: movementId, material_id: materialId, quantity: qty, card_id: cardId, employee_id: employeeId } });
+    return { movementId, orderId: id, materialId, quantity: qty, cardId, employeeId };
+  })();
+}
+
+/** Return unconsumed consumable from technician custody to the main warehouse; cannot exceed issued-not-returned. */
+export function returnMaintenanceConsumable(orderId, input, actorId = null, database = db) {
+  const id = positiveId(orderId, 'orderId');
+  const body = requireObject(input);
+  allowOnlyKeys(body, ['materialId', 'quantity', 'employeeId', 'cardId', 'notes', 'movementId']);
+  const materialId = positiveId(body.materialId, 'materialId');
+  const qty = Number(body.quantity);
+  if (!Number.isFinite(qty) || qty <= 0) throw new HttpError(400, 'quantity must be a positive number.');
+  const employeeId = body.employeeId === undefined || body.employeeId === null ? null : positiveId(body.employeeId, 'employeeId');
+  const cardId = body.cardId === undefined || body.cardId === null ? null : positiveId(body.cardId, 'cardId');
+  const notes = optionalText(body.notes, 'notes', { maxLength: 1000 });
+
+  return database.transaction(() => {
+    const order = findMaintenanceOrder(id, database);
+    // issued minus already-returned for this order+card+emp+material
+    const tagLike1 = `%card:${cardId ?? 'order'}%`;
+    const tagLike2 = `%emp:${employeeId ?? 'none'}%`;
+    const issued = database.prepare(`SELECT COALESCE(SUM(quantity),0) q FROM inventory_movements
+      WHERE source_type='maintenance_custody' AND source_id=? AND material_id=? AND kind='issue' AND notes LIKE ? AND notes LIKE ?`)
+      .get(id, materialId, tagLike1, tagLike2).q;
+    const returned = database.prepare(`SELECT COALESCE(SUM(quantity),0) q FROM inventory_movements
+      WHERE source_type='maintenance_custody' AND source_id=? AND material_id=? AND kind='return' AND notes LIKE ? AND notes LIKE ?`)
+      .get(id, materialId, tagLike1, tagLike2).q;
+    const remaining = issued - returned;
+    if (qty > remaining + 1e-9) throw new HttpError(409, `Cannot return more than issued-not-returned (${remaining}).`);
+    const unitCost = database.prepare('SELECT unit_cost_cents FROM materials WHERE id = ?').get(materialId)?.unit_cost_cents ?? 0;
+    database.prepare('UPDATE materials SET stock = stock + ? WHERE id = ?').run(qty, materialId);
+    const tag = `card:${cardId ?? 'order'} emp:${employeeId ?? 'none'}${notes ? ` ${notes}` : ''}`;
+    const result = database.prepare(`INSERT INTO inventory_movements
+      (material_id, kind, quantity, warehouse, unit_cost_cents, reference, source_type, source_id, notes, created_by)
+      VALUES (?, 'return', ?, 'main', ?, ?, 'maintenance_custody', ?, ?, ?)`)
+      .run(materialId, qty, unitCost, order.order_code, id, tag, actorId);
+    const movementId = Number(result.lastInsertRowid);
+    recordAudit({ database, actorId, action: 'return_consumable', entityType: 'maintenance_order', entityId: id,
+      newValues: { movement_id: movementId, material_id: materialId, quantity: qty, card_id: cardId, employee_id: employeeId } });
+    return { movementId, orderId: id, materialId, quantity: qty, remainingAfter: remaining - qty, cardId, employeeId };
+  })();
+}

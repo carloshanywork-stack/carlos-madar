@@ -703,7 +703,7 @@ export function migrateWholeUnitMainWarehouse(database) {
         id INTEGER PRIMARY KEY,
         material_id INTEGER REFERENCES materials(id),
         offcut_id INTEGER REFERENCES secondary_warehouse_offcuts(id),
-        kind TEXT NOT NULL CHECK (kind IN ('purchase', 'issue', 'offcut_return', 'scrap_sale', 'variance_gain', 'variance_loss')),
+        kind TEXT NOT NULL CHECK (kind IN ('purchase', 'issue', 'offcut_return', 'scrap_sale', 'variance_gain', 'variance_loss', 'return')),
         quantity REAL NOT NULL CHECK (quantity > 0),
         warehouse TEXT NOT NULL CHECK (warehouse IN ('main', 'secondary')),
         reference TEXT,
@@ -2188,6 +2188,92 @@ function migrateFinanceSettlementIdempotency(database) {
     .run(financeSettlementIdempotencyMigration);
 }
 
+const accountingLedgerMigration = '20261201-accounting-ledger';
+
+/**
+ * Additive double-entry ledger. Only the tables and the three mappings that the
+ * first closed loop needs (sales invoice -> receivable -> revenue, and receipt
+ * -> cash -> receivable) are created. No historical entries are generated:
+ * existing invoices and receipts stay as V2 records and posting starts with the
+ * next document written through the service layer.
+ */
+export function migrateAccountingLedger(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+    .get(accountingLedgerMigration)) return;
+  database.transaction(() => {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS accounts (
+        id INTEGER PRIMARY KEY,
+        code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        account_type TEXT NOT NULL CHECK (account_type IN ('asset', 'liability', 'equity', 'revenue', 'expense')),
+        parent_id INTEGER REFERENCES accounts(id),
+        active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        system_key TEXT UNIQUE,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS account_mappings (
+        mapping_key TEXT PRIMARY KEY,
+        account_id INTEGER NOT NULL REFERENCES accounts(id),
+        approved INTEGER NOT NULL DEFAULT 1 CHECK (approved IN (0, 1)),
+        updated_by INTEGER REFERENCES users(id),
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS journal_entries (
+        id INTEGER PRIMARY KEY,
+        source_type TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        source_key TEXT NOT NULL UNIQUE,
+        entry_date TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'posted' CHECK (status IN ('posted', 'reversed')),
+        total_debit_cents INTEGER NOT NULL DEFAULT 0 CHECK (total_debit_cents >= 0),
+        total_credit_cents INTEGER NOT NULL DEFAULT 0 CHECK (total_credit_cents >= 0),
+        reverses_entry_id INTEGER REFERENCES journal_entries(id),
+        created_by INTEGER REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        posted_at TEXT
+      );
+      CREATE TABLE IF NOT EXISTS journal_lines (
+        id INTEGER PRIMARY KEY,
+        journal_entry_id INTEGER NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
+        line_number INTEGER NOT NULL CHECK (line_number > 0),
+        account_id INTEGER NOT NULL REFERENCES accounts(id),
+        description TEXT NOT NULL DEFAULT '',
+        debit_cents INTEGER NOT NULL DEFAULT 0 CHECK (debit_cents >= 0),
+        credit_cents INTEGER NOT NULL DEFAULT 0 CHECK (credit_cents >= 0),
+        CHECK ((debit_cents > 0 AND credit_cents = 0) OR (credit_cents > 0 AND debit_cents = 0)),
+        UNIQUE (journal_entry_id, line_number)
+      );
+      CREATE INDEX IF NOT EXISTS idx_journal_entries_source
+        ON journal_entries(source_type, source_id);
+      CREATE INDEX IF NOT EXISTS idx_journal_entries_date
+        ON journal_entries(entry_date, id);
+      CREATE INDEX IF NOT EXISTS idx_journal_lines_account
+        ON journal_lines(account_id, journal_entry_id);
+    `);
+
+    // Configuration only, never historical postings. INSERT OR IGNORE keeps any
+    // account or mapping an operator already changed.
+    const insertAccount = database.prepare(`
+      INSERT OR IGNORE INTO accounts (code, name, account_type, system_key)
+      VALUES (?, ?, ?, ?)
+    `);
+    insertAccount.run('1100', 'ذمم العملاء', 'asset', 'accounts_receivable');
+    insertAccount.run('1110', 'النقدية بالخزينة', 'asset', 'treasury_cash');
+    insertAccount.run('4000', 'إيرادات المبيعات', 'revenue', 'sales_revenue');
+    const insertMapping = database.prepare(`
+      INSERT OR IGNORE INTO account_mappings (mapping_key, account_id)
+      SELECT ?, id FROM accounts WHERE code = ?
+    `);
+    insertMapping.run('accounts_receivable', '1100');
+    insertMapping.run('treasury_cash', '1110');
+    insertMapping.run('sales_revenue', '4000');
+
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(accountingLedgerMigration);
+  })();
+}
+
 export function migrateTrackingIdentity(database) {
   const version = '20261112-gps-point-identity';
   if (database.prepare('SELECT 1 FROM schema_migrations WHERE version=?').get(version)) return;
@@ -2458,6 +2544,45 @@ export function migrateWorkshopJobCostingProductionSystem(database) {
   })();
 }
 
+export function migrateWorkshopProductionReadinessMarker(database) {
+  const version = '20261201-workshop-production-readiness-marker';
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(version)) return;
+  database.transaction(() => {
+    const columns = database.prepare('PRAGMA table_info(workshop_orders)').all();
+    if (!columns.some((column) => column.name === 'production_gate_version')) {
+      database.exec('ALTER TABLE workshop_orders ADD COLUMN production_gate_version INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!columns.some((column) => column.name === 'production_started_at')) {
+      database.exec('ALTER TABLE workshop_orders ADD COLUMN production_started_at TEXT');
+    }
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(version);
+  })();
+}
+
+export function migrateWorkshopProductionPreparations(database) {
+  const version = '20261201-workshop-production-preparations';
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(version)) return;
+  database.transaction(() => {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS workshop_production_preparations (
+        order_id INTEGER PRIMARY KEY REFERENCES workshop_orders(id) ON DELETE CASCADE,
+        approved_design_file_id INTEGER REFERENCES workshop_design_files(id),
+        materials_mode TEXT NOT NULL DEFAULT 'unset'
+          CHECK (materials_mode IN ('unset', 'required', 'none')),
+        updated_by INTEGER REFERENCES users(id),
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS workshop_production_material_requirements (
+        order_id INTEGER NOT NULL REFERENCES workshop_orders(id) ON DELETE CASCADE,
+        material_id INTEGER NOT NULL REFERENCES materials(id),
+        required_quantity REAL NOT NULL CHECK (required_quantity > 0),
+        PRIMARY KEY (order_id, material_id)
+      );
+    `);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(version);
+  })();
+}
+
 export function migrateProcurementAndReceiptMatching(database) {
   const version = '20261122-procurement-receipt-matching';
   if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(version)) return;
@@ -2566,6 +2691,33 @@ export function migrateCostValuationAndOverheadRates(database) {
   })();
 }
 
+export const materialsCatalogFieldsMigration = '20261202-materials-catalog-fields';
+
+// P1 catalog hardening: additive SKU/size/family/barcode fields on materials.
+// Existing rows keep NULL for anything not provable; no size is ever guessed.
+export function migrateMaterialsCatalogFields(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(materialsCatalogFieldsMigration)) return;
+  database.transaction(() => {
+    const cols = new Set(database.prepare('PRAGMA table_info(materials)').all().map((c) => c.name));
+    const additions = [
+      ['family', 'TEXT'],
+      ['sku', 'TEXT'],
+      ['type', 'TEXT'],
+      ['color', 'TEXT'],
+      ['finish', 'TEXT'],
+      ['thickness_mm', 'INTEGER CHECK (thickness_mm IS NULL OR thickness_mm >= 0)'],
+      ['thickness_microns', 'INTEGER CHECK (thickness_microns IS NULL OR thickness_microns >= 0)'],
+      ['width_mm', 'INTEGER CHECK (width_mm IS NULL OR width_mm > 0)'],
+      ['height_mm', 'INTEGER CHECK (height_mm IS NULL OR height_mm > 0)'],
+      ['barcode', 'TEXT'],
+    ];
+    for (const [name, declaration] of additions) {
+      if (!cols.has(name)) database.exec(`ALTER TABLE materials ADD COLUMN ${name} ${declaration}`);
+    }
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(materialsCatalogFieldsMigration);
+  })();
+}
+
 export function initializeDatabase({ database = db, initialAdminPassword = env.initialAdminPassword } = {}) {
   const schema = readFileSync(schemaPath, 'utf8');
   let adminCreated = false;
@@ -2587,6 +2739,7 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateWholeUnitMainWarehouse(database);
     migrateFinanceLifecycle(database);
     migrateFinanceSettlementIdempotency(database);
+    migrateAccountingLedger(database);
     migrateV2FeatureParity(database);
     migrateRepVisitIngestion(database);
     migrateRepSupervisorRadar(database);
@@ -2639,8 +2792,13 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateMachineTimestampMetadata(database);
     migrateNativeDeviceSessions(database);
     migrateWorkshopJobCostingProductionSystem(database);
+    migrateWorkshopProductionReadinessMarker(database);
+    migrateWorkshopProductionPreparations(database);
     migrateProcurementAndReceiptMatching(database);
     migrateCostValuationAndOverheadRates(database);
+    migrateMaterialsCatalogFields(database);
+    migrateAccountingPeriods(database);
+    migrateInventoryReturnKind(database);
 
     const hasUsers = database.prepare('SELECT 1 FROM users LIMIT 1').get();
 
@@ -2697,4 +2855,80 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } finally {
     db.close();
   }
+}
+
+export const accountingPeriodsMigration = '20261202-accounting-periods';
+
+// P6 period control: one reference period per YYYY-MM; writes to a closed period are rejected.
+export function migrateAccountingPeriods(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(accountingPeriodsMigration)) return;
+  database.transaction(() => {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS accounting_periods (
+        id INTEGER PRIMARY KEY,
+        year_month TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+        closed_at TEXT,
+        closed_by INTEGER REFERENCES users(id),
+        notes TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    // P6 payroll disbursement markers on payroll_runs (additive; separate event after accrual).
+    const payrollCols = new Set(database.prepare('PRAGMA table_info(payroll_runs)').all().map((c) => c.name));
+    if (!payrollCols.has('disbursed_at')) database.exec('ALTER TABLE payroll_runs ADD COLUMN disbursed_at TEXT');
+    if (!payrollCols.has('disbursed_treasury_entry_id')) database.exec('ALTER TABLE payroll_runs ADD COLUMN disbursed_treasury_entry_id INTEGER');
+    // advances become 'settled' once their month payroll is disbursed.
+    const advCols = new Set(database.prepare('PRAGMA table_info(employee_salary_advances)').all().map((c) => c.name));
+    if (!advCols.has('settled_at')) database.exec('ALTER TABLE employee_salary_advances ADD COLUMN settled_at TEXT');
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(accountingPeriodsMigration);
+  })();
+}
+
+export const inventoryReturnKindMigration = '20261202-inventory-return-kind';
+
+// Recovery: earlier whole-unit rebuild dropped 'return' from inventory_movements.kind,
+// breaking returnMaterial/consumable returns. Rebuild preserving all rows + unit_cost_cents.
+export function migrateInventoryReturnKind(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(inventoryReturnKindMigration)) return;
+  const table = database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='inventory_movements'").get();
+  if (table && table.sql.includes("'return'")) {
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(inventoryReturnKindMigration);
+    return;
+  }
+  database.transaction(() => {
+    const cols = database.prepare('PRAGMA table_info(inventory_movements)').all().map((c) => c.name);
+    const hasUnitCost = cols.includes('unit_cost_cents');
+    database.exec(`
+      CREATE TABLE inventory_movements_rebuild (
+        id INTEGER PRIMARY KEY,
+        material_id INTEGER REFERENCES materials(id),
+        offcut_id INTEGER REFERENCES secondary_warehouse_offcuts(id),
+        kind TEXT NOT NULL CHECK (kind IN ('purchase', 'issue', 'offcut_return', 'scrap_sale', 'variance_gain', 'variance_loss', 'return')),
+        quantity REAL NOT NULL CHECK (quantity > 0),
+        warehouse TEXT NOT NULL CHECK (warehouse IN ('main', 'secondary')),
+        reference TEXT,
+        source_type TEXT CHECK (source_type IN ('workshop_order', 'maintenance_custody', 'manual', 'stock_count')),
+        source_id INTEGER,
+        notes TEXT,
+        created_by INTEGER REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        unit_cost_cents INTEGER DEFAULT NULL,
+        CHECK (material_id IS NOT NULL OR offcut_id IS NOT NULL)
+      );
+      INSERT INTO inventory_movements_rebuild (
+        id, material_id, offcut_id, kind, quantity, warehouse, reference,
+        source_type, source_id, notes, created_by, created_at${hasUnitCost ? ', unit_cost_cents' : ''}
+      )
+      SELECT id, material_id, offcut_id, kind, quantity, warehouse, reference,
+        source_type, source_id, notes, created_by, created_at${hasUnitCost ? ', unit_cost_cents' : ''}
+      FROM inventory_movements;
+      DROP TABLE inventory_movements;
+      ALTER TABLE inventory_movements_rebuild RENAME TO inventory_movements;
+      CREATE INDEX IF NOT EXISTS idx_inventory_movements_material_created ON inventory_movements(material_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_inventory_movements_offcut_created ON inventory_movements(offcut_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_inventory_movements_source ON inventory_movements(source_type, source_id, created_at);
+    `);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(inventoryReturnKindMigration);
+  })();
 }

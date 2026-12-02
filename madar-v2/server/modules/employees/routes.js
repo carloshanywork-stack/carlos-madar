@@ -9,7 +9,7 @@ import {
   createEmployeeAdvance,
   createPayrollAdjustment,
   deactivateEmployee,
-  finalizePayroll,
+  finalizePayroll, disbursePayroll,
   getAttendance,
   getMonthlyAttendance,
   getPayroll,
@@ -100,6 +100,9 @@ router.get('/payroll', requireAdmin, (req, res) => {
 });
 router.post('/payroll/finalize', requireAdmin, (req, res) => {
   res.json(finalizePayroll(req.body, requestActorId(req)));
+});
+router.post('/payroll/disburse', requireAdmin, (req, res) => {
+  res.json(disbursePayroll(req.body, requestActorId(req)));
 });
 router.post('/:id/advances', requireAdmin, (req, res) => {
   const advance = createEmployeeAdvance(req.params.id, req.body, requestActorId(req));

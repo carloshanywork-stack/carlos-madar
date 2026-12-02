@@ -33,6 +33,11 @@ function readRepMinSupportedVersionCode(value) {
   return versionCode;
 }
 
+function readBooleanFlag(value, defaultValue = false) {
+  if (value === undefined || value === null || value === '') return defaultValue;
+  return ['true', '1', 'yes', 'on'].includes(String(value).trim().toLowerCase());
+}
+
 export function readRepAttendanceMaxOfflineAgeHours(value) {
   if (value === undefined) return 24;
   const hours = Number(value);
@@ -96,6 +101,10 @@ export const env = Object.freeze({
   githubRepository: process.env.MADAR_GITHUB_ISSUES_REPOSITORY?.trim() || undefined,
   repSignerCertificateSha256: process.env.MADAR_REP_SIGNER_CERT_SHA256?.trim().toLowerCase() || undefined,
   repMinSupportedVersionCode: readRepMinSupportedVersionCode(process.env.MADAR_REP_MIN_SUPPORTED_VERSION_CODE),
+  // Conservative upgrade switch: rejects invoice receipts/payments that arrive
+  // without an operationId. Off by default so already-released desktop builds
+  // keep working; turn on once every client install sends the identifier.
+  financeRequireSettlementOperationId: readBooleanFlag(process.env.MADAR_FINANCE_REQUIRE_OPERATION_ID),
   initialAdminPassword: process.env.MADAR_INITIAL_ADMIN_PASSWORD ?? '',
   jwtSecret,
   authCookieName: 'madar_token',

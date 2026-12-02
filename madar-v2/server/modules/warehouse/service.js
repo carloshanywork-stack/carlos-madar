@@ -1,5 +1,6 @@
 import { db } from '../../database/connection.js';
 import { recordAudit } from '../audit.js';
+import { normalizeMaterialDimensions } from './dimensions.js';
 import {
   allowOnlyKeys,
   HttpError,
@@ -130,12 +131,15 @@ function activeMaterial(materialId, database) {
 
 function activeWorkshopOrder(orderId, database) {
   const order = database.prepare(`
-    SELECT id, order_code, status, client_id FROM workshop_orders
+    SELECT id, order_code, status, client_id, production_gate_version, production_started_at FROM workshop_orders
     WHERE id = ? AND deleted_at IS NULL
   `).get(orderId);
   if (!order) throw new HttpError(404, 'Workshop order was not found.');
   if (order.status !== 'in_production') {
     throw new HttpError(409, 'Materials can only be issued to a workshop order in production.');
+  }
+  if (order.production_gate_version === 1 && !order.production_started_at) {
+    throw new HttpError(409, 'Workshop order is waiting for production readiness.');
   }
   return order;
 }
@@ -197,14 +201,49 @@ export function listMaterials(database = db) {
   const replacementCol = hasReplacement ? 'COALESCE(replacement_cost_cents, unit_cost_cents, 0) AS replacement_cost_cents,' : 'unit_cost_cents AS replacement_cost_cents,';
   return database.prepare(`
     SELECT id, code, name, specification, unit, stock, ${reservedCol} ${weightedCol} ${replacementCol} min_stock,
-      unit_cost_cents, active, created_at
+      unit_cost_cents, active, created_at,${['family','sku','type','color','finish','thickness_mm','thickness_microns','width_mm','height_mm','barcode'].map((c)=>`\n      ${tableCols.some((col)=>col.name===c) ? c : `NULL AS ${c}`}`).join(',')}
     FROM materials
     WHERE active = 1 AND deleted_at IS NULL
     ORDER BY name COLLATE NOCASE, code COLLATE NOCASE, id
   `).all().map((material) => ({
     ...material,
     is_low_stock: material.stock <= material.min_stock,
+    dimensions: materialDimensionsOf(material),
+    dimension_review_required: materialDimensionReviewRequired(material),
   }));
+}
+
+// Normalized, canonical dimensions for a catalog row; never guesses legacy scale.
+export function materialDimensionsOf(material) {
+  if (!material) return null;
+  const widthMm = material.width_mm ?? null;
+  const heightMm = material.height_mm ?? null;
+  const thicknessMicrons = material.thickness_microns ?? null;
+  if (widthMm == null && heightMm == null && thicknessMicrons == null && material.thickness_mm == null) return null;
+  return {
+    ...(widthMm != null && heightMm != null ? { widthMm, heightMm } : {}),
+    ...(thicknessMicrons != null ? { thicknessMicrons, thicknessMm: Math.round(thicknessMicrons / 1000) }
+      : material.thickness_mm != null ? { thicknessMm: material.thickness_mm } : {}),
+  };
+}
+
+// A material that looks dimensional (sheet/panel unit or family) but has no proven size
+// is flagged for manual review instead of being assigned a guessed value.
+export function materialDimensionReviewRequired(material) {
+  if (!material) return false;
+  const hasSize = material.width_mm != null && material.height_mm != null;
+  if (hasSize) return false;
+  const unit = String(material.unit ?? '').trim().toLowerCase();
+  const sheetish = /(sheet|panel|board|لوح|شيت|فلكس)/i.test(`${material.name ?? ''} ${material.family ?? ''} ${material.type ?? ''}`)
+    || ['sheet', 'panel', 'board'].includes(unit);
+  return sheetish;
+}
+
+function optionalCatalogText(value, label) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') throw new HttpError(400, `${label} must be a string.`);
+  const trimmed = value.trim();
+  return trimmed === '' ? null : trimmed;
 }
 
 export function createMaterial(input, actorId = null, database = db) {
@@ -213,6 +252,7 @@ export function createMaterial(input, actorId = null, database = db) {
     'code', 'name', 'specification', 'unit', 'minStock', 'unitCostCents', 'initialStock',
     'isCustomerOwned', 'is_customer_owned', 'clientId', 'client_id',
     'replacementCostCents', 'replacement_cost_cents', 'weightedAverageCostCents', 'weighted_average_cost_cents',
+    'family', 'sku', 'type', 'color', 'finish', 'barcode', 'dimensions', 'dimensionUnit', 'dimension_unit',
   ]);
   ensureWarehouseSchema(database);
   const code = materialCode(body.code);
@@ -235,13 +275,35 @@ export function createMaterial(input, actorId = null, database = db) {
   if (!Number.isInteger(initialStock)) {
     throw new HttpError(400, 'Initial main-warehouse stock must be a whole-unit quantity.');
   }
+  // Catalog hardening: family/SKU/type/color/finish/barcode + canonical integer-mm size.
+  const family = optionalCatalogText(body.family, 'family');
+  const sku = optionalCatalogText(body.sku, 'sku');
+  const materialType = optionalCatalogText(body.type, 'type');
+  const color = optionalCatalogText(body.color, 'color');
+  const finish = optionalCatalogText(body.finish, 'finish');
+  const barcode = optionalCatalogText(body.barcode, 'barcode');
+  let dims = null;
+  if (body.dimensions !== undefined && body.dimensions !== null) {
+    // Throws on ambiguous/uncompatible units; never guesses a legacy scale.
+    dims = normalizeMaterialDimensions(
+      typeof body.dimensions === 'object' && !Array.isArray(body.dimensions)
+        ? { dimensionUnit: body.dimensionUnit ?? body.dimension_unit, ...body.dimensions }
+        : body.dimensions,
+    );
+  }
+  const widthMm = dims?.widthMm ?? null;
+  const heightMm = dims?.heightMm ?? null;
+  const thicknessMicrons = dims?.thicknessMicrons ?? null;
+  const thicknessMm = dims?.thicknessMm ?? null;
 
   try {
     const materialId = database.transaction(() => {
       const result = database.prepare(`
-        INSERT INTO materials (code, name, specification, unit, stock, min_stock, unit_cost_cents, weighted_average_cost_cents, replacement_cost_cents, is_customer_owned, client_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(code, name, specification, unit, initialStock, minStock, unitCostCents, weightedAverageCostCents, replacementCostCents, isCustomerOwned, clientId);
+        INSERT INTO materials (code, name, specification, unit, stock, min_stock, unit_cost_cents, weighted_average_cost_cents, replacement_cost_cents, is_customer_owned, client_id,
+          family, sku, type, color, finish, barcode, width_mm, height_mm, thickness_mm, thickness_microns)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(code, name, specification, unit, initialStock, minStock, unitCostCents, weightedAverageCostCents, replacementCostCents, isCustomerOwned, clientId,
+        family, sku, materialType, color, finish, barcode, widthMm, heightMm, thicknessMm, thicknessMicrons);
       const id = Number(result.lastInsertRowid);
       let movementId = null;
       if (initialStock > 0) {
@@ -264,6 +326,8 @@ export function createMaterial(input, actorId = null, database = db) {
         replacement_cost_cents: replacementCostCents,
         stock: initialStock, initial_movement_id: movementId,
         is_customer_owned: isCustomerOwned, client_id: clientId,
+        family, sku, type: materialType, color, finish, barcode,
+        width_mm: widthMm, height_mm: heightMm, thickness_mm: thicknessMm, thickness_microns: thicknessMicrons,
       });
       return id;
     }).immediate();

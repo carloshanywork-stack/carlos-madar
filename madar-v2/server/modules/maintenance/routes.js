@@ -74,6 +74,8 @@ import {
   updateMachine,
   unarchiveMaintenanceOrder,
   uploadMaintenancePhoto,
+  issueMaintenanceConsumable,
+  returnMaintenanceConsumable,
 } from './service.js';
 
 const router = Router();
@@ -628,6 +630,13 @@ router.get('/orders/:id/export.pptx', asyncHandler(async (req, res) => {
 router.get('/orders/:id/export.docx', asyncHandler(async (req, res) => {
   await exportMaintenanceReport(req, res, 'docx');
 }));
+
+router.post('/orders/:id/consumables/issue', (req, res, next) => {
+  try { res.status(201).json(issueMaintenanceConsumable(req.params.id, req.body, requestActorId(req))); } catch (e) { next(e); }
+});
+router.post('/orders/:id/consumables/return', (req, res, next) => {
+  try { res.status(201).json(returnMaintenanceConsumable(req.params.id, req.body, requestActorId(req))); } catch (e) { next(e); }
+});
 
 router.post('/orders/:id/custody-advance', (req, res, next) => {
   try {

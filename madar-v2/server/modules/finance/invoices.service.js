@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { env } from '../../config/env.js';
 import { db } from '../../database/connection.js';
 import { recordAudit } from '../audit.js';
 import {
@@ -11,16 +12,18 @@ import {
   requireText,
 } from '../http.js';
 import { assertCashAvailable, insertTreasuryEntry, MAX_SAFE_CENTS, toSafeCents } from './treasury.service.js';
+import { postSalesInvoiceJournal, postSalesReceiptJournal } from './ledger.service.js';
 
 const PURCHASE_CATEGORY = 'مشتريات خامات ومواد';
 const RECEIPT_CATEGORY = 'تحصيل مبيعات';
 const MAX_QUANTITY = 1_000_000_000_000;
 const INVOICE_KINDS = ['sales', 'purchase', 'other_expense'];
+const SETTLEMENT_OPERATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function settlementOperation(body, actorId, operationType, invoiceId, amountCents, notes) {
   const operationId = body.operationId;
   if (operationId === undefined) return null;
-  if (typeof operationId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId)) {
+  if (typeof operationId !== 'string' || !SETTLEMENT_OPERATION_ID_PATTERN.test(operationId)) {
     throw new HttpError(400, 'operationId must be a UUID v4.');
   }
   if (!Number.isSafeInteger(actorId) || actorId < 1) {
@@ -33,6 +36,58 @@ function settlementOperation(body, actorId, operationType, invoiceId, amountCent
     operationType,
     invoiceId,
     payloadSha256: createHash('sha256').update(payload).digest('hex'),
+  };
+}
+
+// Every settlement should carry a client-owned retry identifier. Without one
+// the server cannot distinguish a network retry from a genuine second payment,
+// so a lost response could take the money twice. Enforcing that is opt-in
+// (MADAR_FINANCE_REQUIRE_OPERATION_ID=1) because released desktop builds older
+// than 2.4.x legitimately omit it, and phase4-finance.test.js pins that legacy
+// contract. The rejection happens after the invoice/amount checks so legacy
+// callers keep receiving the same business errors (404/409) as before.
+function requireSettlementOperation(operation) {
+  if (operation) return operation;
+  if (!env.financeRequireSettlementOperationId) return null;
+  throw new HttpError(400,
+    'operationId is required to record a settlement. Resend the request with a UUID v4 operationId and reuse the same value on retry.',
+    { apiCode: 'FINANCE_OPERATION_ID_REQUIRED' });
+}
+
+/**
+ * Read back one settlement the authenticated actor already recorded. Clients use
+ * this after a lost response (or an operationId conflict) to find out whether
+ * the money actually moved before starting a new attempt. Strictly actor-scoped:
+ * another actor's operation is indistinguishable from a missing one.
+ */
+export function getSettlementOperation(operationIdInput, actorId = null, database = db) {
+  if (!Number.isSafeInteger(actorId) || actorId < 1) {
+    throw new HttpError(401, 'An authenticated finance actor is required.');
+  }
+  if (typeof operationIdInput !== 'string' || !SETTLEMENT_OPERATION_ID_PATTERN.test(operationIdInput)) {
+    throw new HttpError(400, 'operationId must be a UUID v4.');
+  }
+  const operationId = operationIdInput.toLowerCase();
+  const row = database.prepare(`
+    SELECT operation_type, invoice_id, response_json, created_at
+    FROM finance_settlement_operations
+    WHERE operation_id = ? AND actor_id = ?
+  `).get(operationId, actorId);
+  if (!row) {
+    throw new HttpError(404, 'Settlement operation was not found.', {
+      apiCode: 'FINANCE_OPERATION_NOT_FOUND',
+    });
+  }
+  const response = JSON.parse(row.response_json);
+  const treasuryEntry = response?.treasuryEntry ?? null;
+  return {
+    operationId,
+    operationType: row.operation_type,
+    invoiceId: Number(row.invoice_id),
+    amountCents: treasuryEntry?.amount_cents ?? null,
+    treasuryEntryId: treasuryEntry?.id ?? null,
+    invoice: response?.invoice ?? null,
+    recordedAt: row.created_at,
   };
 }
 
@@ -404,39 +459,54 @@ export function insertSalesInvoiceForWorkshopOrder(workshopOrderId, actorId = nu
   if (existing) throw new HttpError(409, 'Workshop order already has a sales invoice.');
   const totalCents = nonNegativeInteger(order.sale_price_cents, 'sale_price_cents');
   const code = nextInvoiceCode('INV', database);
-  const result = database.prepare(`
-    INSERT INTO invoices
-      (code, kind, client_id, workshop_order_id, subtotal_cents, tax_cents,
-       total_cents, paid_total_cents, remaining_cents, payment_status,
-       status, notes, created_by)
-    VALUES (?, 'sales', ?, ?, ?, 0, ?, 0, ?, 'unpaid', 'approved', ?, ?)
-  `).run(
-    code,
-    order.client_id,
-    order.id,
-    totalCents,
-    totalCents,
-    totalCents,
-    `Automated invoice for workshop order ${order.order_code}`,
-    actorId,
-  );
-  const invoiceId = Number(result.lastInsertRowid);
-  recordAudit({
-    database,
-    actorId,
-    action: 'create_sales_invoice',
-    entityType: 'invoice',
-    entityId: invoiceId,
-    newValues: {
+  const invoiceId = database.transaction(() => {
+    const result = database.prepare(`
+      INSERT INTO invoices
+        (code, kind, client_id, workshop_order_id, subtotal_cents, tax_cents,
+         total_cents, paid_total_cents, remaining_cents, payment_status,
+         status, notes, created_by)
+      VALUES (?, 'sales', ?, ?, ?, 0, ?, 0, ?, 'unpaid', 'approved', ?, ?)
+    `).run(
       code,
-      client_id: order.client_id,
-      workshop_order_id: order.id,
-      total_cents: totalCents,
-      paid_total_cents: 0,
-      remaining_cents: totalCents,
-      payment_status: 'unpaid',
-    },
-  });
+      order.client_id,
+      order.id,
+      totalCents,
+      totalCents,
+      totalCents,
+      `Automated invoice for workshop order ${order.order_code}`,
+      actorId,
+    );
+    const id = Number(result.lastInsertRowid);
+    recordAudit({
+      database,
+      actorId,
+      action: 'create_sales_invoice',
+      entityType: 'invoice',
+      entityId: id,
+      newValues: {
+        code,
+        client_id: order.client_id,
+        workshop_order_id: order.id,
+        total_cents: totalCents,
+        paid_total_cents: 0,
+        remaining_cents: totalCents,
+        payment_status: 'unpaid',
+      },
+    });
+    if (totalCents > 0) {
+      // Same transaction as the invoice: a missing mapping or an unbalanced
+      // entry rolls the invoice back instead of leaving it unposted.
+      postSalesInvoiceJournal({
+        database,
+        invoiceId: id,
+        code,
+        totalCents,
+        entryDate: database.prepare('SELECT date(created_at) AS entry_date FROM invoices WHERE id = ?').get(id).entry_date,
+        actorId,
+      });
+    }
+    return id;
+  })();
   return readInvoice(invoiceId, database);
 }
 
@@ -464,6 +534,7 @@ export function recordPurchasePayment(invoiceId, input, actorId = null, database
     if (amountCents > invoice.remaining_cents) {
       throw new HttpError(409, 'Payment amount cannot exceed the invoice remaining balance.');
     }
+    requireSettlementOperation(operation);
     const paidCents = BigInt(invoice.paid_total_cents) + BigInt(amountCents);
     if (paidCents > MAX_SAFE_CENTS || paidCents > BigInt(invoice.total_cents)) {
       throw new HttpError(400, 'Payment would exceed the invoice total or safe integer-cents range.');
@@ -546,6 +617,7 @@ export function recordSalesReceipt(invoiceId, input, actorId = null, database = 
     if (amountCents > invoice.remaining_cents) {
       throw new HttpError(409, 'Receipt amount cannot exceed the invoice remaining balance.');
     }
+    requireSettlementOperation(operation);
     const paidCents = BigInt(invoice.paid_total_cents) + BigInt(amountCents);
     if (paidCents > MAX_SAFE_CENTS || paidCents > BigInt(invoice.total_cents)) {
       throw new HttpError(400, 'Receipt would exceed the invoice total or safe integer-cents range.');
@@ -584,6 +656,16 @@ export function recordSalesReceipt(invoiceId, input, actorId = null, database = 
         payment_status: paymentStatus,
         treasury_entry_id: treasuryEntryId,
       },
+    });
+    postSalesReceiptJournal({
+      database,
+      invoiceId: id,
+      code: invoice.code,
+      amountCents,
+      treasuryEntryId,
+      entryDate: database.prepare('SELECT date(created_at) AS entry_date FROM treasury_entries WHERE id = ?')
+        .get(treasuryEntryId).entry_date,
+      actorId,
     });
     const response = {
       invoice: readInvoice(id, database),
