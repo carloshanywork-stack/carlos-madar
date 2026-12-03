@@ -6096,11 +6096,17 @@ export function getMachineOrCardRoute({
  * ------------------------------------------------------------------ */
 
 function consumableMovements(database, orderId, cardId, employeeId, materialId) {
-  return database.prepare(`SELECT kind, COALESCE(SUM(quantity),0) AS qty
+  const movements = database.prepare(`SELECT kind, quantity, notes
     FROM inventory_movements
     WHERE source_type = 'maintenance_custody' AND source_id = ?
-      AND material_id IS ? AND notes LIKE ? AND notes LIKE ?
-    GROUP BY kind`).all(orderId, materialId, `%card:${cardId ?? 'order'}%`, `%emp:${employeeId ?? 'none'}%`);
+      AND material_id IS ? AND kind IN ('issue', 'return')`).all(orderId, materialId);
+  const expected = `card:${cardId ?? 'order'} emp:${employeeId ?? 'none'}`;
+  const matched = movements.filter((movement) => movement.notes === expected || movement.notes?.startsWith(`${expected} `));
+  return ['issue', 'return'].map((kind) => ({
+    kind,
+    qty: matched.filter((movement) => movement.kind === kind)
+      .reduce((sum, movement) => sum + Number(movement.quantity), 0),
+  }));
 }
 
 /** Issue a consumable material from the main warehouse into a technician's custody on a maintenance order/card. */
@@ -6150,15 +6156,13 @@ export function returnMaintenanceConsumable(orderId, input, actorId = null, data
   return database.transaction(() => {
     const order = findMaintenanceOrder(id, database);
     // issued minus already-returned for this order+card+emp+material
-    const tagLike1 = `%card:${cardId ?? 'order'}%`;
-    const tagLike2 = `%emp:${employeeId ?? 'none'}%`;
-    const issued = database.prepare(`SELECT COALESCE(SUM(quantity),0) q FROM inventory_movements
-      WHERE source_type='maintenance_custody' AND source_id=? AND material_id=? AND kind='issue' AND notes LIKE ? AND notes LIKE ?`)
-      .get(id, materialId, tagLike1, tagLike2).q;
-    const returned = database.prepare(`SELECT COALESCE(SUM(quantity),0) q FROM inventory_movements
-      WHERE source_type='maintenance_custody' AND source_id=? AND material_id=? AND kind='return' AND notes LIKE ? AND notes LIKE ?`)
-      .get(id, materialId, tagLike1, tagLike2).q;
-    const remaining = issued - returned;
+    const movements = consumableMovements(database, id, cardId, employeeId, materialId);
+    const issued = movements.find((movement) => movement.kind === 'issue')?.qty ?? 0;
+    const returned = movements.find((movement) => movement.kind === 'return')?.qty ?? 0;
+    const consumed = database.prepare(`SELECT COALESCE(SUM(quantity), 0) AS quantity FROM rep_custody_operations
+      WHERE order_id = ? AND card_id IS ? AND material_id = ? AND employee_id IS ? AND action = 'consume'`)
+      .get(id, cardId, materialId, employeeId).quantity;
+    const remaining = issued - returned - consumed;
     if (qty > remaining + 1e-9) throw new HttpError(409, `Cannot return more than issued-not-returned (${remaining}).`);
     const unitCost = database.prepare('SELECT unit_cost_cents FROM materials WHERE id = ?').get(materialId)?.unit_cost_cents ?? 0;
     database.prepare('UPDATE materials SET stock = stock + ? WHERE id = ?').run(qty, materialId);

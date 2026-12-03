@@ -1,0 +1,27 @@
+#madar-app .rep-tab-custody { padding-bottom: 90px; }
+#madar-app .rep-custody-panel { display: grid; gap: 13px; max-width: 900px; margin: 0 auto; color: #183247; }
+#madar-app .rep-custody-head,
+#madar-app .rep-custody-item-title,
+#madar-app .rep-custody-pending > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#madar-app .rep-custody-head h2 { margin: 4px 0 0; font-size: 20px; }
+#madar-app .rep-section-eyebrow { color: #628097; font-size: 9px; font-weight: 900; letter-spacing: .1em; }
+#madar-app .rep-custody-list { display: grid; gap: 10px; }
+#madar-app .rep-custody-card,
+#madar-app .rep-custody-pending { display: grid; gap: 12px; padding: 15px; border: 1px solid #d3e0e9; border-radius: 16px; background: #fff; box-shadow: 0 8px 22px rgba(19, 55, 83, .05); }
+#madar-app .rep-custody-item-title strong,
+#madar-app .rep-custody-item-title small { display: block; }
+#madar-app .rep-custody-item-title small { margin-top: 4px; color: #62788a; font-size: 10px; }
+#madar-app .rep-custody-item-title > b { padding: 7px 10px; border-radius: 999px; color: #155b42; background: #e5f5eb; white-space: nowrap; }
+#madar-app .rep-custody-card label { display: grid; gap: 6px; color: #405c70; font-size: 11px; font-weight: 850; }
+#madar-app .rep-custody-card input { width: 100%; min-height: 42px; padding: 8px 11px; border: 1px solid #c8d6df; border-radius: 10px; color: #183247; background: #fbfdfe; font: inherit; }
+#madar-app .rep-custody-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#madar-app .rep-custody-actions .rep-button { flex: 1 1 145px; }
+#madar-app .rep-custody-message { margin: 0; padding: 10px 12px; border-radius: 11px; color: #245573; background: #edf6fc; font-size: 11px; line-height: 1.7; }
+#madar-app .rep-custody-message.is-error { color: #912c2c; background: #fff0f0; }
+#madar-app .rep-custody-pending { border-color: #e8d6a8; background: #fffaf0; }
+#madar-app .rep-custody-pending > strong { color: #6c531e; font-size: 12px; }
+#madar-app .rep-custody-pending > div { padding-top: 9px; border-top: 1px solid #eee2c2; color: #594f3a; font-size: 11px; }
+@media (max-width: 620px) {
+  #madar-app .rep-custody-head { align-items: flex-start; }
+  #madar-app .rep-custody-pending > div { align-items: flex-start; flex-direction: column; }
+}

@@ -18,6 +18,7 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import Toast from '../../components/ui/Toast.jsx';
 import Tabs from '../../components/ui/Tabs.jsx';
 import AuditLogPage from './AuditLogPage.jsx';
+import BusinessTargetsPanel from './BusinessTargetsPanel.jsx';
 import { isNativeApp, downloadAndInstallUpdate } from '../../lib/app-update.js';
 
 function fileSize(value) {
@@ -56,6 +57,7 @@ function parseAssignedRegions(value) {
 function roleLabel(role) {
   return ({
     admin: 'مدير',
+    supervisor: 'مشرف ميداني',
     finance: 'محاسبة / مالية',
     accountant: 'محاسب',
     sales: 'مبيعات',
@@ -292,7 +294,7 @@ export default function SettingsPage() {
         </div> : null}
       />
       {isAdmin && <div className="madar-section"><Tabs
-        items={[{ value: 'system', label: 'إعدادات النظام' }, { value: 'audit', label: 'سجل العمليات والرقابة' }]}
+        items={[{ value: 'system', label: 'إعدادات النظام' }, { value: 'targets', label: 'الأهداف الشهرية' }, { value: 'audit', label: 'سجل العمليات والرقابة' }]}
         value={settingsTab}
         onChange={setSettingsTab}
         ariaLabel="إعدادات النظام والرقابة"
@@ -302,7 +304,7 @@ export default function SettingsPage() {
         <section className="madar-panel madar-panel-pad madar-runtime-card"><span className="madar-page-kicker">اتصال API</span>{loading && !health ? <LoadingState label="جارٍ فحص الخادم" /> : error ? <Alert tone="error">{error}</Alert> : <div className="madar-health-row"><span className="madar-health-pulse" /><div><strong>{health?.service ?? 'MADAR V2'}</strong><small>الخادم يستجيب للطلبات.</small></div><Badge tone="success">متصل</Badge></div>}<Button variant="secondary" size="small" onClick={reload}>إعادة الفحص</Button></section>
       </div>
 
-      {isAdmin && settingsTab === 'audit' ? <AuditLogPage /> : !isAdmin ? <div className="madar-section"><Alert tone="info">إدارة المستخدمين والنسخ الاحتياطية وسجل الرقابة متاحة لحسابات المدير فقط.</Alert></div> : <>
+      {isAdmin && settingsTab === 'audit' ? <AuditLogPage /> : isAdmin && settingsTab === 'targets' ? <BusinessTargetsPanel /> : !isAdmin ? <div className="madar-section"><Alert tone="info">إدارة المستخدمين والنسخ الاحتياطية وسجل الرقابة متاحة لحسابات المدير فقط.</Alert></div> : <>
         <section className="madar-panel madar-section">
           <div className="madar-panel-header"><div><h2>صحة النظام والتخزين</h2><p>فحص SQLite ومدة تشغيل العملية والمساحة الحرة على وسيط التخزين.</p></div><Button variant="secondary" size="small" icon="refresh" disabled={systemHealthLoading} onClick={reloadSystemHealth}>إعادة الفحص</Button></div>
           {systemHealthError ? <div className="madar-panel-body"><Alert tone="error">{systemHealthError}</Alert></div> : systemHealthLoading && !systemHealth ? <LoadingState label="جارٍ فحص النظام والتخزين" /> : systemHealth && <div className="madar-panel-body madar-stack">
@@ -542,7 +544,7 @@ export default function SettingsPage() {
           <Input key={`username-${editingUser?.id ?? 'new'}`} label="اسم المستخدم *" name="username" defaultValue={editingUser?.username ?? ''} required minLength={3} maxLength={64} />
           <Input key={`fullname-${editingUser?.id ?? 'new'}`} label="الاسم الكامل *" name="full_name" defaultValue={editingUser?.full_name ?? ''} required minLength={2} maxLength={120} />
           {!editingUser && <Input label="كلمة المرور المؤقتة *" name="password" type="password" required minLength={4} maxLength={72} autoComplete="new-password" />}
-          <Select key={`role-${editingUser?.id ?? 'new'}`} label="الدور" name="role" value={userRole} onChange={(event) => setUserRole(event.target.value)}><option value="operations">عمليات</option><option value="sales">مبيعات</option><option value="purchasing">مشتريات</option><option value="finance">محاسبة / مالية</option><option value="accountant">محاسب</option><option value="rep">مندوب ميداني</option><option value="admin">مدير</option></Select>
+          <Select key={`role-${editingUser?.id ?? 'new'}`} label="الدور" name="role" value={userRole} onChange={(event) => setUserRole(event.target.value)}><option value="operations">عمليات</option><option value="sales">مبيعات</option><option value="purchasing">مشتريات</option><option value="finance">محاسبة / مالية</option><option value="accountant">محاسب</option><option value="supervisor">مشرف ميداني</option><option value="rep">مندوب ميداني</option><option value="admin">مدير</option></Select>
           {userRole === 'rep' && <Input key={`regions-${editingUser?.id ?? 'new'}`} label="مناطق إضافية محددة (اختياري)" name="assignedRegions" defaultValue={hasUniversalRegionAccess(editingUser?.assignedRegions) ? '' : editingUser?.assignedRegions?.join('، ') ?? ''} hint="اتركه فارغاً لمنح المندوب وصولاً تلقائياً إلى كافة المناطق. أدرج مناطق فقط عند الحاجة لتقييد الوصول." />}
           {userRole === 'rep' && (
             <div className="madar-field" key={`self-approve-${editingUser?.id ?? 'new'}`}>

@@ -82,17 +82,23 @@ export function enqueueOperationsEvent(type, details = {}, database = db) {
 function flushTransactionalEvents(database) {
   if (database.inTransaction) return 0; // Never dispatch uncommitted changes.
   let delivered = 0;
-  const rows = database.prepare('SELECT * FROM operations_event_outbox ORDER BY occurred_at LIMIT 1000').all();
-  for (const row of rows) {
-    // A coalesced reconciliation intent receives a fresh publication identity each delivery.
-    const publication = {key: row.publication_key === 'maintenance.reconcile' ? randomUUID() : row.publication_key,
-      type: row.event_type, details: JSON.parse(row.payload_json), occurredAt: row.occurred_at};
+  while (delivered < 1000) {
+    // Read, materialize and delete while holding the same write transaction.
+    // In particular, a maintenance trigger cannot coalesce a newer payload
+    // between the SELECT and DELETE and have that newer update silently lost.
     const event = database.transaction(() => {
+      const row = database.prepare('SELECT * FROM operations_event_outbox ORDER BY occurred_at LIMIT 1').get();
+      if (!row) return null;
+      // A coalesced reconciliation intent receives a fresh publication identity each delivery.
+      const publication = {key: row.publication_key === 'maintenance.reconcile' ? randomUUID() : row.publication_key,
+        type: row.event_type, details: JSON.parse(row.payload_json), occurredAt: row.occurred_at};
       const persisted = persistPublication(database, publication, { strictNotifications: true });
       database.prepare('DELETE FROM operations_event_outbox WHERE publication_key=?').run(row.publication_key);
       return persisted;
     }).immediate();
-    dispatch(event); delivered++;
+    if (!event) break;
+    dispatch(event);
+    delivered++;
   }
   if (delivered) database.prepare(`DELETE FROM operations_events WHERE event_id < (SELECT event_id FROM operations_events ORDER BY event_id DESC LIMIT 1 OFFSET ?)`).run(MAX_REPLAY_EVENTS-1);
   return delivered;

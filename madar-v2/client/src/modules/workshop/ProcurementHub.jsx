@@ -3,6 +3,7 @@ import { api } from '../../lib/api.js';
 import { egpToCents, errorMessage, formatDate, formatMoney } from '../../lib/format.js';
 import { useApi } from '../../lib/useApi.js';
 import { useToast } from '../../lib/useToast.js';
+import { createOperationId } from '../../lib/operation-id.js';
 import Alert from '../../components/ui/Alert.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import Button from '../../components/ui/Button.jsx';
@@ -100,6 +101,7 @@ export default function ProcurementHub({ canMutate = false, canViewFinance = fal
   const [grnPoLoading, setGrnPoLoading] = useState(false);
   const [grnItems, setGrnItems] = useState([]);
   const [grnNotes, setGrnNotes] = useState('');
+  const [grnOperationId, setGrnOperationId] = useState(createOperationId);
 
   // Handle PO creation
   async function handleCreatePO(e) {
@@ -268,6 +270,7 @@ export default function ProcurementHub({ canMutate = false, canViewFinance = fal
         purchaseOrderId: Number(selectedPoForGrn),
         notes: grnNotes.trim() || undefined,
         items: itemsPayload,
+        operationId: grnOperationId,
       });
 
       setCreateGrnOpen(false);
@@ -275,6 +278,7 @@ export default function ProcurementHub({ canMutate = false, canViewFinance = fal
       setGrnPoData(null);
       setGrnItems([]);
       setGrnNotes('');
+      setGrnOperationId(createOperationId());
       if (subTab === 'receipts') await reloadReceipts();
       else setSubTab('receipts');
       showToast(`تم إثبات استلام البضاعة برقم ${res.receipt_code} وزيادة المخزون بنجاح.`);

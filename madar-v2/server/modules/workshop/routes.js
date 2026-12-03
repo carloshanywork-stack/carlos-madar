@@ -3,7 +3,7 @@ import { db } from '../../database/connection.js';
 import { recordAudit } from '../audit.js';
 import { setOrderArchiveMonth } from '../archive-period.js';
 import { requireAdmin, requireFinanceOrAdmin, requireSupervisorOrAdmin, isFinanceOrAdmin } from '../auth/authorization.js';
-import { safeOriginalName, asyncHandler } from '../http.js';
+import { safeOriginalName, asyncHandler, HttpError } from '../http.js';
 import { resolveStorageFile } from '../storage.js';
 import { memoryUpload } from '../upload.js';
 import { requestActorId } from '../actor.js';
@@ -28,6 +28,7 @@ import {
   createQuotation,
   getQuotation,
   listQuotations,
+  rejectQuotation,
 } from './quotations.service.js';
 import { calculateCutPlanning } from './cut-planning.service.js';
 import {
@@ -127,7 +128,29 @@ router.get('/quotations/:id', (req, res, next) => {
 
 router.post('/quotations/:id/approve', (req, res, next) => {
   try {
-    res.json(roleAware(approveQuotation(req.params.id, requestActorId(req)), req));
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const unknown = Object.keys(body).find((key) => !['cutPlan', 'overrideReason', 'cutPlanOverrideReason', 'taxRateBps'].includes(key));
+    if (unknown) throw new HttpError(400, `Unsupported approval field: ${unknown}.`);
+    res.json(roleAware(approveQuotation(req.params.id, {
+      actorId: requestActorId(req),
+      cutPlan: body.cutPlan,
+      overrideReason: body.overrideReason ?? body.cutPlanOverrideReason,
+      taxRateBps: body.taxRateBps,
+    }), req));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/quotations/:id/reject', (req, res, next) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const unknown = Object.keys(body).find((key) => !['reason'].includes(key));
+    if (unknown) throw new HttpError(400, `Unsupported rejection field: ${unknown}.`);
+    res.json(roleAware(rejectQuotation(req.params.id, {
+      reason: body.reason,
+      actorId: requestActorId(req),
+    }), req));
   } catch (error) {
     next(error);
   }

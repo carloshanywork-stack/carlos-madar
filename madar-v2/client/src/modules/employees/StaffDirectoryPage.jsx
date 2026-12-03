@@ -24,9 +24,12 @@ const filters = [
 const departments = ['Maintenance', 'Workshop', 'Warehouse', 'Finance', 'Administration', 'Management', 'Sales'];
 const systemRoles = [
   { value: 'admin', label: 'مدير النظام' },
+  { value: 'supervisor', label: 'مشرف ميداني' },
   { value: 'operations', label: 'العمليات' },
   { value: 'sales', label: 'المبيعات' },
   { value: 'purchasing', label: 'المشتريات' },
+  { value: 'finance', label: 'المالية' },
+  { value: 'accountant', label: 'المحاسبة' },
 ];
 
 function roleLabel(role) {

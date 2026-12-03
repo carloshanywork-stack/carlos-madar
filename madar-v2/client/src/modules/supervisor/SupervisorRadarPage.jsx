@@ -36,6 +36,11 @@ function formatSpeed(value) {
   return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)} كم/س` : 'غير متاحة';
 }
 
+function locationAge(value) {
+  const timestamp = Date.parse(value ?? '');
+  return Number.isFinite(timestamp) ? formatDuration(Math.max(0, Math.floor((Date.now() - timestamp) / 1000))) : 'غير متاح';
+}
+
 function currentLocalDate() {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -45,6 +50,7 @@ function currentLocalDate() {
 
 export default function SupervisorRadarPage() {
   const [radar, setRadar] = useState(null);
+  const [mapSettings, setMapSettings] = useState(null);
   const [visits, setVisits] = useState([]);
   const [overdueAttendance, setOverdueAttendance] = useState([]);
   const [selectedRep, setSelectedRep] = useState(null);
@@ -66,12 +72,14 @@ export default function SupervisorRadarPage() {
 
   const refresh = useCallback(async () => {
     try {
-      const [radarData, queueData, attendanceData] = await Promise.all([
+      const [radarData, queueData, attendanceData, mapSettingsData] = await Promise.all([
         api.get('/api/supervisor/radar'),
         api.get('/api/supervisor/qa/queue'),
         api.get('/api/attendance/today').catch(() => null),
+        api.get('/api/supervisor/map/status').catch(() => null),
       ]);
       setRadar(radarData);
+      setMapSettings(mapSettingsData);
       const nextVisits = queueData.visits ?? [];
       const nextIds = new Set(nextVisits.map((visit) => Number(visit.id)));
       setSelectedBulkIds((current) => new Set([...current].filter((id) => nextIds.has(id))));
@@ -270,7 +278,7 @@ export default function SupervisorRadarPage() {
             {selectedRep !== null && <button type="button" className="radar-overview-button" onClick={() => setSelectedRep(null)}>العودة إلى كل المندوبين</button>}
             <span>{selectedRep === null ? `${representatives.length} مندوب · الحالة وآخر إشارة على الخريطة` : routeLoading ? 'جارٍ تحميل كامل نقاط المسار…' : `${visibleRoute?.polyline?.length ?? 0} نقطة مسجلة · ${visibleRoute?.stops?.length ?? 0} توقف · ${visibleRoute?.visitedMachines?.length ?? 0} زيارة`}</span>
           </div>
-          <SupervisorRadarMap representatives={representatives} selectedId={selectedRep} onSelect={setSelectedRep} selectedRoute={visibleRoute} showHeatmap={showHeatmap} />
+          <SupervisorRadarMap representatives={representatives} selectedId={selectedRep} onSelect={setSelectedRep} selectedRoute={visibleRoute} showHeatmap={showHeatmap} mapSettings={mapSettings} />
           {visibleRoute && showHeatmap && (
             <div className="radar-heatmap-analytics">
               <div className="heatmap-metric-card">
@@ -338,6 +346,8 @@ export default function SupervisorRadarPage() {
                 <div><dt>السرعة الآن · آخر إشارة حديثة</dt><dd>{formatSpeed(focusedRep.speedKmh)}</dd></div>
                 <div><dt>متوسط السرعة أثناء الحركة اليوم</dt><dd>{formatSpeed(focusedRep.averageSpeedKmh)}</dd></div>
                 <div><dt>آخر إشارة GPS</dt><dd>{formatTime(focusedRep.lastSignal)}</dd></div>
+                <div><dt>عمر آخر موقع</dt><dd>{locationAge(focusedRep.lastLocation?.updatedAt ?? focusedRep.lastSignal)}</dd></div>
+                <div><dt>دقة الموقع</dt><dd>{focusedRep.lastLocation?.accuracy !== null && focusedRep.lastLocation?.accuracy !== undefined && Number.isFinite(Number(focusedRep.lastLocation.accuracy)) ? `±${Math.round(Number(focusedRep.lastLocation.accuracy))} متر` : 'غير متاحة'}</dd></div>
                 <div><dt>بداية الوردية</dt><dd>{formatTime(focusedRep.dutyStartedAt)}</dd></div>
               </dl>
               <p className="estimate-note">السرعة الحالية من آخر إشارة GPS خلال دقيقتين ووردية مفتوحة. المتوسط لقراءات الحركة الصالحة فقط، ولا يشمل التوقفات. الأرقام تقديرية وقد تتأثر بالتغطية أو التلاعب بالجهاز ولا تصلح وحدها لإثبات بدل انتقال.</p>

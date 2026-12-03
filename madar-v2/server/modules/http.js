@@ -1,11 +1,12 @@
 import path from 'node:path';
 
 export class HttpError extends Error {
-  constructor(status, message, { apiCode } = {}) {
+  constructor(status, message, { apiCode, details } = {}) {
     super(message);
     this.name = 'HttpError';
     this.status = status;
     if (apiCode) this.apiCode = apiCode;
+    if (details !== undefined) this.details = details;
   }
 }
 

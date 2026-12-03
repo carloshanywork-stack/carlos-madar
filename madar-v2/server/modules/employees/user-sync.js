@@ -1,14 +1,6 @@
 import { recordAudit } from '../audit.js';
 
-const ROLE_DEPARTMENTS = Object.freeze({
-  admin: { department: 'Administration', departmentLabel: null },
-  operations: { department: 'Maintenance', departmentLabel: null },
-  rep: { department: 'Maintenance', departmentLabel: null },
-  sales: { department: 'Finance', departmentLabel: 'Sales' },
-  purchasing: { department: 'Warehouse', departmentLabel: null },
-  finance: { department: 'Finance', departmentLabel: null },
-  accountant: { department: 'Finance', departmentLabel: null },
-});
+import { ROLE_DEPARTMENTS } from '../auth/roles.js';
 
 /** Keep one HR row linked to each login account without overwriting salary/job details. */
 export function syncEmployeeForUser(database, user, { actorId = null, audit = false } = {}) {

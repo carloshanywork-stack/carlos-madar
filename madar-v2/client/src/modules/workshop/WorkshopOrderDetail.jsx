@@ -144,6 +144,7 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
         <ProductionPreparationPanel
           key={order.id}
           order={order}
+          reservations={trace?.reservations ?? []}
           onSaved={() => Promise.all([reload(), reloadTrace()])}
         />
       )}
@@ -428,12 +429,17 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
           </div>
           <div className="madar-table-wrap">
             <table className="madar-table">
-              <thead><tr><th>المادة</th><th>المخزن</th><th>المرجع</th><th>التاريخ</th></tr></thead>
+              <thead><tr><th>المادة</th><th>المخزن</th><th>الرسم المرتبط بالصرف</th><th>المرجع</th><th>التاريخ</th></tr></thead>
               <tbody>
                 {order.materialConsumption.map((movement) => (
                   <tr key={movement.id}>
                     <td>{movement.material_name} · {movement.material_code ?? ''}</td>
                     <td>{movement.warehouse === 'main' ? 'رئيسي' : 'ثانوي'}</td>
+                    <td>{movement.design_file_id
+                      ? <a href={`/api/workshop/designs/${movement.design_file_id}/download`} target="_blank" rel="noreferrer">
+                        {movement.design_file_name || `نسخة ${movement.design_file_id}`}
+                      </a>
+                      : 'غير مسجل في الحركات التاريخية'}</td>
                     <td className="madar-code">{movement.reference}</td>
                     <td>{formatDate(movement.created_at)}</td>
                   </tr>

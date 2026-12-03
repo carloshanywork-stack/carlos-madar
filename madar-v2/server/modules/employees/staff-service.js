@@ -3,9 +3,9 @@ import { db } from '../../database/connection.js';
 import { recordAudit } from '../audit.js';
 import { syncEmployeeForUser } from './user-sync.js';
 import { HttpError, allowOnlyKeys, isoDate, nonNegativeInteger, optionalText, positiveId, requireObject, requireText } from '../http.js';
+import { SYSTEM_ROLES } from '../auth/roles.js';
 
 const DEPARTMENTS = ['Maintenance', 'Workshop', 'Warehouse', 'Finance', 'Administration', 'Management', 'Sales'];
-const SYSTEM_ROLES = ['admin', 'operations', 'sales', 'purchasing'];
 
 function normalizeUsername(value) {
   const username = requireText(value, 'username', { minLength: 3, maxLength: 64 });

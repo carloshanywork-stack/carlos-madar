@@ -762,6 +762,17 @@ test('7. End-to-End Pilot Acceptance Scenario: Quotation -> Idempotent Conversio
   assert.equal(costing.variance.estimatedMarginPercent, 25.0);   // 25.0%
   assert.equal(costing.variance.actualMarginPercent, 20.0);      // 20.0%
 
+  const profitability = (await request('/api/workshop/profitability')).body;
+  const reportedOrder = profitability.orders.find((order) => order.orderId === orderId);
+  assert.equal(reportedOrder.invoicedNetSalesCents, 1200000);
+  assert.equal(reportedOrder.salesInvoiceCount, 1);
+  assert.ok(profitability.estimated.orderCount >= 1);
+  assert.ok(profitability.realized.orderCount >= 1);
+  assert.equal(profitability.estimated.profitCents,
+    profitability.estimated.netSalesCents - profitability.estimated.costCents);
+  assert.equal(profitability.realized.profitCents,
+    profitability.realized.netSalesCents - profitability.realized.costCents);
+
   // Step 9: Verify Unified Order Traceability
   const trace = (await request(`/api/workshop/orders/${orderId}/trace`)).body;
   assert.equal(trace.order.id, orderId);

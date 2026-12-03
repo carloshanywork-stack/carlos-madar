@@ -14,6 +14,7 @@ process.env.MADAR_V2_STORAGE_ROOT = join(temporaryDirectory, 'storage');
 process.env.MADAR_V2_OFFLINE_MAP_PATH = join(temporaryDirectory, 'local-map.mbtiles');
 // Do not let the developer's .env map-download path leak into this isolated integration test.
 process.env.MADAR_V2_OFFLINE_MAPS_DIR = '';
+process.env.GOOGLE_MAPS_API_KEY = '';
 process.env.MADAR_REP_APK_PATH = join(temporaryDirectory, 'madar-rep.apk');
 process.env.MADAR_REP_TRANSITION_APK_PATH = join(temporaryDirectory, 'madar-rep-transition.apk');
 process.env.MADAR_MANAGER_APK_PATH = join(temporaryDirectory, 'madar-manager-release.apk');
@@ -242,13 +243,18 @@ test('geofence and breadcrumb migrations are additive and idempotent', () => {
 
 test('rep login, assigned-region route sync, active fault reasons, and strict API isolation', async (t) => {
   const anonymousApk = await fetch(`${baseUrl}/download/apk`);
-  assert.equal(anonymousApk.status, 200);
-  assert.equal(Buffer.from(await anonymousApk.arrayBuffer()).toString(), 'synthetic-debug-apk');
+  assert.equal(anonymousApk.status, 503, 'an existing fallback file is not eligible for distribution');
+  assert.equal((await anonymousApk.json()).code, 'ARTIFACT_NOT_RELEASE');
   const anonymousApkStatus = await request('/download/apk/status');
   assert.equal(anonymousApkStatus.response.status, 200);
-  assert.equal(anonymousApkStatus.body.available, true);
+  assert.equal(anonymousApkStatus.body.available, false);
   assert.equal(anonymousApkStatus.body.artifactType, 'fallback');
-  assert.equal((await request('/download/apk/status?target=system')).response.status, 403);
+  assert.equal(anonymousApkStatus.body.reason, 'artifact_not_release');
+  const anonymousManagerStatus = await request('/download/apk/status?target=system');
+  assert.equal(anonymousManagerStatus.response.status, 200, 'public availability metadata does not expose manager package bytes');
+  assert.equal(anonymousManagerStatus.body.available, false);
+  const anonymousManagerDownload = await request('/download/apk?target=system');
+  assert.equal(anonymousManagerDownload.response.status, 404, 'a missing manager artifact remains distinct from an ineligible fallback');
   const anonymousTransition = await request('/download/apk/debug-transition');
   assert.equal(anonymousTransition.response.status, 401);
 
@@ -263,10 +269,11 @@ test('rep login, assigned-region route sync, active fault reasons, and strict AP
   const adminApkStatus = await request('/download/apk/status', {}, adminCookie);
   assert.equal(adminApkStatus.response.status, 200);
   assert.deepEqual(adminApkStatus.body, {
-    available: true,
+    available: false,
     artifactType: 'fallback',
     sizeBytes: Buffer.byteLength('synthetic-debug-apk'),
     modifiedAt: adminApkStatus.body.modifiedAt,
+    reason: 'artifact_not_release',
     transitionAvailable: true,
   });
   assert.ok(Number.isFinite(Date.parse(adminApkStatus.body.modifiedAt)));
@@ -292,6 +299,7 @@ test('rep login, assigned-region route sync, active fault reasons, and strict AP
     minZoom: 1,
     maxZoom: 8,
     bounds: null,
+    googleMapsConfigured: false,
   });
   const localTile = await fetch(`${baseUrl}/api/supervisor/map/tiles/1/1/0`, { headers: { cookie: adminCookie } });
   assert.equal(localTile.status, 200);
@@ -306,10 +314,8 @@ test('rep login, assigned-region route sync, active fault reasons, and strict AP
   assert.equal(overviewTile.headers.get('content-type'), 'image/png');
   assert.equal(Buffer.from(await overviewTile.arrayBuffer()).toString(), 'cairo-raster-tile');
   const adminApkDownload = await fetch(`${baseUrl}/download/apk`, { headers: { cookie: adminCookie } });
-  assert.equal(adminApkDownload.status, 200);
-  assert.match(adminApkDownload.headers.get('content-type'), /application\/vnd\.android\.package-archive/);
-  assert.match(adminApkDownload.headers.get('content-disposition'), /madar-rep\.apk/);
-  assert.equal(Buffer.from(await adminApkDownload.arrayBuffer()).toString(), 'synthetic-debug-apk');
+  assert.equal(adminApkDownload.status, 503, 'administrator status does not bypass the release registry');
+  assert.equal((await adminApkDownload.json()).code, 'ARTIFACT_NOT_RELEASE');
 
   const releaseMetadataPath = `${process.env.MADAR_REP_APK_PATH}.manifest.json`;
   const artifactHash = createHash('sha256').update('synthetic-debug-apk').digest('hex');
@@ -759,13 +765,15 @@ test('rep login, assigned-region route sync, active fault reasons, and strict AP
 
   const repApkStatus = await request('/download/apk/status', {}, login.cookie);
   assert.equal(repApkStatus.response.status, 200);
+  assert.equal(repApkStatus.body.available, false);
   assert.equal(repApkStatus.body.artifactType, 'fallback');
+  assert.equal(repApkStatus.body.reason, 'artifact_not_release');
   assert.equal(repApkStatus.body.transitionAvailable, undefined);
   const repTransition = await request('/download/apk/debug-transition', {}, login.cookie);
   assert.equal(repTransition.response.status, 403);
   const repApkDownload = await fetch(`${baseUrl}/download/apk`, { headers: { cookie: login.cookie } });
-  assert.equal(repApkDownload.status, 200);
-  assert.equal(Buffer.from(await repApkDownload.arrayBuffer()).toString(), 'synthetic-debug-apk');
+  assert.equal(repApkDownload.status, 503);
+  assert.equal((await repApkDownload.json()).code, 'ARTIFACT_NOT_RELEASE');
   db.prepare(`UPDATE employees SET phone = '+966500000001' WHERE user_id = ?`)
     .run(repId);
 

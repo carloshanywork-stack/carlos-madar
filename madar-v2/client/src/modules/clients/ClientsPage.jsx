@@ -3,6 +3,7 @@ import { api } from '../../lib/api.js';
 import { errorMessage, formatMoney, initials } from '../../lib/format.js';
 import { useApi } from '../../lib/useApi.js';
 import { useToast } from '../../lib/useToast.js';
+import { Link } from 'react-router-dom';
 import Alert from '../../components/ui/Alert.jsx';
 import Button from '../../components/ui/Button.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
@@ -189,6 +190,10 @@ export default function ClientsPage({ canViewFinancialDetails = false }) {
               <div className="madar-stat-tile"><span>زيارات مكتملة</span><strong>{profile.statistics.completedMaintenanceVisits}</strong></div>
               <div className="madar-stat-tile"><span>أوامر ورشة نشطة</span><strong>{profile.statistics.activeWorkshopOrders}</strong></div>
             </div>
+            <section className="madar-panel">
+              <div className="madar-panel-header"><div><h3>العمل الجاري الآن</h3><p>أوامر الصيانة والورشة المفتوحة لهذا العميل</p></div></div>
+              {profile.workNow?.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>المصدر</th><th>الرقم</th><th>الحالة</th><th>آخر تحديث</th><th>فتح</th></tr></thead><tbody>{profile.workNow.map((item) => <tr key={`${item.source}-${item.id}`}><td>{item.sourceLabel}</td><td className="madar-code">{item.code}</td><td>{item.status}</td><td>{item.updatedAt?.slice(0, 16).replace('T', ' ') ?? '—'}</td><td><Link className="madar-table-link" to={item.href}>فتح السجل</Link></td></tr>)}</tbody></table></div> : <EmptyState icon="factory" title="لا توجد أعمال مفتوحة" description="ستظهر هنا أوامر الورشة والصيانة النشطة المرتبطة بهذا العميل." />}
+            </section>
             <section className="madar-panel">
               <div className="madar-panel-header"><div><h3>الآلات ومواقع الخدمة</h3><p>{profile.machines.length} أصل مرتبط بالعميل</p></div></div>
               {profile.machines.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>الآلة</th><th>الاسم</th><th>المنطقة</th><th>آخر متابعة</th></tr></thead><tbody>{profile.machines.map((machine) => <tr key={machine.id}><td className="madar-code">{machine.code}</td><td>{machine.name_ar}{machine.name_en ? ` · ${machine.name_en}` : ''}</td><td>{machine.site_area}</td><td>{machine.last_seen_at?.slice(0, 10) ?? '—'}</td></tr>)}</tbody></table></div> : <EmptyState icon="factory" title="لا توجد آلات مرتبطة بعد" description="تُسجل علاقة الآلة بالعميل عند إضافتها إلى بطاقة صيانة." />}

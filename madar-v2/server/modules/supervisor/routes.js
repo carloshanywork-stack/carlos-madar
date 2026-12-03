@@ -1,4 +1,5 @@
 import { getOfflineMapStatus, readOfflineMapPackTile } from './offline-map-packs.js';
+import { env } from '../../config/env.js';
 import { Router } from 'express';
 import { readFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -42,7 +43,7 @@ router.get('/map/overview/:z/:x/:y', (req, res, next) => {
 
 router.get('/map/status', (_req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-  res.json(getOfflineMapStatus());
+  res.json({ ...getOfflineMapStatus(), googleMapsConfigured: Boolean(env.googleMapsApiKey) });
 });
 
 router.get('/map/tiles/:z/:x/:y', (req, res, next) => {

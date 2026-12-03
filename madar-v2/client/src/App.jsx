@@ -22,8 +22,7 @@ const TechnicianWorkspacePage = lazy(() => import('./modules/workshop/Technician
 const WarehousePage = lazy(() => import('./modules/warehouse/WarehousePage.jsx'));
 const FinancePage = lazy(() => import('./modules/finance/FinancePage.jsx'));
 const AccountingPage = lazy(() => import('./modules/accounting/AccountingPage.jsx'));
-const AttendanceDashboardPage = lazy(() => import('./modules/attendance/AttendanceDashboardPage.jsx'));
-const StaffDirectoryPage = lazy(() => import('./modules/employees/StaffDirectoryPage.jsx'));
+const StaffHubPage = lazy(() => import('./modules/employees/StaffHubPage.jsx'));
 const ArchivePage = lazy(() => import('./modules/archive/ArchivePage.jsx'));
 const SettingsPage = lazy(() => import('./modules/settings/SettingsPage.jsx'));
 
@@ -56,12 +55,16 @@ function clearCachedRepProfile() {
 }
 
 function BusinessRoutes({ user }) {
+  const location = useLocation();
   const role = user?.role;
   const canViewSupervisor = ['admin', 'supervisor'].includes(role);
   const canViewFinance = ['admin', 'finance', 'accountant'].includes(role);
   const canViewAttendance = ['admin', 'supervisor', 'finance', 'accountant'].includes(role);
   const canMutateWarehouse = ['admin', 'operations', 'purchasing'].includes(role);
   const canMutateWorkshop = ['admin', 'operations'].includes(role);
+  const accountingTab = new URLSearchParams(location.search).get('tab');
+  const staffHubAccountingTabs = new Set(['staff', 'employees', 'employee', 'directory', 'attendance', 'live', 'overtime', 'monthly', 'payroll']);
+  const legacyAccountingTab = staffHubAccountingTabs.has(accountingTab);
   return (
     <Suspense fallback={<LoadingState label="جارٍ تحميل الصفحة" />}>
       <Routes>
@@ -70,15 +73,18 @@ function BusinessRoutes({ user }) {
         <Route path="/maintenance" element={<MaintenancePage isAdmin={user?.role === 'admin'} />} />
         <Route path="/maintenance/:id" element={<MaintenanceOrderDetail />} />
         <Route path="/supervisor" element={canViewSupervisor ? <SupervisorRadarPage /> : <Navigate to="/" replace />} />
-        <Route path="/attendance" element={canViewAttendance ? <AttendanceDashboardPage isAdmin={role === 'admin'} /> : <Navigate to="/" replace />} />
+        <Route path="/attendance" element={canViewAttendance ? <StaffHubPage isAdmin={role === 'admin'} /> : <Navigate to="/" replace />} />
         <Route path="/workshop" element={<WorkshopPage canMutate={canMutateWorkshop} canViewFinance={canViewFinance} />} />
         <Route path="/workshop/procurement" element={<WorkshopPage canMutate={canMutateWorkshop} canViewFinance={canViewFinance} defaultStage="procurement" />} />
         <Route path="/workshop/:id" element={<WorkshopOrderDetail canMutate={canMutateWorkshop} canViewFinance={canViewFinance} />} />
         <Route path="/my-workshop" element={<TechnicianWorkspacePage />} />
         <Route path="/warehouse" element={<WarehousePage canMutate={canMutateWarehouse} canViewFinancialDetails={canViewFinance} />} />
         <Route path="/finance" element={canViewFinance ? <FinancePage /> : <Navigate to="/" replace />} />
-        <Route path="/accounting" element={canViewFinance ? <AccountingPage isAdmin={role === 'admin'} canViewPayroll /> : <Navigate to="/" replace />} />
-        <Route path="/staff" element={<Navigate to="/attendance" replace />} />
+        <Route path="/accounting" element={canViewFinance ? legacyAccountingTab
+          ? <Navigate to={`/attendance?tab=${encodeURIComponent(accountingTab)}`} replace />
+          : <AccountingPage isAdmin={role === 'admin'} initialTab={['tools', 'treasury', 'ledger'].includes(accountingTab) ? accountingTab : 'treasury'} />
+          : <Navigate to="/" replace />} />
+        <Route path="/staff" element={<Navigate to="/attendance?tab=employees" replace />} />
         <Route path="/rep-support" element={canViewSupervisor ? <RepSupportAdminPage isAdmin={role === 'admin'} /> : <Navigate to="/" replace />} />
         <Route path="/archive" element={<ArchivePage isAdmin={role === 'admin'} />} />
         <Route path="/settings" element={<SettingsPage />} />

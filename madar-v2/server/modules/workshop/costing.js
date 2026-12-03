@@ -57,6 +57,10 @@ export function getWorkshopOrderCosting(orderId, database = db) {
   `).get(id);
 
   if (!order) throw new HttpError(404, 'Workshop order was not found.');
+  const invoiceSummary = database.prepare(`SELECT COUNT(*) AS invoice_count,
+      CAST(COALESCE(SUM(subtotal_cents), 0) AS TEXT) AS invoiced_net_sales_cents
+    FROM invoices WHERE workshop_order_id = ? AND kind = 'sales' AND status = 'approved' AND deleted_at IS NULL`)
+    .get(id);
 
   // Fetch all inventory movements linked to this workshop order
   const movements = database.prepare(`
@@ -176,6 +180,7 @@ export function getWorkshopOrderCosting(orderId, database = db) {
         const varianceCents = totalCostCents - estimatedTotal;
 
         variance = {
+          estimatedNetSalePriceCents: estimatedPrice,
           estimatedTotalCostCents: estimatedTotal,
           actualTotalCostCents: totalCostCents,
           varianceCents,
@@ -208,6 +213,8 @@ export function getWorkshopOrderCosting(orderId, database = db) {
     clientName: order.client_name,
     status: order.status,
     salePriceCents,
+    invoicedNetSalesCents: Number(invoiceSummary.invoiced_net_sales_cents),
+    salesInvoiceCount: Number(invoiceSummary.invoice_count),
     materialCostCents: Math.max(0, materialCostCents),
     grossMaterialCostCents,
     actualIssuedCostNetCents: Math.max(0, materialCostCents),
@@ -240,6 +247,12 @@ export function getWorkshopProfitabilitySummary(database = db) {
   `).all();
 
   const summaries = orders.map((o) => getWorkshopOrderCosting(o.id, database));
+  const estimates = summaries.filter((order) => order.variance);
+  const realized = summaries.filter((order) => order.salesInvoiceCount > 0);
+  const estimatedNetSalesCents = estimates.reduce((sum, order) => sum + order.variance.estimatedNetSalePriceCents, 0);
+  const estimatedCostCents = estimates.reduce((sum, order) => sum + order.variance.estimatedTotalCostCents, 0);
+  const invoicedNetSalesCents = realized.reduce((sum, order) => sum + order.invoicedNetSalesCents, 0);
+  const realizedCostCents = realized.reduce((sum, order) => sum + order.totalCostCents, 0);
   const totalRevenueCents = summaries.reduce((sum, o) => sum + o.salePriceCents, 0);
   const totalCostCents = summaries.reduce((sum, o) => sum + o.totalCostCents, 0);
   const totalProfitCents = totalRevenueCents - totalCostCents;
@@ -256,6 +269,18 @@ export function getWorkshopProfitabilitySummary(database = db) {
     totalCostCents,
     totalProfitCents,
     overallMarginPercent,
+    estimated: {
+      orderCount: estimates.length,
+      netSalesCents: estimatedNetSalesCents,
+      costCents: estimatedCostCents,
+      profitCents: estimatedNetSalesCents - estimatedCostCents,
+    },
+    realized: {
+      orderCount: realized.length,
+      netSalesCents: invoicedNetSalesCents,
+      costCents: realizedCostCents,
+      profitCents: invoicedNetSalesCents - realizedCostCents,
+    },
     orders: summaries,
   };
 }

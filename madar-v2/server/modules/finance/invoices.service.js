@@ -13,6 +13,11 @@ import {
 } from '../http.js';
 import { assertCashAvailable, insertTreasuryEntry, MAX_SAFE_CENTS, toSafeCents } from './treasury.service.js';
 import { postSalesInvoiceJournal, postSalesReceiptJournal } from './ledger.service.js';
+import {
+  assertOperationalLedgerEventReady,
+  isOperationalLedgerEnabled,
+  postOperationalLedgerEvent,
+} from './operational-ledger.service.js';
 
 const PURCHASE_CATEGORY = 'مشتريات خامات ومواد';
 const RECEIPT_CATEGORY = 'تحصيل مبيعات';
@@ -46,9 +51,9 @@ function settlementOperation(body, actorId, operationType, invoiceId, amountCent
 // than 2.4.x legitimately omit it, and phase4-finance.test.js pins that legacy
 // contract. The rejection happens after the invoice/amount checks so legacy
 // callers keep receiving the same business errors (404/409) as before.
-function requireSettlementOperation(operation) {
+function requireSettlementOperation(operation, database = db) {
   if (operation) return operation;
-  if (!env.financeRequireSettlementOperationId) return null;
+  if (!env.financeRequireSettlementOperationId && !isOperationalLedgerEnabled(database)) return null;
   throw new HttpError(400,
     'operationId is required to record a settlement. Resend the request with a UUID v4 operationId and reuse the same value on retry.',
     { apiCode: 'FINANCE_OPERATION_ID_REQUIRED' });
@@ -109,6 +114,61 @@ function replaySettlement(database, operation) {
   return { ...JSON.parse(existing.response_json), idempotent: true };
 }
 
+function purchaseInvoiceOperation(body, actorId, supplier, employeeId, items, notes) {
+  if (body.operationId === undefined) return null;
+  if (typeof body.operationId !== 'string' || !SETTLEMENT_OPERATION_ID_PATTERN.test(body.operationId)) {
+    throw new HttpError(400, 'operationId must be a UUID v4.');
+  }
+  if (!Number.isSafeInteger(actorId) || actorId < 1) {
+    throw new HttpError(401, 'An authenticated finance actor is required for idempotent purchase invoices.');
+  }
+  const payload = JSON.stringify({ supplier, employeeId, items, notes: notes ?? null });
+  return {
+    operationId: body.operationId.toLowerCase(),
+    actorId,
+    payloadSha256: createHash('sha256').update(payload).digest('hex'),
+  };
+}
+
+function replayPurchaseInvoiceOperation(database, operation) {
+  if (!operation) return null;
+  const existing = database.prepare(`
+    SELECT actor_id, payload_sha256, invoice_id
+    FROM finance_purchase_invoice_operations WHERE operation_id = ?
+  `).get(operation.operationId);
+  if (!existing) return null;
+  if (Number(existing.actor_id) !== operation.actorId
+      || existing.payload_sha256 !== operation.payloadSha256) {
+    throw new HttpError(409, 'operationId was already used for different purchase invoice content or by another actor.', {
+      apiCode: 'FINANCE_OPERATION_ID_CONFLICT',
+    });
+  }
+  return { invoiceId: Number(existing.invoice_id), idempotent: true };
+}
+
+export function getPurchaseInvoiceOperation(operationIdInput, actorId = null, database = db) {
+  if (!Number.isSafeInteger(actorId) || actorId < 1) {
+    throw new HttpError(401, 'An authenticated finance actor is required.');
+  }
+  if (typeof operationIdInput !== 'string' || !SETTLEMENT_OPERATION_ID_PATTERN.test(operationIdInput)) {
+    throw new HttpError(400, 'operationId must be a UUID v4.');
+  }
+  const row = database.prepare(`
+    SELECT invoice_id, created_at FROM finance_purchase_invoice_operations
+    WHERE operation_id = ? AND actor_id = ?
+  `).get(operationIdInput.toLowerCase(), actorId);
+  if (!row) {
+    throw new HttpError(404, 'Purchase invoice operation was not found.', {
+      apiCode: 'FINANCE_OPERATION_NOT_FOUND',
+    });
+  }
+  return {
+    operationId: operationIdInput.toLowerCase(),
+    invoice: readInvoice(Number(row.invoice_id), database),
+    recordedAt: row.created_at,
+  };
+}
+
 function positiveQuantity(value, label) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > MAX_QUANTITY) {
     throw new HttpError(400, `${label} must be a positive finite quantity.`);
@@ -162,7 +222,11 @@ function readInvoice(invoiceId, database) {
       unit, quantity, unit_cost_cents, line_total_cents
     FROM invoice_items WHERE invoice_id = ? ORDER BY line_number
   `).all(invoice.id);
-  return { ...invoice, items };
+  const salesLines = database.prepare(`
+    SELECT id, line_number, description, quantity, unit, unit_price_cents, line_total_cents
+    FROM sales_invoice_lines WHERE invoice_id = ? ORDER BY line_number
+  `).all(invoice.id);
+  return { ...invoice, items, salesLines };
 }
 
 function assertActiveEmployee(employeeId, database) {
@@ -228,15 +292,21 @@ export function listInvoices(kind, database = db) {
 
 export function createPurchaseInvoice(input, actorId = null, database = db) {
   const body = requireObject(input);
-  allowOnlyKeys(body, ['supplier', 'employeeId', 'items', 'notes']);
+  allowOnlyKeys(body, ['supplier', 'employeeId', 'items', 'notes', 'operationId']);
   const supplier = requireText(body.supplier, 'supplier', { maxLength: 200 });
   const employeeId = body.employeeId === undefined || body.employeeId === null
     ? null
     : positiveId(body.employeeId, 'employeeId');
   const notes = optionalText(body.notes, 'notes', { maxLength: 2000 });
   const { items, totalCents } = normalizePurchaseItems(body.items);
+  const operation = purchaseInvoiceOperation(body, actorId, supplier, employeeId, items, notes);
+  if (isOperationalLedgerEnabled(database)) requireSettlementOperation(operation, database);
 
-  const invoiceId = database.transaction(() => {
+  const result = database.transaction(() => {
+    const replay = replayPurchaseInvoiceOperation(database, operation);
+    if (replay) return replay;
+    const entryDate = new Date().toISOString().slice(0, 10);
+    assertOperationalLedgerEventReady('supplier_invoice', entryDate, database);
     assertActiveEmployee(employeeId, database);
     const invoiceCode = nextInvoiceCode('PUR', database);
     const invoiceResult = database.prepare(`
@@ -323,10 +393,30 @@ export function createPurchaseInvoice(input, actorId = null, database = db) {
         items: auditItems,
       },
     });
-    return id;
+    const invoiceDate = database.prepare('SELECT date(created_at) AS entry_date FROM invoices WHERE id = ?').get(id).entry_date;
+    postOperationalLedgerEvent({
+      eventKey: 'supplier_invoice',
+      sourceId: id,
+      sourceKey: 'supplier_invoice:' + id,
+      entryDate: invoiceDate,
+      description: 'فاتورة مورد ' + invoiceCode,
+      actorId,
+      amounts: { amountCents: totalCents },
+    }, database);
+    if (operation) {
+      database.prepare(`
+        INSERT INTO finance_purchase_invoice_operations
+          (operation_id, actor_id, payload_sha256, invoice_id)
+        VALUES (?, ?, ?, ?)
+      `).run(operation.operationId, operation.actorId, operation.payloadSha256, id);
+    }
+    return { invoiceId: id, idempotent: false };
   }).immediate();
 
-  return readInvoice(invoiceId, database);
+  return {
+    ...readInvoice(result.invoiceId, database),
+    ...(result.idempotent ? { idempotent: true } : {}),
+  };
 }
 
 export function createMatchedPurchaseInvoice(input, actorId = null, database = db) {
@@ -377,6 +467,12 @@ export function createMatchedPurchaseInvoice(input, actorId = null, database = d
   }, 0);
 
   const invoiceId = database.transaction(() => {
+    const concurrent = database.prepare(`
+      SELECT id FROM invoices
+      WHERE purchase_order_id = ? AND kind = 'purchase' AND deleted_at IS NULL
+    `).get(purchaseOrderId);
+    if (concurrent) return Number(concurrent.id);
+    assertOperationalLedgerEventReady('supplier_invoice', new Date().toISOString().slice(0, 10), database);
     const invoiceCode = nextInvoiceCode('PUR', database);
     const invoiceResult = database.prepare(`
       INSERT INTO invoices
@@ -438,6 +534,16 @@ export function createMatchedPurchaseInvoice(input, actorId = null, database = d
       },
     });
 
+    const invoiceDate = database.prepare('SELECT date(created_at) AS entry_date FROM invoices WHERE id = ?').get(id).entry_date;
+    postOperationalLedgerEvent({
+      eventKey: 'supplier_invoice',
+      sourceId: id,
+      sourceKey: 'supplier_invoice:' + id,
+      entryDate: invoiceDate,
+      description: 'فاتورة مورد ' + invoiceCode,
+      actorId,
+      amounts: { amountCents: totalCents },
+    }, database);
     return id;
   }).immediate();
 
@@ -451,12 +557,14 @@ export function insertSalesInvoiceForWorkshopOrder(workshopOrderId, actorId = nu
     FROM workshop_orders WHERE id = ? AND deleted_at IS NULL
   `).get(id);
   if (!order) throw new HttpError(404, 'Workshop order was not found.');
-  if (order.status !== 'ready') throw new HttpError(409, 'Only ready workshop orders can be invoiced on delivery.');
-  if (order.sales_invoice_id !== null) throw new HttpError(409, 'Workshop order already has a sales invoice.');
+  // Delivering an order whose invoice was already issued at quotation approval
+  // must reuse that document instead of creating a second one.
+  if (order.sales_invoice_id !== null) return readInvoice(order.sales_invoice_id, database);
   const existing = database.prepare(`
     SELECT id FROM invoices WHERE workshop_order_id = ? AND kind = 'sales' AND deleted_at IS NULL
   `).get(id);
-  if (existing) throw new HttpError(409, 'Workshop order already has a sales invoice.');
+  if (existing) return readInvoice(existing.id, database);
+  if (order.status !== 'ready') throw new HttpError(409, 'Only ready workshop orders can be invoiced on delivery.');
   const totalCents = nonNegativeInteger(order.sale_price_cents, 'sale_price_cents');
   const code = nextInvoiceCode('INV', database);
   const invoiceId = database.transaction(() => {
@@ -510,6 +618,85 @@ export function insertSalesInvoiceForWorkshopOrder(workshopOrderId, actorId = nu
   return readInvoice(invoiceId, database);
 }
 
+/**
+ * Create the sales invoice for a workshop order that was already linked to an
+ * approved quotation. Used inside the approval transaction, so a failure here
+ * rolls the order back with it. Returns the existing invoice on retry.
+ */
+export function createSalesInvoiceForQuotationOrder(
+  { workshopOrderId, quotationId, subtotalCents, taxCents = 0, notes = null, actorId = null },
+  database = db,
+) {
+  const orderId = positiveId(workshopOrderId, 'workshopOrderId');
+  const quoteId = positiveId(quotationId, 'quotationId');
+  const order = database.prepare(`
+    SELECT id, order_code, client_id, product_name, sales_invoice_id FROM workshop_orders WHERE id = ? AND deleted_at IS NULL
+  `).get(orderId);
+  if (!order) throw new HttpError(404, 'Workshop order was not found.');
+  if (order.sales_invoice_id !== null) return readInvoice(order.sales_invoice_id, database);
+  const existing = database.prepare(`
+    SELECT id FROM invoices WHERE workshop_order_id = ? AND kind = 'sales' AND deleted_at IS NULL
+  `).get(orderId);
+  if (existing) return readInvoice(existing.id, database);
+
+  const subtotal = nonNegativeInteger(subtotalCents, 'subtotalCents');
+  const tax = nonNegativeInteger(taxCents, 'taxCents');
+  const total = subtotal + tax;
+  if (!Number.isSafeInteger(total)) throw new HttpError(400, 'Invoice total exceeds the safe integer range.');
+  const code = nextInvoiceCode('INV', database);
+  const invoiceId = database.transaction(() => {
+    const result = database.prepare(`
+      INSERT INTO invoices
+        (code, kind, client_id, workshop_order_id, quotation_id, subtotal_cents, tax_cents,
+         total_cents, paid_total_cents, remaining_cents, payment_status, status, notes, created_by)
+      VALUES (?, 'sales', ?, ?, ?, ?, ?, ?, 0, ?, 'unpaid', 'approved', ?, ?)
+    `).run(
+      code, order.client_id, orderId, quoteId, subtotal, tax, total, total, notes, actorId,
+    );
+    const id = Number(result.lastInsertRowid);
+    database.prepare(`INSERT INTO sales_invoice_lines
+      (invoice_id, line_number, description, quantity, unit, unit_price_cents, line_total_cents)
+      VALUES (?, 1, ?, 1, 'مشروع', ?, ?)`).run(id, order.product_name, subtotal, subtotal);
+    database.prepare('UPDATE workshop_orders SET sales_invoice_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(id, orderId);
+    recordAudit({
+      database,
+      actorId,
+      action: 'create_sales_invoice',
+      entityType: 'invoice',
+      entityId: id,
+      newValues: {
+        code, client_id: order.client_id, workshop_order_id: orderId, quotation_id: quoteId,
+        subtotal_cents: subtotal, tax_cents: tax, total_cents: total,
+        paid_total_cents: 0, remaining_cents: total, payment_status: 'unpaid',
+      },
+    });
+    if (total > 0) {
+      if (tax > 0) {
+        const mapping = database.prepare(`SELECT m.account_id FROM account_mappings m
+          JOIN accounts a ON a.id = m.account_id
+          WHERE m.mapping_key = 'tax_payable' AND m.approved = 1 AND a.active = 1`).get();
+        if (!mapping) {
+          throw new HttpError(409, 'Sales tax requires an approved tax_payable account mapping before invoices can be issued.', {
+            apiCode: 'VAT_MAPPING_NOT_APPROVED',
+          });
+        }
+      }
+      postSalesInvoiceJournal({
+        database,
+        invoiceId: id,
+        code,
+        totalCents: total,
+        taxCents: tax,
+        entryDate: database.prepare('SELECT date(created_at) AS entry_date FROM invoices WHERE id = ?').get(id).entry_date,
+        actorId,
+      });
+    }
+    return id;
+  })();
+  return readInvoice(invoiceId, database);
+}
+
 export function recordPurchasePayment(invoiceId, input, actorId = null, database = db) {
   const id = positiveId(invoiceId, 'invoiceId');
   const body = requireObject(input);
@@ -534,7 +721,8 @@ export function recordPurchasePayment(invoiceId, input, actorId = null, database
     if (amountCents > invoice.remaining_cents) {
       throw new HttpError(409, 'Payment amount cannot exceed the invoice remaining balance.');
     }
-    requireSettlementOperation(operation);
+    requireSettlementOperation(operation, database);
+    assertOperationalLedgerEventReady('supplier_payment', new Date().toISOString().slice(0, 10), database);
     const paidCents = BigInt(invoice.paid_total_cents) + BigInt(amountCents);
     if (paidCents > MAX_SAFE_CENTS || paidCents > BigInt(invoice.total_cents)) {
       throw new HttpError(400, 'Payment would exceed the invoice total or safe integer-cents range.');
@@ -558,6 +746,17 @@ export function recordPurchasePayment(invoiceId, input, actorId = null, database
       notes: notes ?? invoice.supplier,
       actorId,
     });
+    const paymentDate = database.prepare('SELECT date(created_at) AS entry_date FROM treasury_entries WHERE id = ?')
+      .get(treasuryEntryId).entry_date;
+    postOperationalLedgerEvent({
+      eventKey: 'supplier_payment',
+      sourceId: treasuryEntryId,
+      sourceKey: 'supplier_payment:treasury:' + treasuryEntryId,
+      entryDate: paymentDate,
+      description: 'سداد فاتورة مورد ' + invoice.code,
+      actorId,
+      amounts: { amountCents },
+    }, database);
     recordAudit({
       database,
       actorId,
@@ -617,7 +816,7 @@ export function recordSalesReceipt(invoiceId, input, actorId = null, database = 
     if (amountCents > invoice.remaining_cents) {
       throw new HttpError(409, 'Receipt amount cannot exceed the invoice remaining balance.');
     }
-    requireSettlementOperation(operation);
+    requireSettlementOperation(operation, database);
     const paidCents = BigInt(invoice.paid_total_cents) + BigInt(amountCents);
     if (paidCents > MAX_SAFE_CENTS || paidCents > BigInt(invoice.total_cents)) {
       throw new HttpError(400, 'Receipt would exceed the invoice total or safe integer-cents range.');

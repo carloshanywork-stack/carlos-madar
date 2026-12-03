@@ -92,6 +92,16 @@ test('employee selectors filter active staff and maintenance custody advances st
   const orderId = created.body.id;
   assert.equal(created.body.petty_cash_disbursed_cents, 0);
 
+  const workshopOrder = await request('/api/workshop/orders', jsonOptions('POST', {
+    clientId: client.body.id, productName: 'Profile-linked workshop order', machineType: 'manual',
+    targetDeliveryDate: '2026-12-31', salePriceCents: 10000, technicianIds: [],
+  }));
+  assert.equal(workshopOrder.response.status, 201, JSON.stringify(workshopOrder.body));
+  const clientProfile = await request(`/api/clients/${client.body.id}`);
+  assert.deepEqual(new Set(clientProfile.body.workNow.map((item) => item.source)), new Set(['maintenance', 'workshop']));
+  assert.equal(clientProfile.body.workNow.find((item) => item.source === 'maintenance').href, '/maintenance');
+  assert.equal(clientProfile.body.workNow.find((item) => item.source === 'workshop').href, `/workshop/${workshopOrder.body.id}`);
+
   const firstAdvance = await request(`/api/maintenance/orders/${orderId}/custody-advance`, jsonOptions('POST', {
     amountCents: 12500, notes: 'Initial field advance',
   }));

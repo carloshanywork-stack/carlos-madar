@@ -14,6 +14,7 @@ import {
 } from './modules/maintenance/service.js';
 import { recoverRepVisitUploads } from './modules/rep/service.js';
 import { startOperationsOutboxScheduler, publishOperationsEvent } from './modules/operations-events.js';
+import { startN8nDeliveryScheduler } from './modules/operations/n8n-delivery.js';
 import { startRepSupportAttachmentPurgeScheduler, stopRepSupportAttachmentPurgeScheduler, startBugStorageWatcher, stopBugStorageWatcher } from './modules/rep/support.js';
 
 const initialization = initializeDatabase();
@@ -65,6 +66,7 @@ if (initialization.adminCreated) {
 const server = app.listen(env.port, env.host, () => {
   console.log(`MADAR V2 API listening at http://${env.host}:${env.port}`);
   startOperationsOutboxScheduler();
+  startN8nDeliveryScheduler();
   startSystemBackupScheduler();
   startDatabaseMaintenanceScheduler();
   startRepSupportAttachmentPurgeScheduler();

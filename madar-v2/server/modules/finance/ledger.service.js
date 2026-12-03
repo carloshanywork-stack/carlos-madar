@@ -1,5 +1,5 @@
 import { db } from '../../database/connection.js';
-import { HttpError, nonNegativeInteger } from '../http.js';
+import { HttpError, nonNegativeInteger, positiveId } from '../http.js';
 import { MAX_SAFE_CENTS } from './treasury.service.js';
 
 // Double-entry journal for the closed-loop documents that are posted so far
@@ -41,6 +41,21 @@ function resolveAccount(database, mappingKey) {
   return account;
 }
 
+function resolveAccountId(database, accountIdValue) {
+  const accountId = positiveId(accountIdValue, 'accountId');
+  const account = database.prepare(`
+    SELECT id, code, name
+    FROM accounts
+    WHERE id = ? AND active = 1
+  `).get(accountId);
+  if (!account) {
+    throw new HttpError(409, 'Ledger account is missing or inactive.', {
+      apiCode: 'LEDGER_ACCOUNT_NOT_CONFIGURED',
+    });
+  }
+  return account;
+}
+
 function normalizeLine(line, index, database) {
   if (!line || typeof line !== 'object' || Array.isArray(line)) {
     throw new HttpError(400, `Journal line ${index + 1} must be an object.`);
@@ -51,7 +66,9 @@ function normalizeLine(line, index, database) {
     throw new HttpError(400, `Journal line ${index + 1} must have exactly one positive debit or credit amount.`);
   }
   return {
-    account: resolveAccount(database, line.mappingKey),
+    account: line.accountId === undefined
+      ? resolveAccount(database, line.mappingKey)
+      : resolveAccountId(database, line.accountId),
     debitCents,
     creditCents,
     description: typeof line.description === 'string' ? line.description.trim().slice(0, 500) : '',
@@ -61,7 +78,7 @@ function normalizeLine(line, index, database) {
 export function readJournalEntry(entryId, database = db) {
   const entry = database.prepare(`
     SELECT id, source_type, source_id, source_key, entry_date, description, status,
-      total_debit_cents, total_credit_cents, created_by, created_at, posted_at
+      total_debit_cents, total_credit_cents, reverses_entry_id, created_by, created_at, posted_at
     FROM journal_entries WHERE id = ?
   `).get(entryId);
   if (!entry) throw new HttpError(404, 'Journal entry was not found.');
@@ -81,6 +98,7 @@ export function readJournalEntry(entryId, database = db) {
     entryDate: entry.entry_date,
     description: entry.description,
     status: entry.status,
+    reversesEntryId: entry.reverses_entry_id ?? null,
     totalDebitCents: Number(entry.total_debit_cents),
     totalCreditCents: Number(entry.total_credit_cents),
     createdBy: entry.created_by,
@@ -183,6 +201,21 @@ export function postJournalEntry({
     normalized.forEach((line, index) => {
       insertLine.run(id, index + 1, line.account.id, line.description, line.debitCents, line.creditCents);
     });
+    // Independent of the caller's arithmetic: the persisted header must equal the
+    // persisted lines, inside the same transaction, or the whole post rolls back.
+    const persisted = database.prepare(`
+      SELECT COUNT(*) AS line_count,
+        COALESCE(SUM(debit_cents), 0) AS debit_sum,
+        COALESCE(SUM(credit_cents), 0) AS credit_sum
+      FROM journal_lines WHERE journal_entry_id = ?
+    `).get(id);
+    if (Number(persisted.line_count) !== normalized.length
+        || BigInt(persisted.debit_sum) !== totalDebit
+        || BigInt(persisted.credit_sum) !== totalCredit) {
+      throw new HttpError(500, 'Journal entry header does not match its persisted lines.', {
+        apiCode: 'JOURNAL_ENTRY_LINE_MISMATCH',
+      });
+    }
     return id;
   })();
 
@@ -191,9 +224,32 @@ export function postJournalEntry({
 
 /** AR debit / sales revenue credit for a new sales invoice. */
 export function postSalesInvoiceJournal(
-  { invoiceId, code, totalCents, entryDate, actorId = null, database: explicitDatabase },
+  { invoiceId, code, totalCents, taxCents = 0, entryDate, actorId = null, database: explicitDatabase },
   database = db,
 ) {
+  const target = explicitDatabase ?? database;
+  const netCents = totalCents - taxCents;
+  if (!Number.isSafeInteger(taxCents) || taxCents < 0 || taxCents > totalCents) {
+    throw new HttpError(400, 'Sales invoice tax must be a non-negative part of the total.');
+  }
+  const lines = [
+    { mappingKey: 'accounts_receivable', debitCents: totalCents, description: `فاتورة مبيعات ${code}` },
+    { mappingKey: 'sales_revenue', creditCents: netCents, description: `فاتورة مبيعات ${code}` },
+  ];
+  if (taxCents > 0) {
+    // The VAT liability account is a financial-policy value. Until finance
+    // approves the mapping the invoice is refused (and rolled back) rather than
+    // silently posting tax as revenue or inventing an account code.
+    const mapping = target.prepare(`SELECT m.account_id FROM account_mappings m
+      JOIN accounts a ON a.id = m.account_id
+      WHERE m.mapping_key = 'tax_payable' AND m.approved = 1 AND a.active = 1`).get();
+    if (!mapping) {
+      throw new HttpError(409, 'Sales tax requires an approved tax_payable account mapping before invoices can be issued.', {
+        apiCode: 'VAT_MAPPING_NOT_APPROVED',
+      });
+    }
+    lines.push({ mappingKey: 'tax_payable', creditCents: taxCents, description: `ضريبة قيمة مضافة ${code}` });
+  }
   return postJournalEntry({
     sourceType: 'sales_invoice',
     sourceId: invoiceId,
@@ -201,11 +257,8 @@ export function postSalesInvoiceJournal(
     entryDate,
     description: `فاتورة مبيعات ${code}`,
     actorId,
-    lines: [
-      { mappingKey: 'accounts_receivable', debitCents: totalCents, description: `فاتورة مبيعات ${code}` },
-      { mappingKey: 'sales_revenue', creditCents: totalCents, description: `فاتورة مبيعات ${code}` },
-    ],
-  }, explicitDatabase ?? database);
+    lines,
+  }, target);
 }
 
 /** Cash debit / AR credit for a new sales receipt; keyed by its treasury entry. */
@@ -243,31 +296,100 @@ function periodOf(entryDate) { return String(entryDate).slice(0, 7); }
 /** Throw if the YYYY-MM reference period for entryDate is closed. */
 export function assertPeriodOpen(entryDate, database = db) {
   const yearMonth = periodOf(entryDate);
-  let row = null;
+  let row;
   try {
     row = database.prepare('SELECT status FROM accounting_periods WHERE year_month = ?').get(yearMonth) ?? null;
-  } catch { row = null; } // table may not exist yet on a legacy DB
+  } catch (error) {
+    // Fail closed: a period that cannot be read must block posting rather than
+    // silently behave like an open period.
+    throw new HttpError(500, `Accounting period ${yearMonth} could not be read; posting is blocked.`, {
+      apiCode: 'ACCOUNTING_PERIOD_UNREADABLE',
+    });
+  }
   if (row && row.status === 'closed') {
     throw new HttpError(409, `Accounting period ${yearMonth} is closed.`, { apiCode: 'ACCOUNTING_PERIOD_CLOSED' });
   }
 }
 
-export function closeAccountingPeriod(yearMonth, actorId = null, database = db) {
+export function listAccountingPeriods(database = db) {
+  return database.prepare(`
+    SELECT period.*, actor.full_name AS closed_by_name
+    FROM accounting_periods period
+    LEFT JOIN users actor ON actor.id = period.closed_by
+    ORDER BY period.year_month DESC
+  `).all().map((row) => ({
+    ...row,
+    recent_events: database.prepare(`
+      SELECT event.id, event.action, event.reason, event.occurred_at, user.full_name AS actor_name
+      FROM accounting_period_events event
+      LEFT JOIN users user ON user.id = event.actor_id
+      WHERE event.year_month = ?
+      ORDER BY event.id DESC LIMIT 5
+    `).all(row.year_month),
+  }));
+}
+
+export function listAccountingPeriodEvents(yearMonth, database = db) {
+  assertValidYearMonth(yearMonth);
+  return database.prepare(`
+    SELECT event.id, event.year_month, event.action, event.reason, event.occurred_at,
+      user.full_name AS actor_name
+    FROM accounting_period_events event
+    LEFT JOIN users user ON user.id = event.actor_id
+    WHERE event.year_month = ? ORDER BY event.id
+  `).all(yearMonth);
+}
+
+function recordPeriodEvent(database, yearMonth, action, actorId, reason) {
+  database.prepare(`INSERT INTO accounting_period_events (year_month, action, actor_id, reason)
+    VALUES (?, ?, ?, ?)`).run(yearMonth, action, actorId, reason ?? null);
+}
+
+function normalizePeriodArguments(second, third) {
+  const isDatabase = (value) => value && typeof value.prepare === 'function';
+  if (third !== undefined) {
+    const options = second && typeof second === 'object' ? second : { actorId: second };
+    return { options, database: third };
+  }
+  if (isDatabase(second)) return { options: {}, database: second };
+  return { options: second && typeof second === 'object' ? second : { actorId: second }, database: db };
+}
+
+export function closeAccountingPeriod(yearMonth, second = null, third) {
+  const { options, database } = normalizePeriodArguments(second, third);
+  const actorId = options.actorId ?? null;
+  const reason = options.reason ?? null;
   assertValidYearMonth(yearMonth);
   return database.transaction(() => {
-    database.prepare(`INSERT INTO accounting_periods (year_month, status, closed_at, closed_by)
-      VALUES (?, 'closed', CURRENT_TIMESTAMP, ?)
-      ON CONFLICT(year_month) DO UPDATE SET status='closed', closed_at=CURRENT_TIMESTAMP, closed_by=excluded.closed_by`)
-      .run(yearMonth, actorId);
+    const existing = database.prepare('SELECT status FROM accounting_periods WHERE year_month = ?').get(yearMonth);
+    if (existing?.status === 'closed') {
+      throw new HttpError(409, `Accounting period ${yearMonth} is already closed.`, { apiCode: 'ACCOUNTING_PERIOD_ALREADY_CLOSED' });
+    }
+    database.prepare(`INSERT INTO accounting_periods (year_month, status, closed_at, closed_by, notes)
+      VALUES (?, 'closed', CURRENT_TIMESTAMP, ?, ?)
+      ON CONFLICT(year_month) DO UPDATE SET status='closed', closed_at=CURRENT_TIMESTAMP,
+        closed_by=excluded.closed_by, notes=COALESCE(excluded.notes, accounting_periods.notes)`)
+      .run(yearMonth, actorId, reason ?? null);
+    recordPeriodEvent(database, yearMonth, 'close', actorId, reason ?? null);
     return database.prepare('SELECT * FROM accounting_periods WHERE year_month = ?').get(yearMonth);
   })();
 }
 
-export function reopenAccountingPeriod(yearMonth, database = db) {
+export function reopenAccountingPeriod(yearMonth, second = null, third) {
+  const { options, database } = normalizePeriodArguments(second, third);
+  const actorId = options.actorId ?? null;
+  const reason = options.reason ?? null;
   assertValidYearMonth(yearMonth);
   return database.transaction(() => {
-    database.prepare(`UPDATE accounting_periods SET status='open', closed_at=NULL, closed_by=NULL WHERE year_month=?`).run(yearMonth);
-    return database.prepare('SELECT * FROM accounting_periods WHERE year_month = ?').get(yearMonth) ?? null;
+    const existing = database.prepare('SELECT status FROM accounting_periods WHERE year_month = ?').get(yearMonth);
+    if (!existing) throw new HttpError(404, `Accounting period ${yearMonth} was not found.`);
+    if (existing.status !== 'closed') {
+      throw new HttpError(409, `Accounting period ${yearMonth} is already open.`, { apiCode: 'ACCOUNTING_PERIOD_ALREADY_OPEN' });
+    }
+    // Keep closed_at/closed_by as the last closure; the event log carries the full history.
+    database.prepare("UPDATE accounting_periods SET status='open' WHERE year_month=?").run(yearMonth);
+    recordPeriodEvent(database, yearMonth, 'reopen', actorId, reason ?? null);
+    return database.prepare('SELECT * FROM accounting_periods WHERE year_month = ?').get(yearMonth);
   })();
 }
 
@@ -306,4 +428,79 @@ export function reverseJournalEntry(entryId, { actorId = null, entryDate = null,
     database.prepare("UPDATE journal_entries SET status='reversed' WHERE id = ?").run(id);
     return readJournalEntry(reversalId, database);
   })();
+}
+
+export function listJournalEntries({ limit = 50, offset = 0, month = null } = {}, database = db) {
+  const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 200);
+  const safeOffset = Math.max(Number(offset) || 0, 0);
+  const params = [];
+  let where = '';
+  if (month) {
+    assertValidYearMonth(month);
+    where = "WHERE entry.entry_date LIKE ?";
+    params.push(`${month}-%`);
+  }
+  const rows = database.prepare(`
+    SELECT entry.id, entry.source_type, entry.source_id, entry.source_key, entry.entry_date,
+      entry.description, entry.status, entry.total_debit_cents, entry.total_credit_cents,
+      entry.reverses_entry_id, entry.created_by, entry.posted_at,
+      (SELECT COUNT(*) FROM journal_lines line WHERE line.journal_entry_id = entry.id) AS line_count
+    FROM journal_entries entry
+    ${where}
+    ORDER BY entry.id DESC LIMIT ? OFFSET ?
+  `).all(...params, safeLimit, safeOffset);
+  return {
+    entries: rows.map((row) => ({
+      ...row,
+      total_debit_cents: Number(row.total_debit_cents),
+      total_credit_cents: Number(row.total_credit_cents),
+    })),
+    limit: safeLimit,
+    offset: safeOffset,
+  };
+}
+
+/**
+ * Read-only integrity report: header totals must equal the sum of persisted
+ * lines and be non-zero/equal; each entry may have at most one reversal.
+ */
+export function getLedgerReconciliation(database = db) {
+  const rows = database.prepare(`
+    SELECT entry.id, entry.source_key, entry.status,
+      entry.total_debit_cents, entry.total_credit_cents,
+      COUNT(line.id) AS line_count,
+      COALESCE(SUM(line.debit_cents), 0) AS line_debit_cents,
+      COALESCE(SUM(line.credit_cents), 0) AS line_credit_cents,
+      (SELECT COUNT(*) FROM journal_entries reversal WHERE reversal.reverses_entry_id = entry.id) AS reversal_count
+    FROM journal_entries entry
+    LEFT JOIN journal_lines line ON line.journal_entry_id = entry.id
+    GROUP BY entry.id
+    ORDER BY entry.id
+  `).all();
+  const problems = [];
+  for (const row of rows) {
+    const headerDebit = BigInt(row.total_debit_cents);
+    const headerCredit = BigInt(row.total_credit_cents);
+    if (headerDebit !== headerCredit || headerDebit === 0n) {
+      problems.push({ entryId: row.id, code: 'HEADER_UNBALANCED', sourceKey: row.source_key });
+    }
+    if (Number(row.line_count) < 2
+        || BigInt(row.line_debit_cents) !== headerDebit
+        || BigInt(row.line_credit_cents) !== headerCredit) {
+      problems.push({ entryId: row.id, code: 'LINES_DO_NOT_MATCH_HEADER', sourceKey: row.source_key });
+    }
+    if (Number(row.reversal_count) > 1) {
+      problems.push({ entryId: row.id, code: 'MULTIPLE_REVERSALS', sourceKey: row.source_key });
+    }
+  }
+  const duplicates = database.prepare(`
+    SELECT source_key, COUNT(*) AS count FROM journal_entries GROUP BY source_key HAVING COUNT(*) > 1
+  `).all();
+  return {
+    checkedEntries: rows.length,
+    problemCount: problems.length,
+    problems,
+    duplicateSourceKeys: duplicates,
+    checkedAt: new Date().toISOString(),
+  };
 }

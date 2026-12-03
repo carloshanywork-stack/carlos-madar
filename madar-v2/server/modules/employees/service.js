@@ -2,6 +2,10 @@ import { db } from '../../database/connection.js';
 import { recordAudit } from '../audit.js';
 import { assertCashAvailable, insertTreasuryEntry } from '../finance/treasury.service.js';
 import {
+  assertOperationalLedgerEventReady,
+  postOperationalLedgerEvent,
+} from '../finance/operational-ledger.service.js';
+import {
   allowOnlyKeys,
   HttpError,
   isoDate,
@@ -455,8 +459,8 @@ function payrollDetailMaps(month, database) {
   const adjustments = database.prepare(`SELECT employee_id, kind, amount_cents, description, created_at
     FROM employee_payroll_adjustments WHERE month_year = ? AND deleted_at IS NULL
     ORDER BY id`).all(month);
-  const advances = database.prepare(`SELECT employee_id, amount_cents, notes, created_at
-    FROM employee_salary_advances WHERE month_year = ? ORDER BY id`).all(month);
+  const advances = database.prepare(`SELECT id, employee_id, amount_cents, notes, created_at
+    FROM employee_salary_advances WHERE month_year = ? AND settled_at IS NULL ORDER BY id`).all(month);
   const adjustmentMap = new Map();
   for (const row of adjustments) {
     if (!adjustmentMap.has(row.employee_id)) adjustmentMap.set(row.employee_id, []);
@@ -491,6 +495,8 @@ function calculateDraftPayroll(monthValue, database) {
         adjustments: detailMaps.adjustmentMap.get(line.employee_id) ?? [],
         advance_details: detailMaps.advanceMap.get(line.employee_id) ?? [],
       }));
+    const advanceLinkCount = database.prepare('SELECT COUNT(*) c FROM payroll_line_advances WHERE payroll_run_id = ?')
+      .get(existingRun.id).c;
     return {
       run: existingRun,
       month,
@@ -505,6 +511,13 @@ function calculateDraftPayroll(monthValue, database) {
       },
       pending_overtime_count: 0,
       finalized: true,
+      disbursed: Boolean(existingRun.disbursed_at),
+      disbursed_at: existingRun.disbursed_at ?? null,
+      disbursed_treasury_entry_id: existingRun.disbursed_treasury_entry_id ?? null,
+      needs_reconciliation: Number(existingRun.total_advances_cents) > 0
+        && Number(advanceLinkCount) === 0,
+      reconciled_at: existingRun.reconciled_at ?? null,
+      advance_link_count: Number(advanceLinkCount),
     };
   }
   const employees = database.prepare(`
@@ -533,7 +546,7 @@ function calculateDraftPayroll(monthValue, database) {
     WHERE month_year = ? AND deleted_at IS NULL GROUP BY employee_id`).all(month);
   const adjustmentsByEmployee = new Map(adjustments.map((row) => [row.employee_id, row]));
   const advances = database.prepare(`SELECT employee_id, COALESCE(SUM(amount_cents), 0) AS advances_cents
-    FROM employee_salary_advances WHERE month_year = ? GROUP BY employee_id`).all(month);
+    FROM employee_salary_advances WHERE month_year = ? AND settled_at IS NULL GROUP BY employee_id`).all(month);
   const advancesByEmployee = new Map(advances.map((row) => [row.employee_id, row]));
   const lines = employees.map((employee) => {
     const record = byEmployee.get(employee.id) ?? {
@@ -589,7 +602,20 @@ function calculateDraftPayroll(monthValue, database) {
     if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw new HttpError(400, `Payroll ${key} exceeds the safe cents range.`);
     totals[key] = Number(value);
   }
-  return { run: existingRun ?? null, month, lines, totals, pending_overtime_count: Number(pendingOvertimeCount), finalized: false };
+  return {
+    run: existingRun ?? null,
+    month,
+    lines,
+    totals,
+    pending_overtime_count: Number(pendingOvertimeCount),
+    finalized: false,
+    disbursed: false,
+    disbursed_at: null,
+    disbursed_treasury_entry_id: null,
+    needs_reconciliation: false,
+    reconciled_at: null,
+    advance_link_count: 0,
+  };
 }
 
 export function getPayroll(monthValue, database = db) {
@@ -606,6 +632,8 @@ export function createEmployeeAdvance(employeeIdValue, input, actorId = null, da
   const notes = optionalText(body.notes, 'notes', { maxLength: 1000 });
   assertAttendanceMonthOpen(month, database);
   const advanceId = database.transaction(() => {
+    const entryDate = new Date().toISOString().slice(0, 10);
+    assertOperationalLedgerEventReady('salary_advance', entryDate, database);
     const employee = database.prepare(`SELECT id, name FROM employees
       WHERE id = ? AND active = 1 AND deleted_at IS NULL`).get(employeeId);
     if (!employee) throw new HttpError(404, 'Active employee was not found.');
@@ -618,6 +646,17 @@ export function createEmployeeAdvance(employeeIdValue, input, actorId = null, da
       (employee_id, month_year, amount_cents, treasury_entry_id, notes, created_by)
       VALUES (?, ?, ?, ?, ?, ?)`).run(employeeId, month, amountCents, entryId, notes, actorId);
     const id = Number(inserted.lastInsertRowid);
+    const postingDate = database.prepare('SELECT date(created_at) AS entry_date FROM treasury_entries WHERE id = ?')
+      .get(entryId).entry_date;
+    postOperationalLedgerEvent({
+      eventKey: 'salary_advance',
+      sourceId: id,
+      sourceKey: 'salary_advance:' + id,
+      entryDate: postingDate,
+      description: 'سلفة راتب ' + month + ' للموظف ' + employee.name,
+      actorId,
+      amounts: { amountCents },
+    }, database);
     recordAudit({ database, actorId, action: 'salary_advance', entityType: 'employee_salary_advance', entityId: id,
       newValues: { employee_id: employeeId, month, amount_cents: amountCents, treasury_entry_id: entryId, notes } });
     return id;
@@ -660,7 +699,10 @@ export function finalizePayroll(input, actorId = null, database = db) {
     throw new HttpError(409, `Review ${draft.pending_overtime_count} pending overtime record(s) before finalizing payroll for ${draft.month}.`);
   }
   const { start, end } = parseMonth(draft.month);
+  const accrualDate = new Date(new Date(end + 'T00:00:00.000Z').getTime() - 86_400_000)
+    .toISOString().slice(0, 10);
   const runId = database.transaction(() => {
+    assertOperationalLedgerEventReady('payroll_accrual', accrualDate, database);
     if (draft.run?.status === 'finalized') throw new HttpError(409, `Payroll for ${draft.month} has already been finalized.`);
     const pendingOvertime = database.prepare(`SELECT COUNT(*) AS count FROM employee_daily_attendance
       WHERE work_date >= ? AND work_date < ? AND overtime_status = 'pending'`).get(start, end).count;
@@ -690,14 +732,48 @@ export function finalizePayroll(input, actorId = null, database = db) {
       holiday_overtime_hours, normal_overtime_amount_cents, holiday_overtime_amount_cents, bonus_cents,
       advances_cents, absence_deduction_cents, other_deductions_cents, employee_name, department)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    database.prepare('DELETE FROM payroll_line_advances WHERE payroll_run_id = ?').run(id);
+    const insertAdvanceLink = database.prepare(`INSERT INTO payroll_line_advances
+      (payroll_run_id, payroll_line_id, advance_id, amount_cents) VALUES (?, ?, ?, ?)`);
     for (const line of draft.lines) {
-      insertLine.run(id, line.employee_id, line.base_salary_cents, line.present_days, line.absent_days, line.overtime_hours,
+      const inserted = insertLine.run(id, line.employee_id, line.base_salary_cents, line.present_days, line.absent_days, line.overtime_hours,
         line.overtime_amount_cents, line.deductions_cents, line.net_salary_cents, line.normal_overtime_hours,
         line.holiday_overtime_hours, line.normal_overtime_amount_cents, line.holiday_overtime_amount_cents,
         line.bonus_cents, line.advances_cents, line.absence_deduction_cents, line.other_deductions_cents,
         line.name, line.department);
+      const lineId = Number(inserted.lastInsertRowid);
+      let linkedCents = 0;
+      for (const advance of line.advance_details ?? []) {
+        insertAdvanceLink.run(id, lineId, advance.id, advance.amount_cents);
+        linkedCents += Number(advance.amount_cents);
+      }
+      if (linkedCents !== Number(line.advances_cents)) {
+        throw new HttpError(409, `Advance binding for ${line.name} does not match the payroll line.`, {
+          apiCode: 'PAYROLL_ADVANCE_MISMATCH',
+        });
+      }
     }
-    database.prepare(`UPDATE payroll_runs SET status = 'finalized', finalized_at = CURRENT_TIMESTAMP WHERE id = ?`).run(id);
+    database.prepare(`UPDATE payroll_runs SET status = 'finalized', finalized_at = CURRENT_TIMESTAMP,
+      reconciled_at = NULL, reconciled_by = NULL, reconcile_reason = NULL WHERE id = ?`).run(id);
+    const grossCents = draft.totals.total_base_cents + draft.totals.total_overtime_cents + draft.totals.total_bonus_cents;
+    const deductionsCents = grossCents - draft.totals.total_advances_cents - draft.totals.net_total_cents;
+    if (!Number.isSafeInteger(grossCents) || deductionsCents < 0 || !Number.isSafeInteger(deductionsCents)) {
+      throw new HttpError(409, `Payroll for ${draft.month} cannot be represented as balanced ledger amounts.`);
+    }
+    postOperationalLedgerEvent({
+      eventKey: 'payroll_accrual',
+      sourceId: id,
+      sourceKey: 'payroll_accrual:run:' + id,
+      entryDate: accrualDate,
+      description: 'استحقاق رواتب ' + draft.month,
+      actorId,
+      amounts: {
+        grossCents,
+        netCents: draft.totals.net_total_cents,
+        advancesCents: draft.totals.total_advances_cents,
+        deductionsCents,
+      },
+    }, database);
     recordAudit({ database, actorId, action: 'finalize_payroll', entityType: 'payroll_run', entityId: id,
       newValues: { month: draft.month, ...draft.totals, employee_count: draft.lines.length } });
     return id;
@@ -720,19 +796,64 @@ export function disbursePayroll(input, actorId = null, database = db) {
     if (!run) throw new HttpError(404, `No payroll run for ${month}.`);
     if (run.status !== 'finalized') throw new HttpError(409, `Payroll for ${month} must be accrued (finalized) before disbursement.`);
     if (run.disbursed_at) throw new HttpError(409, `Payroll for ${month} has already been disbursed.`);
+    assertOperationalLedgerEventReady('payroll_disbursement', new Date().toISOString().slice(0, 10), database);
     const lines = database.prepare('SELECT * FROM payroll_lines WHERE run_id = ? ORDER BY id').all(run.id);
     const netTotal = Number(run.net_total_cents);
     if (netTotal < 0) throw new HttpError(409, `Payroll for ${month} has a negative net total.`);
+
+    // Every deducted advance must be bound to its exact line before cash moves.
+    const links = database.prepare(`SELECT link.*, advance.employee_id, advance.settled_at
+      FROM payroll_line_advances link
+      JOIN employee_salary_advances advance ON advance.id = link.advance_id
+      WHERE link.payroll_run_id = ? ORDER BY link.id`).all(run.id);
+    const linkedCents = links.reduce((total, link) => total + Number(link.amount_cents), 0);
+    const advanceTotal = Number(run.total_advances_cents ?? 0);
+    if (advanceTotal > 0 && links.length === 0) {
+      throw new HttpError(409, `Payroll for ${month} was accrued before advance binding existed; reconcile it before disbursement.`, {
+        apiCode: 'PAYROLL_RECONCILIATION_REQUIRED',
+      });
+    }
+    if (linkedCents !== advanceTotal) {
+      throw new HttpError(409, `Payroll for ${month} advance binding (${linkedCents}) does not match the run total (${advanceTotal}).`, {
+        apiCode: 'PAYROLL_ADVANCE_MISMATCH',
+      });
+    }
+    const alreadySettled = links.find((link) => link.settled_at);
+    if (alreadySettled) {
+      throw new HttpError(409, `Advance ${alreadySettled.advance_id} was already settled by another payroll run.`, {
+        apiCode: 'PAYROLL_ADVANCE_ALREADY_SETTLED',
+      });
+    }
+
     // single cash payout from treasury
     assertCashAvailable(netTotal, database);
     const entryId = insertTreasuryEntry({
       database, kind: 'expense', category: 'صرف رواتب', amountCents: netTotal,
       reference: `Payroll ${month}`, notes: `صرف رواتب ${month}`, actorId,
     });
+    const entryDate = database.prepare('SELECT date(created_at) AS entry_date FROM treasury_entries WHERE id = ?')
+      .get(entryId).entry_date;
+    postOperationalLedgerEvent({
+      eventKey: 'payroll_disbursement',
+      sourceId: entryId,
+      sourceKey: 'payroll_disbursement:treasury:' + entryId,
+      entryDate,
+      description: 'صرف رواتب ' + month,
+      actorId,
+      amounts: { amountCents: netTotal },
+    }, database);
     database.prepare(`UPDATE payroll_runs SET disbursed_at = CURRENT_TIMESTAMP, disbursed_treasury_entry_id = ? WHERE id = ?`)
       .run(entryId, run.id);
-    // reset monthly advances for the new billing cycle
-    database.prepare(`UPDATE employee_salary_advances SET settled_at = CURRENT_TIMESTAMP WHERE month_year = ? AND settled_at IS NULL`).run(month);
+    // Settle exactly the advances deducted by this run; anything else stays open.
+    const settle = database.prepare(`UPDATE employee_salary_advances SET settled_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND settled_at IS NULL`);
+    let settledCount = 0;
+    for (const link of links) settledCount += settle.run(link.advance_id).changes;
+    if (settledCount !== links.length) {
+      throw new HttpError(409, 'Payroll advance settlement changed concurrently; the disbursement was rolled back.', {
+        apiCode: 'PAYROLL_ADVANCE_ALREADY_SETTLED',
+      });
+    }
     recordAudit({ database, actorId, action: 'disburse_payroll', entityType: 'payroll_run', entityId: run.id,
       newValues: { month, net_total_cents: netTotal, treasury_entry_id: entryId, employee_count: lines.length } });
     return {
@@ -747,4 +868,61 @@ export function disbursePayroll(input, actorId = null, database = db) {
       })),
     };
   })();
+}
+
+/**
+ * Explicit reconciliation for payroll runs accrued before advance binding existed,
+ * or after a manual correction. Binds the run's deducted advances to its lines and
+ * records who approved the reconciliation and why. Never moves cash.
+ */
+export function reconcilePayrollAdvances(input, actorId = null, database = db) {
+  const body = requireObject(input);
+  allowOnlyKeys(body, ['month', 'reason']);
+  const { month } = parseMonth(body.month);
+  const reason = requireText(body.reason, 'reason', { maxLength: 500 });
+  return database.transaction(() => {
+    const run = database.prepare('SELECT * FROM payroll_runs WHERE month_year = ?').get(month);
+    if (!run) throw new HttpError(404, `No payroll run for ${month}.`);
+    if (run.status !== 'finalized') throw new HttpError(409, `Payroll for ${month} must be accrued before reconciliation.`);
+    if (run.disbursed_at) throw new HttpError(409, `Payroll for ${month} has already been disbursed.`);
+    const existingLinks = database.prepare('SELECT COUNT(*) c FROM payroll_line_advances WHERE payroll_run_id = ?')
+      .get(run.id).c;
+    if (existingLinks > 0) {
+      throw new HttpError(409, `Payroll for ${month} already has advance bindings.`, { apiCode: 'PAYROLL_RECONCILIATION_NOT_REQUIRED' });
+    }
+    const lines = database.prepare('SELECT * FROM payroll_lines WHERE run_id = ? ORDER BY id').all(run.id);
+    const insertLink = database.prepare(`INSERT INTO payroll_line_advances
+      (payroll_run_id, payroll_line_id, advance_id, amount_cents) VALUES (?, ?, ?, ?)`);
+    let bound = 0;
+    const problems = [];
+    for (const line of lines) {
+      const expected = Number(line.advances_cents ?? 0);
+      if (expected === 0) continue;
+      const advances = database.prepare(`SELECT id, amount_cents FROM employee_salary_advances
+        WHERE employee_id = ? AND month_year = ? AND settled_at IS NULL
+          AND id NOT IN (SELECT advance_id FROM payroll_line_advances)
+        ORDER BY id`).all(line.employee_id, month);
+      let sum = 0;
+      for (const advance of advances) {
+        if (sum + Number(advance.amount_cents) > expected) continue;
+        insertLink.run(run.id, line.id, advance.id, advance.amount_cents);
+        sum += Number(advance.amount_cents);
+        bound += 1;
+      }
+      if (sum !== expected) {
+        problems.push({ employee_id: line.employee_id, expected, bound: sum });
+      }
+    }
+    if (problems.length > 0) {
+      throw new HttpError(409, 'Advance reconciliation could not match every line; correct the advances first.', {
+        apiCode: 'PAYROLL_RECONCILIATION_MISMATCH',
+        details: problems,
+      });
+    }
+    database.prepare(`UPDATE payroll_runs SET reconciled_at = CURRENT_TIMESTAMP, reconciled_by = ?, reconcile_reason = ?
+      WHERE id = ?`).run(actorId, reason, run.id);
+    recordAudit({ database, actorId, action: 'reconcile_payroll_advances', entityType: 'payroll_run', entityId: run.id,
+      newValues: { month, reason, bound_advances: bound } });
+    return { month, boundAdvances: bound, reconciled: true };
+  }).immediate();
 }

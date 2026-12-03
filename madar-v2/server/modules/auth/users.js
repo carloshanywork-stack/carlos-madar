@@ -5,9 +5,10 @@ import { recordAudit } from '../audit.js';
 import { requestActorId } from '../actor.js';
 import { asyncHandler, allowOnlyKeys, HttpError, requireObject, requireText } from '../http.js';
 import { syncEmployeeForUser } from '../employees/user-sync.js';
+import { USER_ROLES } from './roles.js';
 
 const router = Router();
-const USER_ROLES = ['admin', 'supervisor', 'sales', 'operations', 'purchasing', 'finance', 'accountant', 'rep'];
+
 
 function requireAdmin(req, res, next) {
   if (req.user?.role !== 'admin') {

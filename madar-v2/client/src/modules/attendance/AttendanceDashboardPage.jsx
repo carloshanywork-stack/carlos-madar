@@ -44,9 +44,9 @@ function formatElapsed(clockInTime) {
   return `${hours} س و ${minutes} د`;
 }
 
-export default function AttendanceDashboardPage({ isAdmin = true }) {
+export default function AttendanceDashboardPage({ isAdmin = true, initialTab = 'live', onTabChange }) {
   const navigate = useNavigate();
-  const [tab, setTab] = useState('live');
+  const [tab, setTab] = useState(() => ['live', 'overtime', 'monthly'].includes(initialTab) ? initialTab : 'live');
   const [date, setDate] = useState(currentDate());
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -69,6 +69,10 @@ export default function AttendanceDashboardPage({ isAdmin = true }) {
     const timer = setInterval(() => setTick((prev) => prev + 1), 60000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    setTab(['live', 'overtime', 'monthly'].includes(initialTab) ? initialTab : 'live');
+  }, [initialTab]);
 
   // Fetch Attendance Records
   const { data: attendance, loading, error: attendanceError, reload: reloadAttendance } = useApi(
@@ -284,7 +288,7 @@ export default function AttendanceDashboardPage({ isAdmin = true }) {
       />
 
       <div className="madar-section">
-        <Tabs items={tabs} value={tab} onChange={setTab} ariaLabel="أقسام الحضور والورديات" />
+        <Tabs items={tabs} value={tab} onChange={(next) => { setTab(next); onTabChange?.(next); }} ariaLabel="أقسام الحضور والورديات" />
       </div>
 
       {toastMessage && <Toast message={toastMessage} onClose={() => setToastMessage('')} />}

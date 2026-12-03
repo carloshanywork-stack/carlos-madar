@@ -18,6 +18,7 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import Tabs from '../../components/ui/Tabs.jsx';
 import Toast from '../../components/ui/Toast.jsx';
 import QuotationEstimatorModal from './QuotationEstimatorModal.jsx';
+import CutPlanPreviewModal from './CutPlanPreviewModal.jsx';
 import ProcurementHub from './ProcurementHub.jsx';
 
 const stages = [
@@ -28,6 +29,12 @@ const stages = [
   { value: 'procurement', label: 'المشتريات والتوريدات' },
 ];
 const machineLabels = { cnc_router: 'CNC Router', laser: 'Laser', both: 'Both', manual: 'Manual' };
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character]);
+}
 
 export default function WorkshopPage({ canMutate = false, canViewFinance = false, defaultStage = null }) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -48,6 +55,8 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
 
   const [createOpen, setCreateOpen] = useState(false);
   const [estimatorOpen, setEstimatorOpen] = useState(false);
+  const [cutPlanOpen, setCutPlanOpen] = useState(false);
+  const [cutPlanDraft, setCutPlanDraft] = useState(null);
   const [readyOrder, setReadyOrder] = useState(null);
   const [selectedTechnicians, setSelectedTechnicians] = useState([]);
   const [registerOffcut, setRegisterOffcut] = useState(false);
@@ -61,6 +70,42 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
 
   const filteredQuotes = useMemo(() => (quotations ?? []).filter((q) =>
     `${q.quotation_code} ${q.client_name} ${q.title}`.toLowerCase().includes(search.toLowerCase())), [quotations, search]);
+
+  async function printQuotation(quotation) {
+    const popup = window.open('', '_blank');
+    if (!popup) {
+      showToast('اسمح بفتح نافذة الطباعة لعرض مستند السعر وحفظه PDF.', 'error');
+      return;
+    }
+    popup.opener = null;
+    popup.document.write('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>عرض السعر</title></head><body>جارٍ تجهيز المستند…</body></html>');
+    popup.document.close();
+    try {
+      const quote = await api.get(`/api/workshop/quotations/${quotation.id}`);
+      const invoice = quote.documents?.invoice;
+      const subtotalCents = invoice?.subtotal_cents ?? quote.net_sale_price_cents ?? 0;
+      const taxCents = invoice?.tax_cents ?? quote.tax_cents ?? 0;
+      const totalCents = invoice?.total_cents ?? quote.gross_total_cents ?? subtotalCents + taxCents;
+      const taxRateBps = quote.sales_tax_rate_bps ?? 0;
+      const lines = invoice?.salesLines?.length ? invoice.salesLines : [{
+        description: quote.title,
+        quantity: 1,
+        unit: 'مشروع',
+        unit_price_cents: subtotalCents,
+        line_total_cents: subtotalCents,
+      }];
+      const lineRows = lines.map((line) => `<tr><td>${escapeHtml(line.description)}</td><td>${escapeHtml(line.quantity)}</td><td>${escapeHtml(line.unit)}</td><td>${escapeHtml(formatMoney(line.unit_price_cents))}</td><td>${escapeHtml(formatMoney(line.line_total_cents))}</td></tr>`).join('');
+      popup.document.open();
+      popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${escapeHtml(quote.quotation_code)} · عرض سعر MADAR</title><style>
+        body{font-family:Arial,sans-serif;color:#172a36;margin:0;padding:32px;background:#fff}main{max-width:850px;margin:auto;border:1px solid #d4dee2;border-radius:14px;padding:28px}header{display:flex;justify-content:space-between;gap:24px;align-items:start;border-bottom:2px solid #176b56;padding-bottom:18px;margin-bottom:22px}h1{font-size:25px;margin:0 0 10px}p{margin:5px 0;color:#4f606b;font-size:13px}.code{font-weight:bold;color:#176b56;font-size:16px}table{width:100%;border-collapse:collapse;margin-top:18px}th,td{padding:12px 9px;border-bottom:1px solid #e1e8eb;text-align:right;font-size:13px}th{background:#f3f7f5;color:#42525b}.totals{width:min(100%,360px);margin:18px 0 0 auto}.totals div{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #e1e8eb}.totals .grand{font-size:18px;font-weight:bold;color:#176b56;border-bottom:0}.actions{margin-top:24px;text-align:left}.actions button{padding:10px 18px;border:0;border-radius:8px;background:#176b56;color:white;font-weight:bold;cursor:pointer}@media print{body{padding:0}main{border:0;border-radius:0;padding:12mm}.actions{display:none}}
+        </style></head><body><main><header><div><h1>عرض سعر · MADAR</h1><p>العميل: <strong>${escapeHtml(quote.client_name)}</strong></p><p>الموضوع: ${escapeHtml(quote.title)}</p><p>تاريخ العرض: ${escapeHtml(formatDate(quote.created_at))}</p><p>الفاتورة: ${escapeHtml(invoice?.code ?? 'لم تصدر بعد')} · أمر التشغيل: ${escapeHtml(quote.documents?.order?.order_code ?? 'لم يصدر بعد')}</p></div><div class="code">${escapeHtml(quote.quotation_code)}</div></header><table><thead><tr><th>البند</th><th>الكمية</th><th>الوحدة</th><th>سعر الوحدة</th><th>الإجمالي</th></tr></thead><tbody>${lineRows}</tbody></table><section class="totals"><div><span>الصافي</span><strong>${escapeHtml(formatMoney(subtotalCents))}</strong></div><div><span>ضريبة القيمة المضافة · ${escapeHtml((taxRateBps / 100) + '%')}</span><strong>${escapeHtml(formatMoney(taxCents))}</strong></div><div class="grand"><span>الإجمالي</span><strong>${escapeHtml(formatMoney(totalCents))}</strong></div></section><div class="actions"><button onclick="window.print()">طباعة / حفظ PDF</button></div></main></body></html>`);
+      popup.document.close();
+      popup.focus();
+    } catch (caught) {
+      popup.close();
+      showToast(errorMessage(caught), 'error');
+    }
+  }
 
   async function createOrder(event) {
     event.preventDefault();
@@ -127,9 +172,45 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
   async function handleApproveQuote(quoteId) {
     setSaving(true);
     try {
-      await api.post(`/api/workshop/quotations/${quoteId}/approve`);
+      const approved = await api.post(`/api/workshop/quotations/${quoteId}/approve`, {});
       await reloadQuotes();
-      showToast('تم اعتماد عرض السعر وتجميد اللقطة بنجاح.');
+      if (approved?.documents?.invoice) {
+        showToast(`تم الاعتماد وإصدار الفاتورة ${approved.documents.invoice.code} وأمر التشغيل ${approved.documents.order.order_code} بربط فريد.`);
+      } else {
+        showToast('تم اعتماد عرض السعر وتجميد اللقطة بنجاح.');
+      }
+    } catch (caught) {
+      // A stale cut estimate must never be approved silently: the server reports
+      // exactly what changed, and a supervisor may record an explicit override.
+      if (caught?.payload?.code === 'QUOTATION_ESTIMATE_STALE') {
+        const details = caught.payload?.details ?? {};
+        const changed = [
+          ...(details.changedPrices ?? []).map((item) => `سعر ${item.code}: ${item.expectedCents} → ${item.actualCents}`),
+          ...(details.changedAvailability ?? []).map((item) => `رصيد ${item.code}: ${item.expectedQuantity} → ${item.actualQuantity}`),
+          ...(details.missing ?? []).map((code) => `الخامة ${code} لم تعد نشطة`),
+        ].join('\n');
+        const reason = window.prompt(`تقدير القص قديم، تغيّر بعد المعاينة:\n${changed}\n\nاكتب سبب التجاوز للمتابعة، أو اتركه فارغًا للتحديث:`);
+        if (!reason || !reason.trim()) {
+          showToast('لم يُعتمد العرض. أعد المعاينة لتحديث التقدير.', 'error');
+          return;
+        }
+        await api.post(`/api/workshop/quotations/${quoteId}/approve`, { overrideReason: reason.trim() });
+        await reloadQuotes();
+        showToast('تم الاعتماد مع تسجيل سبب تجاوز التقدير القديم.', 'warning');
+        return;
+      }
+      showToast(errorMessage(caught), 'error');
+    } finally { setSaving(false); }
+  }
+
+  async function handleRejectQuote(quoteId, quoteCode) {
+    const reason = window.prompt(`سبب رفض عرض السعر ${quoteCode}؟ (اختياري)`);
+    if (reason === null) return;
+    setSaving(true);
+    try {
+      await api.post(`/api/workshop/quotations/${quoteId}/reject`, { reason: reason || undefined });
+      await reloadQuotes();
+      showToast('تم رفض عرض السعر دون أي أثر مالي.');
     } catch (caught) { showToast(errorMessage(caught), 'error'); }
     finally { setSaving(false); }
   }
@@ -158,6 +239,9 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
           <div style={{ display: 'flex', gap: 8 }}>
             <Button variant="secondary" icon="calculator" onClick={() => setEstimatorOpen(true)}>
               حاسبة تسعير جديدة
+            </Button>
+            <Button variant="secondary" icon="wrench" onClick={() => setCutPlanOpen(true)}>
+              معاينة القص
             </Button>
             {canMutate && (
               <Button icon="plus" onClick={() => { setFormError(''); setSelectedTechnicians([]); setCreateOpen(true); }}>
@@ -214,6 +298,8 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
                     <th>المنتج</th>
                     {canViewFinance && <th>التكلفة المقدرة</th>}
                     {canViewFinance && <th>صافي سعر البيع</th>}
+                    {canViewFinance && <th>الضريبة</th>}
+                    {canViewFinance && <th>الإجمالي</th>}
                     {canViewFinance && <th>الهامش</th>}
                     <th>الحالة</th>
                     <th>إجراءات</th>
@@ -231,6 +317,8 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
                       <td>{q.product_type === 'channel_letters' ? 'حروف أكريليك مضيئة' : q.product_type}</td>
                       {canViewFinance && <td>{formatMoney(q.estimated_cost_cents)}</td>}
                       {canViewFinance && <td className="madar-money">{formatMoney(q.net_sale_price_cents)}</td>}
+                      {canViewFinance && <td>{formatMoney(q.tax_cents ?? 0)}{q.sales_tax_rate_bps ? ` · ${q.sales_tax_rate_bps / 100}%` : ''}</td>}
+                      {canViewFinance && <td className="madar-money">{formatMoney(q.gross_total_cents ?? ((q.net_sale_price_cents ?? 0) + (q.tax_cents ?? 0)))}</td>}
                       {canViewFinance && (
                         <td>
                           <span style={{ color: (q.target_margin || 0) >= 0.20 ? '#16a34a' : '#e11d48', fontWeight: 600 }}>
@@ -241,9 +329,15 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
                       <td><Badge status={q.status} /></td>
                       <td>
                         <div style={{ display: 'flex', gap: 6 }}>
-                          {q.status !== 'approved' && q.status !== 'converted_to_order' && (
+                          {canViewFinance && <Button size="small" variant="ghost" disabled={saving} onClick={() => void printQuotation(q)}>طباعة PDF</Button>}
+                          {q.status !== 'approved' && q.status !== 'converted_to_order' && q.status !== 'rejected' && (
                             <Button size="small" variant="secondary" disabled={saving} onClick={() => handleApproveQuote(q.id)}>
                               اعتماد
+                            </Button>
+                          )}
+                          {(q.status === 'draft' || q.status === 'pending_approval') && (
+                            <Button size="small" variant="ghost" disabled={saving} onClick={() => handleRejectQuote(q.id, q.quotation_code)}>
+                              رفض
                             </Button>
                           )}
                           {q.status === 'approved' && (
@@ -321,11 +415,27 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
       )}
 
       {/* Estimator Modal */}
+      <CutPlanPreviewModal
+        open={cutPlanOpen}
+        onClose={() => setCutPlanOpen(false)}
+        materials={materials ?? []}
+        canViewFinance={canViewFinance}
+        onUsePlan={(inputs) => {
+          setCutPlanDraft(inputs);
+          setEstimatorOpen(true);
+          showToast('تم تجهيز مدخلات خطة القص؛ احفظها مع عرض السعر لتجميدها.');
+        }}
+      />
+
       <QuotationEstimatorModal
         open={estimatorOpen}
         onClose={() => setEstimatorOpen(false)}
         clients={clients ?? []}
+        cutPlan={cutPlanDraft}
+        onClearCutPlan={() => setCutPlanDraft(null)}
+        canViewFinance={canViewFinance}
         onCreated={() => {
+          setCutPlanDraft(null);
           showToast('تم حفظ المقايسة وعرض السعر بنجاح.');
           if (stage === 'quotations') reloadQuotes();
           else setStage('quotations');

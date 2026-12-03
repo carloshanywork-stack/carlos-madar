@@ -1,5 +1,10 @@
+import { createHash } from 'node:crypto';
 import { db } from '../../database/connection.js';
 import { recordAudit } from '../audit.js';
+import {
+  assertOperationalLedgerEventReady,
+  postOperationalLedgerEvent,
+} from '../finance/operational-ledger.service.js';
 import { normalizeMaterialDimensions } from './dimensions.js';
 import {
   allowOnlyKeys,
@@ -17,47 +22,60 @@ const SCRAP_SALE_REFERENCE = 'بيع خردة بواقي ورشة';
 const MAX_SCRAP_SALE_CENTS = 5_000_000;
 const MAX_QUANTITY = 1_000_000_000_000;
 
-export function ensureWarehouseSchema(database = db) {
-  try {
-    const offcutCols = database.prepare('PRAGMA table_info(secondary_warehouse_offcuts)').all();
-    if (!offcutCols.some((c) => c.name === 'is_scrap')) {
-      database.prepare('ALTER TABLE secondary_warehouse_offcuts ADD COLUMN is_scrap INTEGER NOT NULL DEFAULT 0').run();
-    }
-    if (!offcutCols.some((c) => c.name === 'client_id')) {
-      database.prepare('ALTER TABLE secondary_warehouse_offcuts ADD COLUMN client_id INTEGER REFERENCES clients(id)').run();
-    }
-    if (!offcutCols.some((c) => c.name === 'is_customer_owned')) {
-      database.prepare('ALTER TABLE secondary_warehouse_offcuts ADD COLUMN is_customer_owned INTEGER NOT NULL DEFAULT 0').run();
-    }
-    if (!offcutCols.some((c) => c.name === 'location')) {
-      database.prepare('ALTER TABLE secondary_warehouse_offcuts ADD COLUMN location TEXT').run();
-    }
-    if (!offcutCols.some((c) => c.name === 'finish')) {
-      database.prepare('ALTER TABLE secondary_warehouse_offcuts ADD COLUMN finish TEXT').run();
-    }
-  } catch {
-    // Ignore schema checks if already altered
+function movementCostCents(quantityValue, unitCostCents) {
+  const amount = Math.round(quantityValue * Number(unitCostCents ?? 0));
+  if (!Number.isSafeInteger(amount) || amount < 0) {
+    throw new HttpError(409, 'Workshop movement cost exceeds the safe integer-cents range.');
   }
-  try {
-    const matCols = database.prepare('PRAGMA table_info(materials)').all();
-    if (!matCols.some((c) => c.name === 'is_customer_owned')) {
-      database.prepare('ALTER TABLE materials ADD COLUMN is_customer_owned INTEGER NOT NULL DEFAULT 0').run();
+  return amount;
+}
+
+function postWorkshopMovementLedger(database, movementId, eventKey, amountCents, description, actorId) {
+  if (amountCents < 1) return null;
+  const row = database.prepare('SELECT date(created_at) AS entry_date FROM inventory_movements WHERE id = ?')
+    .get(movementId);
+  return postOperationalLedgerEvent({
+    eventKey,
+    sourceId: movementId,
+    sourceKey: eventKey + ':movement:' + movementId,
+    entryDate: row.entry_date,
+    description,
+    actorId,
+    amounts: { amountCents },
+  }, database);
+}
+
+// Columns that used to be created lazily on the first warehouse request. They
+// are now added by the registered migration `20261202-warehouse-schema-freeze`;
+// runtime code only verifies them so a half-migrated database fails closed
+// instead of silently mutating its own schema during a business operation.
+const REQUIRED_WAREHOUSE_COLUMNS = Object.freeze({
+  materials: ['is_customer_owned', 'client_id', 'weighted_average_cost_cents', 'replacement_cost_cents'],
+  secondary_warehouse_offcuts: ['is_scrap', 'client_id', 'is_customer_owned', 'location', 'finish'],
+});
+
+export function assertWarehouseSchema(database = db) {
+  const missing = [];
+  for (const [table, required] of Object.entries(REQUIRED_WAREHOUSE_COLUMNS)) {
+    let present;
+    try {
+      present = new Set(database.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
+    } catch {
+      present = new Set();
     }
-    if (!matCols.some((c) => c.name === 'client_id')) {
-      database.prepare('ALTER TABLE materials ADD COLUMN client_id INTEGER REFERENCES clients(id)').run();
+    for (const column of required) {
+      if (!present.has(column)) missing.push(`${table}.${column}`);
     }
-    if (!matCols.some((c) => c.name === 'weighted_average_cost_cents')) {
-      database.prepare('ALTER TABLE materials ADD COLUMN weighted_average_cost_cents INTEGER NOT NULL DEFAULT 0').run();
-      database.exec('UPDATE materials SET weighted_average_cost_cents = unit_cost_cents WHERE unit_cost_cents > 0');
-    }
-    if (!matCols.some((c) => c.name === 'replacement_cost_cents')) {
-      database.prepare('ALTER TABLE materials ADD COLUMN replacement_cost_cents INTEGER NOT NULL DEFAULT 0').run();
-      database.exec('UPDATE materials SET replacement_cost_cents = unit_cost_cents WHERE unit_cost_cents > 0');
-    }
-  } catch {
-    // Ignore schema checks if already altered
+  }
+  if (missing.length) {
+    throw new HttpError(500, `Warehouse schema is missing registered migrations: ${missing.join(', ')}.`, {
+      apiCode: 'WAREHOUSE_SCHEMA_NOT_MIGRATED',
+    });
   }
 }
+
+// Backwards-compatible name: no DDL is performed at request time any more.
+export const ensureWarehouseSchema = assertWarehouseSchema;
 
 export function parseDimensionsToCm(value) {
   if (!value) return null;
@@ -145,7 +163,31 @@ function activeWorkshopOrder(orderId, database) {
 }
 
 function logMovement(database, movement) {
-  const hasUnitCost = database.prepare('PRAGMA table_info(inventory_movements)').all().some((c) => c.name === 'unit_cost_cents');
+  const columns = new Set(database.prepare('PRAGMA table_info(inventory_movements)').all().map((column) => column.name));
+  const hasUnitCost = columns.has('unit_cost_cents');
+  const hasDesignFile = columns.has('design_file_id');
+  if (hasDesignFile) {
+    const result = database.prepare(`
+      INSERT INTO inventory_movements
+        (material_id, offcut_id, kind, quantity, warehouse, reference,
+         source_type, source_id, notes, unit_cost_cents, created_by, design_file_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      movement.materialId ?? null,
+      movement.offcutId ?? null,
+      movement.kind,
+      movement.quantity,
+      movement.warehouse,
+      movement.reference ?? null,
+      movement.sourceType ?? null,
+      movement.sourceId ?? null,
+      movement.notes ?? null,
+      movement.unitCostCents ?? null,
+      movement.actorId ?? null,
+      movement.designFileId ?? null,
+    );
+    return Number(result.lastInsertRowid);
+  }
   if (hasUnitCost) {
     const result = database.prepare(`
       INSERT INTO inventory_movements
@@ -246,6 +288,75 @@ function optionalCatalogText(value, label) {
   return trimmed === '' ? null : trimmed;
 }
 
+const CATALOG_IDENTITY_MAX = 64;
+
+// SKU and barcode are optional, but a filled value must identify exactly one
+// catalog row. Blank input becomes NULL so the unique indexes only cover
+// reviewed values.
+function catalogIdentity(value, label) {
+  const text = optionalCatalogText(value, label);
+  if (text === null) return null;
+  if (text.length > CATALOG_IDENTITY_MAX) {
+    throw new HttpError(400, `${label} must not exceed ${CATALOG_IDENTITY_MAX} characters.`);
+  }
+  if (/[\u0000-\u001F\u007F]/.test(text)) {
+    throw new HttpError(400, `${label} must not contain control characters.`);
+  }
+  return text;
+}
+
+/**
+ * Read-only scan of ambiguous catalog identity values left by earlier imports.
+ * The upgrade adds a unique index when the data allows it; this report keeps any
+ * pre-existing duplicate visible so it can be resolved by a human.
+ */
+export function scanCatalogIdentityConflicts(database = db) {
+  ensureWarehouseSchema(database);
+  const conflictsFor = (column) => database.prepare(`
+    SELECT lower(trim(${column})) AS value, COUNT(*) AS count,
+      GROUP_CONCAT(code, ', ') AS codes, GROUP_CONCAT(id, ', ') AS ids
+    FROM materials
+    WHERE ${column} IS NOT NULL AND trim(${column}) <> ''
+    GROUP BY lower(trim(${column})) HAVING COUNT(*) > 1
+    ORDER BY value
+  `).all();
+  const skuConflicts = conflictsFor('sku');
+  const barcodeConflicts = conflictsFor('barcode');
+  return {
+    checkedAt: new Date().toISOString(),
+    skuConflicts,
+    barcodeConflicts,
+    totalConflicts: skuConflicts.length + barcodeConflicts.length,
+  };
+}
+
+function assertCatalogIdentityAvailable(database, { sku, barcode }) {
+  const find = (column, value) => database.prepare(`
+    SELECT id, code FROM materials
+    WHERE ${column} IS NOT NULL AND trim(${column}) <> ''
+      AND ${column} = ? COLLATE NOCASE
+    LIMIT 1
+  `).get(value);
+  if (sku) {
+    const existing = find('sku', sku);
+    if (existing) {
+      throw new HttpError(409, `SKU ${sku} is already used by material ${existing.code}.`, {
+        apiCode: 'MATERIAL_SKU_DUPLICATE',
+        details: { sku, existingMaterialId: existing.id, existingCode: existing.code },
+      });
+    }
+  }
+  if (barcode) {
+    const existing = find('barcode', barcode);
+    if (existing) {
+      throw new HttpError(409, `Barcode ${barcode} is already used by material ${existing.code}.`, {
+        apiCode: 'MATERIAL_BARCODE_DUPLICATE',
+        details: { barcode, existingMaterialId: existing.id, existingCode: existing.code },
+      });
+    }
+  }
+}
+
 export function createMaterial(input, actorId = null, database = db) {
   const body = requireObject(input);
   allowOnlyKeys(body, [
@@ -277,11 +388,11 @@ export function createMaterial(input, actorId = null, database = db) {
   }
   // Catalog hardening: family/SKU/type/color/finish/barcode + canonical integer-mm size.
   const family = optionalCatalogText(body.family, 'family');
-  const sku = optionalCatalogText(body.sku, 'sku');
+  const sku = catalogIdentity(body.sku, 'sku');
   const materialType = optionalCatalogText(body.type, 'type');
   const color = optionalCatalogText(body.color, 'color');
   const finish = optionalCatalogText(body.finish, 'finish');
-  const barcode = optionalCatalogText(body.barcode, 'barcode');
+  const barcode = catalogIdentity(body.barcode, 'barcode');
   let dims = null;
   if (body.dimensions !== undefined && body.dimensions !== null) {
     // Throws on ambiguous/uncompatible units; never guesses a legacy scale.
@@ -298,6 +409,7 @@ export function createMaterial(input, actorId = null, database = db) {
 
   try {
     const materialId = database.transaction(() => {
+      assertCatalogIdentityAvailable(database, { sku, barcode });
       const result = database.prepare(`
         INSERT INTO materials (code, name, specification, unit, stock, min_stock, unit_cost_cents, weighted_average_cost_cents, replacement_cost_cents, is_customer_owned, client_id,
           family, sku, type, color, finish, barcode, width_mm, height_mm, thickness_mm, thickness_microns)
@@ -334,7 +446,15 @@ export function createMaterial(input, actorId = null, database = db) {
     return listMaterials(database).find((material) => material.id === materialId)
       ?? database.prepare('SELECT * FROM materials WHERE id = ?').get(materialId);
   } catch (error) {
-    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw new HttpError(409, 'Material code already exists.');
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+      if (/materials\.sku/.test(error.message)) {
+        throw new HttpError(409, `SKU ${sku} is already used by another material.`, { apiCode: 'MATERIAL_SKU_DUPLICATE' });
+      }
+      if (/materials\.barcode/.test(error.message)) {
+        throw new HttpError(409, `Barcode ${barcode} is already used by another material.`, { apiCode: 'MATERIAL_BARCODE_DUPLICATE' });
+      }
+      throw new HttpError(409, 'Material code already exists.');
+    }
     throw error;
   }
 }
@@ -407,12 +527,15 @@ export function listMovements(database = db) {
       movement.kind, movement.quantity, movement.warehouse, movement.reference,
       movement.source_type, movement.source_id, movement.notes, movement.created_by,
       movement.created_at,
-      workshop_order.order_code AS workshop_order_code
+      workshop_order.order_code AS workshop_order_code,
+      movement.design_file_id,
+      design_file.original_name AS design_file_name
     FROM inventory_movements movement
     LEFT JOIN materials material ON material.id = movement.material_id
     LEFT JOIN secondary_warehouse_offcuts offcut ON offcut.id = movement.offcut_id
     LEFT JOIN workshop_orders workshop_order
       ON movement.source_type = 'workshop_order' AND workshop_order.id = movement.source_id
+    LEFT JOIN workshop_design_files design_file ON design_file.id = movement.design_file_id
     ORDER BY movement.created_at DESC, movement.id DESC
     LIMIT 100
   `).all();
@@ -459,6 +582,10 @@ export function issueMaterial(input, actorId = null, database = db) {
   const result = database.transaction(() => {
     ensureWarehouseSchema(database);
     const order = activeWorkshopOrder(workshopOrderId, database);
+    const productionDesign = order.production_gate_version === 1
+      ? database.prepare('SELECT approved_design_file_id FROM workshop_production_preparations WHERE order_id = ?').get(order.id)
+      : null;
+    assertOperationalLedgerEventReady('material_to_wip', new Date().toISOString().slice(0, 10), database);
     let selectedMaterial = null;
     let selectedOffcut = null;
     let fitsChecked = null;
@@ -576,6 +703,7 @@ export function issueMaterial(input, actorId = null, database = db) {
       notes,
       unitCostCents: movementUnitCostCents,
       actorId,
+      designFileId: productionDesign?.approved_design_file_id ?? null,
     });
     let offcutMovementId = null;
     if (remainderQuantity > 0 && selectedOffcut) {
@@ -598,6 +726,15 @@ export function issueMaterial(input, actorId = null, database = db) {
         unit: selectedMaterial.unit,
       });
     }
+    const issuedCostCents = movementCostCents(requestedQuantity, movementUnitCostCents);
+    postWorkshopMovementLedger(
+      database,
+      movementId,
+      'material_to_wip',
+      issuedCostCents,
+      'صرف خامة لأمر التشغيل ' + order.order_code,
+      actorId,
+    );
 
     // Fulfill active reservations if present
     if (sourceWarehouse === 'main' && selectedMaterial) {
@@ -870,6 +1007,7 @@ export function returnMaterial(input, actorId = null, database = db) {
   return database.transaction(() => {
     const order = database.prepare('SELECT id, order_code, status, client_id FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(workshopOrderId);
     if (!order) throw new HttpError(404, 'Workshop order was not found.');
+    assertOperationalLedgerEventReady('material_return_from_wip', new Date().toISOString().slice(0, 10), database);
 
     let movementId = null;
     let selectedMaterial = null;
@@ -957,6 +1095,17 @@ export function returnMaterial(input, actorId = null, database = db) {
       });
     }
 
+    postWorkshopMovementLedger(
+      database,
+      movementId,
+      'material_return_from_wip',
+      movementCostCents(returnQty, targetWarehouse === 'main'
+        ? selectedMaterial.unit_cost_cents
+        : createdOffcut.unit_cost_cents),
+      'إرجاع خامة من أمر التشغيل ' + order.order_code,
+      actorId,
+    );
+
     recordStockAudit(database, actorId, 'inventory_movement', movementId, 'workshop_return', null, {
       order_id: order.id,
       order_code: order.order_code,
@@ -978,17 +1127,56 @@ export function returnMaterial(input, actorId = null, database = db) {
 
 export function reserveMaterial(input, actorId = null, database = db) {
   const body = requireObject(input);
-  allowOnlyKeys(body, ['workshopOrderId', 'materialId', 'offcutId', 'warehouse', 'quantity']);
+  allowOnlyKeys(body, ['workshopOrderId', 'materialId', 'offcutId', 'warehouse', 'quantity', 'operationId']);
   const workshopOrderId = positiveId(body.workshopOrderId, 'workshopOrderId');
   const warehouse = body.warehouse ?? 'main';
+  if (!['main', 'secondary'].includes(warehouse)) {
+    throw new HttpError(400, 'warehouse must be main or secondary.');
+  }
   const reqQuantity = quantity(body.quantity, 'quantity');
+  const operationId = body.operationId;
+  if (operationId !== undefined && operationId !== null && (typeof operationId !== 'string'
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId))) {
+    throw new HttpError(400, 'operationId must be a UUID v4.');
+  }
+  const normalizedOperationId = operationId?.toLowerCase() ?? null;
+  const materialId = warehouse === 'main' ? positiveId(body.materialId, 'materialId') : null;
+  const offcutId = warehouse === 'main' ? null : positiveId(body.offcutId, 'offcutId');
+  const payloadSha256 = normalizedOperationId
+    ? createHash('sha256').update(JSON.stringify({ workshopOrderId, warehouse, materialId, offcutId, quantity: reqQuantity })).digest('hex')
+    : null;
 
   return database.transaction(() => {
+    if (normalizedOperationId) {
+      const existing = database.prepare(`
+        SELECT actor_id, payload_sha256, response_json
+        FROM inventory_reservation_operations WHERE operation_id = ?
+      `).get(normalizedOperationId);
+      if (existing) {
+        if (existing.actor_id !== (actorId ?? null) || existing.payload_sha256 !== payloadSha256) {
+          throw new HttpError(409, 'operationId was already used for different reservation content or by another actor.', {
+            apiCode: 'WAREHOUSE_RESERVATION_OPERATION_ID_CONFLICT',
+          });
+        }
+        return { ...JSON.parse(existing.response_json), idempotent: true };
+      }
+    }
+
+    const finishReservation = (reservation) => {
+      if (normalizedOperationId) {
+        database.prepare(`
+          INSERT INTO inventory_reservation_operations
+            (operation_id, actor_id, payload_sha256, reservation_id, response_json)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(normalizedOperationId, actorId ?? null, payloadSha256, reservation.id, JSON.stringify(reservation));
+      }
+      return reservation;
+    };
+
     const order = database.prepare('SELECT id, order_code FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(workshopOrderId);
     if (!order) throw new HttpError(404, 'Workshop order was not found.');
 
     if (warehouse === 'main') {
-      const materialId = positiveId(body.materialId, 'materialId');
       const material = activeMaterial(materialId, database);
       const available = material.stock - (material.reserved_stock ?? 0);
       if (available < reqQuantity) {
@@ -999,16 +1187,15 @@ export function reserveMaterial(input, actorId = null, database = db) {
         INSERT INTO inventory_reservations (workshop_order_id, material_id, warehouse, reserved_quantity, status)
         VALUES (?, ?, 'main', ?, 'active')
       `).run(workshopOrderId, materialId, reqQuantity);
-      return { id: Number(res.lastInsertRowid), workshopOrderId, materialId, reservedQuantity: reqQuantity };
+      return finishReservation({ id: Number(res.lastInsertRowid), workshopOrderId, materialId, reservedQuantity: reqQuantity });
     } else {
-      const offcutId = positiveId(body.offcutId, 'offcutId');
       const offcut = database.prepare('SELECT * FROM secondary_warehouse_offcuts WHERE id = ?').get(offcutId);
       if (!offcut || offcut.status !== 'available') throw new HttpError(409, 'Offcut not available for reservation.');
       const res = database.prepare(`
         INSERT INTO inventory_reservations (workshop_order_id, offcut_id, warehouse, reserved_quantity, status)
         VALUES (?, ?, 'secondary', ?, 'active')
       `).run(workshopOrderId, offcutId, reqQuantity);
-      return { id: Number(res.lastInsertRowid), workshopOrderId, offcutId, reservedQuantity: reqQuantity };
+      return finishReservation({ id: Number(res.lastInsertRowid), workshopOrderId, offcutId, reservedQuantity: reqQuantity });
     }
   }).immediate();
 }

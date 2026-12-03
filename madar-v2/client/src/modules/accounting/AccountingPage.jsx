@@ -44,9 +44,9 @@ function escapeHtml(value) {
   })[character]);
 }
 
-export default function AccountingPage({ isAdmin = false }) {
+export default function AccountingPage({ isAdmin = false, embeddedTab = null, initialTab = 'treasury' }) {
   const navigate = useNavigate();
-  const [tab, setTab] = useState('staff');
+  const [tab, setTab] = useState(embeddedTab || initialTab);
   const [attendanceView, setAttendanceView] = useState('monthly');
   const [date, setDate] = useState(currentDate());
   const manuallySelectedDate = useRef(false);
@@ -58,6 +58,19 @@ export default function AccountingPage({ isAdmin = false }) {
   const { data: attendanceToday, reload: reloadAttendanceToday } = useApi('/api/attendance/today', { enabled: tab === 'attendance' && isAdmin });
   const { data: payroll, loading: payrollLoading, error: payrollError, reload: reloadPayroll } = useApi(`/api/employees/payroll?month=${month}`, { enabled: tab === 'payroll' });
   const { data: treasury, loading: treasuryLoading, error: treasuryError } = useApi('/api/finance/treasury', { enabled: tab === 'treasury' });
+  const { data: periods, loading: periodsLoading, error: periodsError, reload: reloadPeriods } = useApi('/api/finance/accounting-periods', { enabled: tab === 'ledger' });
+  const { data: journal, loading: journalLoading, error: journalError, reload: reloadJournal } = useApi('/api/finance/ledger/entries?limit=25', { enabled: tab === 'ledger' });
+  const { data: ledgerConfiguration, loading: ledgerConfigurationLoading, error: ledgerConfigurationError, reload: reloadLedgerConfiguration } = useApi('/api/finance/ledger/configuration', { enabled: tab === 'ledger' });
+  const { data: pendingProductionCosts, loading: productionCostsLoading, error: productionCostsError, reload: reloadProductionCosts } = useApi('/api/finance/ledger/production-costs/pending', { enabled: tab === 'ledger' });
+  const [periodAction, setPeriodAction] = useState(null);
+  const [periodReason, setPeriodReason] = useState('');
+  const [reversalEntry, setReversalEntry] = useState(null);
+  const [reversalDate, setReversalDate] = useState(currentDate());
+  const [reversalDescription, setReversalDescription] = useState('');
+  const [reconcileOpen, setReconcileOpen] = useState(false);
+  const [reconcileReason, setReconcileReason] = useState('');
+  const [ledgerMappingDrafts, setLedgerMappingDrafts] = useState({});
+  const [ledgerActionKey, setLedgerActionKey] = useState('');
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
   const { data: tools, loading: toolsLoading, reload: reloadTools } = useApi(selectedEmployeeId ? `/api/employees/${selectedEmployeeId}/tools` : '', { enabled: tab === 'tools' && Boolean(selectedEmployeeId) });
   const [attendanceRows, setAttendanceRows] = useState([]);
@@ -77,6 +90,26 @@ export default function AccountingPage({ isAdmin = false }) {
   const { notice, showToast, clearToast } = useToast();
   const activeEmployees = (employees ?? []).filter((employee) => employee.active && !employee.deleted_at);
   const businessTimeZone = attendanceToday?.timeZone || 'Africa/Cairo';
+
+  useEffect(() => {
+    if (embeddedTab) setTab(embeddedTab);
+  }, [embeddedTab]);
+
+  useEffect(() => {
+    if (!embeddedTab) setTab(initialTab);
+  }, [embeddedTab, initialTab]);
+
+  useEffect(() => {
+    if (!ledgerConfiguration?.mappings) return;
+    setLedgerMappingDrafts(Object.fromEntries(ledgerConfiguration.mappings.map((mapping) => [
+      `${mapping.eventKey}:${mapping.lineKey}`,
+      {
+        accountId: mapping.accountId ? String(mapping.accountId) : '',
+        effectiveFrom: mapping.effectiveFrom || currentDate(),
+        approvalSource: mapping.approvalSource || '',
+      },
+    ])));
+  }, [ledgerConfiguration]);
 
   useEffect(() => {
     if (attendance?.employees) setAttendanceRows(attendance.employees.map((row) => ({
@@ -166,7 +199,7 @@ export default function AccountingPage({ isAdmin = false }) {
     popup.document.open();
     popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>قسيمة راتب ${escapeHtml(month)}</title><style>
       body{font-family:Arial,sans-serif;color:#182c3d;margin:0;padding:34px;background:#fff}main{max-width:760px;margin:auto;border:1px solid #cad6dc;border-radius:14px;padding:26px}header{display:flex;justify-content:space-between;align-items:start;border-bottom:2px solid #176b56;padding-bottom:18px;margin-bottom:20px}h1{font-size:24px;margin:0 0 8px}p{margin:5px 0;color:#526371;font-size:13px}.stamp{border:1px solid #c7d8d0;border-radius:9px;padding:8px 12px;font-weight:bold;color:#176b56}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{padding:11px 9px;border-bottom:1px solid #e2e8eb;text-align:right;font-size:13px}td{font-weight:bold;text-align:left}.net{display:flex;justify-content:space-between;align-items:center;margin-top:24px;padding:18px;background:#f1f7f3;border-radius:10px;font-size:18px}.notes{margin-top:22px;padding-top:14px;border-top:1px dashed #bbc8ce;color:#56646c;font-size:11px}.signatures{display:grid;grid-template-columns:1fr 1fr;gap:60px;margin-top:55px}.signatures span{border-top:1px solid #7d8b93;padding-top:9px;text-align:center;font-size:11px;color:#526371}.print{margin-top:20px;padding:10px 20px;border:0;border-radius:8px;background:#176b56;color:#fff;font-weight:bold;cursor:pointer}@media print{body{padding:0}main{border:0;border-radius:0;padding:12mm}.print{display:none}}
-      </style></head><body><main><header><div><h1>قسيمة راتب · MADAR</h1><p>الموظف: <strong>${escapeHtml(line.name)}</strong></p><p>القسم: ${escapeHtml(line.department)} · الشهر: ${escapeHtml(month)}</p></div><span class="stamp">${payroll?.finalized ? 'مسير معتمد ومصروف' : 'مسودة غير معتمدة'}</span></header><table><tbody>${detailRows}</tbody></table><div class="net"><strong>صافي المستحق</strong><strong>${escapeHtml(formatMoney(line.net_salary_cents))}</strong></div>${adjustmentRows.length ? `<div class="notes"><strong>تفاصيل التسويات</strong><br>${adjustmentRows.map(escapeHtml).join('<br>')}</div>` : ''}<div class="signatures"><span>توقيع الموظف بالاستلام</span><span>اعتماد الإدارة</span></div><button class="print" onclick="window.print()">طباعة القسيمة</button></main></body></html>`);
+      </style></head><body><main><header><div><h1>قسيمة راتب · MADAR</h1><p>الموظف: <strong>${escapeHtml(line.name)}</strong></p><p>القسم: ${escapeHtml(line.department)} · الشهر: ${escapeHtml(month)}</p></div><span class="stamp">${payroll?.disbursed ? 'مسير معتمد ومصروف' : payroll?.finalized ? 'معتمد وبانتظار الصرف' : 'مسودة غير معتمدة'}</span></header><table><tbody>${detailRows}</tbody></table><div class="net"><strong>صافي المستحق</strong><strong>${escapeHtml(formatMoney(line.net_salary_cents))}</strong></div>${adjustmentRows.length ? `<div class="notes"><strong>تفاصيل التسويات</strong><br>${adjustmentRows.map(escapeHtml).join('<br>')}</div>` : ''}<div class="signatures"><span>توقيع الموظف بالاستلام</span><span>اعتماد الإدارة</span></div><button class="print" onclick="window.print()">طباعة القسيمة</button></main></body></html>`);
     popup.document.close();
     popup.focus();
   }
@@ -247,16 +280,119 @@ export default function AccountingPage({ isAdmin = false }) {
   }
 
   async function finalizePayroll() {
-    if (!window.confirm(`سيتم اعتماد مسير ${month} وتسجيل صافي الرواتب كمصروفات خزينة. لا يمكن إعادة اعتماده. متابعة؟`)) return;
+    if (!window.confirm(`اعتماد كشف ${month} يثبّت الاستحقاق فقط ولا يحرك أي نقد. الصرف خطوة منفصلة بعد المراجعة. متابعة؟`)) return;
     setSaving(true);
     setErrorMessageText('');
     try {
       await api.post('/api/employees/payroll/finalize', { month });
       await reloadPayroll();
       await reloadEmployees();
-      showToast('تم اعتماد وصرف الرواتب وربطها بدفتر الخزينة.');
+      showToast('تم اعتماد الكشف. لم يُصرف أي نقد بعد؛ استخدم «صرف الرواتب».');
     } catch (caught) { setErrorMessageText(errorMessage(caught)); }
     finally { setSaving(false); }
+  }
+
+  async function disbursePayroll() {
+    if (!window.confirm(`سيتم صرف صافي كشف ${month} مرة واحدة من الخزينة وتسوية السلف المخصومة في هذا الكشف فقط. متابعة؟`)) return;
+    setSaving(true);
+    setErrorMessageText('');
+    try {
+      const result = await api.post('/api/employees/payroll/disburse', { month });
+      await Promise.all([reloadPayroll(), reloadEmployees()]);
+      showToast(`تم صرف ${formatMoney(result?.net_total_cents ?? 0)} مرة واحدة وربطها بحركة خزينة رقم ${result?.treasuryEntryId ?? '—'}.`);
+    } catch (caught) { setErrorMessageText(errorMessage(caught)); }
+    finally { setSaving(false); }
+  }
+
+  async function submitReconcile(event) {
+    event.preventDefault();
+    setSaving(true);
+    setErrorMessageText('');
+    try {
+      await api.post('/api/employees/payroll/reconcile', { month, reason: reconcileReason });
+      setReconcileOpen(false);
+      setReconcileReason('');
+      await reloadPayroll();
+      showToast('تمت مطابقة السلف وربطها ببنود الكشف. يمكنك الصرف الآن.');
+    } catch (caught) { setErrorMessageText(errorMessage(caught)); }
+    finally { setSaving(false); }
+  }
+
+  async function submitPeriodAction(event) {
+    event.preventDefault();
+    if (!periodAction) return;
+    setSaving(true);
+    setErrorMessageText('');
+    try {
+      await api.post(`/api/finance/accounting-periods/${periodAction.yearMonth}/${periodAction.action}`, {
+        reason: periodReason || null,
+      });
+      setPeriodAction(null);
+      setPeriodReason('');
+      await Promise.all([reloadPeriods(), reloadJournal()]);
+      showToast(periodAction.action === 'close' ? 'تم إقفال الفترة وتسجيل الحدث بهوية المنفّذ.' : 'أُعيد فتح الفترة مع الاحتفاظ بتاريخ الإقفال السابق.');
+    } catch (caught) { setErrorMessageText(errorMessage(caught)); }
+    finally { setSaving(false); }
+  }
+
+  async function submitReversal(event) {
+    event.preventDefault();
+    if (!reversalEntry) return;
+    setSaving(true);
+    setErrorMessageText('');
+    try {
+      await api.post(`/api/finance/ledger/entries/${reversalEntry.id}/reverse`, {
+        entryDate: reversalDate, description: reversalDescription || '',
+      });
+      setReversalEntry(null);
+      setReversalDescription('');
+      await Promise.all([reloadPeriods(), reloadJournal()]);
+      showToast('تم إنشاء قيد عكسي مرتبط بالقيد الأصلي.');
+    } catch (caught) { setErrorMessageText(errorMessage(caught)); }
+    finally { setSaving(false); }
+  }
+
+  async function saveLedgerMapping(mapping) {
+    const key = `${mapping.eventKey}:${mapping.lineKey}`;
+    const draft = ledgerMappingDrafts[key] ?? {};
+    setLedgerActionKey(key);
+    setErrorMessageText('');
+    try {
+      await api.put('/api/finance/ledger/configuration/mappings', {
+        eventKey: mapping.eventKey,
+        lineKey: mapping.lineKey,
+        accountId: draft.accountId || null,
+        effectiveFrom: draft.effectiveFrom,
+        approvalSource: draft.approvalSource,
+      });
+      await reloadLedgerConfiguration();
+      showToast('حُفظ ربط الحساب ومرجع الاعتماد.');
+    } catch (caught) { setErrorMessageText(errorMessage(caught)); }
+    finally { setLedgerActionKey(''); }
+  }
+
+  async function setOperationalLedger(enabled) {
+    if (enabled && !window.confirm('سيبدأ تسجيل قيود الموردين والرواتب وحركات الورشة بعد اكتمال ربط الحسابات المعتمدة. هل تريد التفعيل؟')) return;
+    setLedgerActionKey('toggle');
+    setErrorMessageText('');
+    try {
+      await api.put('/api/finance/ledger/configuration/enabled', { enabled });
+      await reloadLedgerConfiguration();
+      showToast(enabled ? 'فُعّل ترحيل الأحداث التشغيلية.' : 'أُوقف ترحيل الأحداث التشغيلية.');
+    } catch (caught) { setErrorMessageText(errorMessage(caught)); }
+    finally { setLedgerActionKey(''); }
+  }
+
+  async function releaseProductionCost(order) {
+    if (!window.confirm(`سيُرحّل ${formatMoney(order.materialCostCents)} كتكلفة خامات لأمر التشغيل ${order.orderCode}. تأكد من اعتماد توقيت الإقفال لهذا الأمر.`)) return;
+    setLedgerActionKey(`release:${order.id}`);
+    setErrorMessageText('');
+    try {
+      await api.post(`/api/finance/ledger/production-costs/${order.id}/release`, { entryDate: currentDate() });
+      await Promise.all([reloadProductionCosts(), reloadJournal()]);
+      showToast('رُحّلت تكلفة خامات أمر التشغيل مرة واحدة.');
+    } catch (caught) { setErrorMessageText(errorMessage(caught)); }
+    finally { setLedgerActionKey(''); }
   }
 
   async function issueTool(event) {
@@ -285,14 +421,16 @@ export default function AccountingPage({ isAdmin = false }) {
   }
 
   const tabs = [
-    { value: 'staff', label: 'دليل الموظفين' }, { value: 'attendance', label: 'سجل الحضور اليومي' },
-    { value: 'payroll', label: 'مسير الرواتب' }, { value: 'tools', label: 'عهد الأدوات' }, { value: 'treasury', label: 'دفتر الخزينة' },
+    { value: 'tools', label: 'عهد الأدوات' },
+    { value: 'treasury', label: 'دفتر الخزينة' }, { value: 'ledger', label: 'الفترات والقيود' },
   ];
 
   return (
     <>
-      <PageHeader kicker="المحاسبة · الكادر" title="المحاسبة والموظفون" description="إدارة بيانات الفريق والحضور والعهد ومسير الرواتب المرتبط بالخزينة." />
-      <div className="madar-section"><Tabs items={tabs} value={tab} onChange={(next) => { setTab(next); setErrorMessageText(''); }} ariaLabel="أقسام الموظفين والمحاسبة" /></div>
+      {!embeddedTab && <>
+        <PageHeader kicker="المحاسبة" title="الخزينة والمحاسبة" description="إدارة العهد والفترات والقيود وربط الأحداث التشغيلية." />
+        <div className="madar-section"><Tabs items={tabs} value={tab} onChange={(next) => { setTab(next); setErrorMessageText(''); }} ariaLabel="أقسام الخزينة والمحاسبة" /></div>
+      </>}
 
       {errorMessageText && <div className="madar-section"><Alert tone="error">{errorMessageText}</Alert></div>}
       {tab === 'staff' && <>
@@ -363,10 +501,91 @@ export default function AccountingPage({ isAdmin = false }) {
       </>}
 
       {tab === 'payroll' && <>
-        <div className="madar-list-toolbar madar-section"><Input label="الشهر" type="month" value={month} onChange={(event) => setMonth(event.target.value)} />{payroll?.finalized && <Badge tone="success">معتمد ومصروف</Badge>}<Button icon="check" disabled={!isAdmin || saving || payroll?.finalized || payroll?.pending_overtime_count > 0 || !payroll?.lines?.length} onClick={finalizePayroll}>اعتماد وصرف الرواتب</Button></div>
+        <div className="madar-list-toolbar madar-section"><Input label="الشهر" type="month" value={month} onChange={(event) => setMonth(event.target.value)} />
+          {payroll?.disbursed ? <Badge tone="success">معتمد ومصروف</Badge> : payroll?.finalized ? <Badge tone="warning">معتمد وبانتظار الصرف</Badge> : <Badge>مسودة</Badge>}
+          {payroll?.needs_reconciliation && <Badge tone="danger">يحتاج مطابقة</Badge>}
+          {!payroll?.finalized && <Button icon="check" disabled={!isAdmin || saving || payroll?.pending_overtime_count > 0 || !payroll?.lines?.length} onClick={finalizePayroll}>{saving ? 'جارٍ الاعتماد…' : 'اعتماد الكشف'}</Button>}
+          {payroll?.finalized && !payroll?.disbursed && payroll?.needs_reconciliation && <Button variant="secondary" disabled={!isAdmin || saving} onClick={() => { setReconcileOpen(true); setReconcileReason(''); setErrorMessageText(''); }}>مطابقة السلف</Button>}
+          {payroll?.finalized && !payroll?.disbursed && !payroll?.needs_reconciliation && <Button icon="wallet" disabled={!isAdmin || saving} onClick={disbursePayroll}>{saving ? 'جارٍ الصرف…' : 'صرف الرواتب'}</Button>}
+        </div>
         {payroll?.pending_overtime_count > 0 && <div className="madar-section"><Alert tone="warning">توجد {payroll.pending_overtime_count} سجلات إضافي معلقة لهذا الشهر. راجعها من سجل الحضور واعتمدها أو ارفضها قبل إقفال مسير الرواتب.</Alert></div>}
         {payrollError && <Alert tone="error">{payrollError}</Alert>}
         <section className="madar-panel madar-section">{payrollLoading ? <LoadingState /> : payroll?.lines?.length ? <><div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>الموظف</th><th>القسم</th><th>الأساسي</th><th>حضور</th><th>غياب</th><th>إضافي عادي · 1.5×</th><th>الجمعة · 2×</th><th>مكافآت</th><th>سلف</th><th>الخصومات</th><th>الصافي</th><th>الإجراءات</th></tr></thead><tbody>{payroll.lines.map((line) => <tr key={line.employee_id}><td>{line.name}</td><td>{line.department}</td><td>{formatMoney(line.base_salary_cents)}</td><td>{line.present_days}</td><td>{line.absent_days}</td><td>{formatMoney(line.normal_overtime_amount_cents ?? 0)} <small>({line.normal_overtime_hours ?? 0} س)</small></td><td>{formatMoney(line.holiday_overtime_amount_cents ?? 0)} <small>({line.holiday_overtime_hours ?? 0} س)</small></td><td>{formatMoney(line.bonus_cents ?? 0)}</td><td>{formatMoney(line.advances_cents ?? 0)}</td><td>{formatMoney(line.deductions_cents)}</td><td className="madar-money"><strong>{formatMoney(line.net_salary_cents)}</strong></td><td><div className="madar-inline-wrap"><Button size="small" variant="ghost" onClick={() => printPayslip(line)}>قسيمة</Button>{isAdmin && !payroll.finalized && <><Button size="small" variant="ghost" onClick={() => openPayrollAction(line, 'bonus')}>مكافأة</Button><Button size="small" variant="ghost" onClick={() => openPayrollAction(line, 'deduction')}>خصم</Button><Button size="small" variant="ghost" onClick={() => openPayrollAction(line, 'advance')}>سلفة</Button></>}</div></td></tr>)}</tbody></table></div><div className="madar-panel-pad"><strong>إجمالي الصافي: {formatMoney(payroll.totals?.net_total_cents ?? payroll.run?.net_total_cents)}</strong><p className="madar-small madar-muted">الحساب: الأساسي + الإضافي العادي (1.5×) + عمل الجمعة (2×) + المكافآت − الغياب والخصومات والسلف. السلفة تُسجل فوراً كمصروف مستقل في الخزينة.</p></div></> : <EmptyState icon="wallet" title="لا توجد رواتب لهذا الشهر" description="أضف موظفين نشطين أو اختر شهراً آخر." />}</section>
+      </>}
+
+      {tab === 'ledger' && <>
+        <section className="madar-panel madar-section" aria-label="إعداد ترحيل الأحداث التشغيلية">
+          <div className="madar-panel-header"><div><h2>ربط حسابات الأحداث التشغيلية</h2><p>تحتاج كل جهة مدينة ودائنة إلى حساب نشط ومرجع اعتماد قبل تشغيل الترحيل. الحسابات غير المعتمدة تبقى موقوفة.</p></div>
+            {ledgerConfiguration?.enabled ? <Badge tone="success">الترحيل مفعّل</Badge> : <Badge tone="warning">الترحيل متوقف</Badge>}
+          </div>
+          {ledgerConfigurationError && <div className="madar-panel-body"><Alert tone="error">{ledgerConfigurationError}</Alert></div>}
+          {ledgerConfigurationLoading && !ledgerConfiguration ? <LoadingState /> : ledgerConfiguration?.mappings?.length ? <>
+            <div className="madar-panel-pad"><div className="madar-list-toolbar">
+              <span className="madar-small madar-muted">{ledgerConfiguration.readyToEnable ? 'اكتملت مراجع الربط.' : `ينقص اعتماد ${ledgerConfiguration.missingMappings?.length ?? 0} سطر حساب.`}</span>
+              <Button disabled={ledgerActionKey === 'toggle' || (!ledgerConfiguration.enabled && !ledgerConfiguration.readyToEnable)} variant={ledgerConfiguration.enabled ? 'danger' : 'primary'} onClick={() => void setOperationalLedger(!ledgerConfiguration.enabled)}>
+                {ledgerActionKey === 'toggle' ? 'جارٍ التحديث…' : ledgerConfiguration.enabled ? 'إيقاف الترحيل' : 'تفعيل الترحيل'}
+              </Button>
+            </div></div>
+            <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>الحدث</th><th>السطر</th><th>الجهة</th><th>الحساب</th><th>السريان من</th><th>مرجع الاعتماد</th><th>الحالة</th><th /></tr></thead><tbody>
+              {ledgerConfiguration.mappings.map((mapping) => {
+                const key = `${mapping.eventKey}:${mapping.lineKey}`;
+                const draft = ledgerMappingDrafts[key] ?? {};
+                return <tr key={key}>
+                  <td>{mapping.eventLabel}</td><td>{mapping.lineLabel}</td><td>{mapping.side === 'debit' ? 'مدين' : 'دائن'}</td>
+                  <td><Select aria-label={`حساب ${mapping.eventLabel} · ${mapping.lineLabel}`} value={draft.accountId ?? ''} onChange={(event) => setLedgerMappingDrafts((current) => ({ ...current, [key]: { ...current[key], accountId: event.target.value } }))}>
+                    <option value="">اختر حساباً</option>{ledgerConfiguration.accounts.map((account) => <option key={account.id} value={account.id}>{account.code} · {account.name}</option>)}
+                  </Select></td>
+                  <td><Input aria-label="تاريخ سريان الربط" type="date" value={draft.effectiveFrom ?? ''} onChange={(event) => setLedgerMappingDrafts((current) => ({ ...current, [key]: { ...current[key], effectiveFrom: event.target.value } }))} /></td>
+                  <td><Input aria-label="مرجع اعتماد الحساب" placeholder="قرار أو مستند معتمد" value={draft.approvalSource ?? ''} onChange={(event) => setLedgerMappingDrafts((current) => ({ ...current, [key]: { ...current[key], approvalSource: event.target.value } }))} /></td>
+                  <td>{mapping.status === 'approved' ? <Badge tone="success">معتمد</Badge> : <Badge tone="warning">غير معتمد</Badge>}</td>
+                  <td><Button size="small" disabled={ledgerActionKey === key} onClick={() => void saveLedgerMapping(mapping)}>{ledgerActionKey === key ? 'جارٍ الحفظ…' : 'حفظ الربط'}</Button></td>
+                </tr>;
+              })}
+            </tbody></table></div>
+          </> : <EmptyState icon="ledger" title="لا توجد إعدادات ترحيل" />}
+        </section>
+
+        <section className="madar-panel madar-section" aria-label="تكاليف خامات أوامر التشغيل">
+          <div className="madar-panel-header"><div><h2>تكلفة خامات أوامر التشغيل</h2><p>تُعرض تكلفة الخامات الصافية بعد الإرجاع. الأجور والمصاريف الصناعية تحتاج معالجة منفصلة معتمدة.</p></div></div>
+          {productionCostsError && <div className="madar-panel-body"><Alert tone="error">{productionCostsError}</Alert></div>}
+          {productionCostsLoading && !pendingProductionCosts ? <LoadingState /> : pendingProductionCosts?.orders?.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>أمر التشغيل</th><th>الحالة</th><th>تكلفة الخامات</th><th>إجراء</th></tr></thead><tbody>
+            {pendingProductionCosts.orders.map((order) => <tr key={order.id}><td>{order.orderCode}</td><td>{order.status === 'delivered' ? 'مُسلّم' : 'جاهز'}</td><td>{formatMoney(order.materialCostCents)}</td><td><Button size="small" disabled={!ledgerConfiguration?.enabled || ledgerActionKey === `release:${order.id}`} onClick={() => void releaseProductionCost(order)}>{ledgerActionKey === `release:${order.id}` ? 'جارٍ الترحيل…' : 'ترحيل التكلفة'}</Button></td></tr>)}
+          </tbody></table></div> : <div className="madar-panel-pad"><EmptyState icon="boxes" title="لا توجد تكلفة خامات بانتظار الترحيل" /></div>}
+        </section>
+
+        <div className="madar-list-toolbar madar-section">
+          <div><strong>الفترات المحاسبية</strong><span className="madar-small madar-muted"> الإقفال يمنع أي قيد جديد على الشهر، وكل انتقال يُسجَّل بهوية المنفّذ ووقته.</span></div>
+          <Button icon="refresh" variant="secondary" onClick={() => void Promise.all([reloadPeriods(), reloadJournal(), reloadLedgerConfiguration(), reloadProductionCosts()])}>تحديث</Button>
+        </div>
+        {periodsError && <div className="madar-section"><Alert tone="error">{periodsError}</Alert></div>}
+        <section className="madar-panel madar-section">
+          {periodsLoading && !periods ? <LoadingState /> : periods?.periods?.length ? <div className="madar-table-wrap"><table className="madar-table">
+            <thead><tr><th>الشهر</th><th>الحالة</th><th>آخر إقفال</th><th>آخر الأحداث</th><th>إجراء</th></tr></thead>
+            <tbody>{periods.periods.map((period) => <tr key={period.year_month}>
+              <td><strong>{period.year_month}</strong></td>
+              <td>{period.status === 'closed' ? <Badge tone="danger">مقفلة</Badge> : <Badge tone="success">مفتوحة</Badge>}</td>
+              <td>{period.closed_at ? <>{formatClock(period.closed_at)}<br /><small className="madar-small madar-muted">{period.closed_by_name || 'بدون هوية'}</small></> : '—'}</td>
+              <td><small className="madar-small madar-muted">{(period.recent_events ?? []).map((event) => `${event.action === 'close' ? 'إقفال' : event.action === 'reopen' ? 'إعادة فتح' : 'فتح'} · ${event.actor_name || 'نظام'}`).join(' | ') || '—'}</small></td>
+              <td><Button size="small" variant={period.status === 'closed' ? 'secondary' : 'danger'} onClick={() => { setPeriodAction({ yearMonth: period.year_month, action: period.status === 'closed' ? 'reopen' : 'close' }); setPeriodReason(''); setErrorMessageText(''); }}>
+                {period.status === 'closed' ? 'إعادة فتح' : 'إقفال الفترة'}
+              </Button></td>
+            </tr>)}</tbody></table></div> : <EmptyState icon="calendar" title="لا توجد فترات محاسبية بعد" description="تُنشأ الفترة عند أول إقفال أو أول قيد مسجّل." />}
+        </section>
+
+        <div className="madar-list-toolbar madar-section"><div><strong>أحدث القيود</strong><span className="madar-small madar-muted"> كل قيد يعرض مصدره وإجمالي المدين والدائن وحالته.</span></div></div>
+        {journalError && <div className="madar-section"><Alert tone="error">{journalError}</Alert></div>}
+        <section className="madar-panel madar-section">
+          {journalLoading && !journal ? <LoadingState /> : journal?.entries?.length ? <div className="madar-table-wrap"><table className="madar-table">
+            <thead><tr><th>#</th><th>التاريخ</th><th>المصدر</th><th>البيان</th><th>مدين</th><th>دائن</th><th>الحالة</th><th>إجراء</th></tr></thead>
+            <tbody>{journal.entries.map((entry) => <tr key={entry.id}>
+              <td>{entry.id}</td><td>{entry.entry_date}</td>
+              <td><small className="madar-small madar-muted">{entry.source_type} · {entry.source_id}</small></td>
+              <td>{entry.description || '—'}</td>
+              <td>{formatMoney(entry.total_debit_cents)}</td><td>{formatMoney(entry.total_credit_cents)}</td>
+              <td>{entry.status === 'reversed' ? <Badge tone="warning">معكوس</Badge> : entry.reverses_entry_id ? <Badge tone="secondary">قيد عكسي</Badge> : <Badge tone="success">مرحّل</Badge>}</td>
+              <td>{entry.status === 'posted' && !entry.reverses_entry_id ? <Button size="small" variant="ghost" onClick={() => { setReversalEntry(entry); setReversalDate(currentDate()); setReversalDescription(''); setErrorMessageText(''); }}>عكس</Button> : '—'}</td>
+            </tr>)}</tbody></table></div> : <EmptyState icon="ledger" title="لا توجد قيود مسجلة" />}
+        </section>
       </>}
 
       {tab === 'tools' && <>
@@ -400,6 +619,37 @@ export default function AccountingPage({ isAdmin = false }) {
           </Button>
         </div></form>
       </Modal>
+      <Modal open={Boolean(periodAction)} onClose={() => setPeriodAction(null)} title={periodAction?.action === 'close' ? `إقفال فترة ${periodAction?.yearMonth}` : `إعادة فتح فترة ${periodAction?.yearMonth}`}>
+        <form onSubmit={submitPeriodAction}><div className="madar-form-stack">
+          <p className="madar-small madar-muted">{periodAction?.action === 'close' ? 'بعد الإقفال تُرفض أي قيود جديدة على هذا الشهر حتى إعادة الفتح.' : 'إعادة الفتح تسمح بقيود جديدة وتُبقي تاريخ الإقفال السابق في سجل أحداث الفترة.'}</p>
+          <Textarea label="السبب *" value={periodReason} onChange={(event) => setPeriodReason(event.target.value)} required maxLength={500} rows={3} />
+        </div>{errorMessageText && <Alert tone="error">{errorMessageText}</Alert>}<div className="madar-form-actions">
+          <Button type="button" variant="secondary" onClick={() => setPeriodAction(null)}>إلغاء</Button>
+          <Button type="submit" disabled={saving}>{saving ? 'جارٍ التنفيذ…' : periodAction?.action === 'close' ? 'تأكيد الإقفال' : 'تأكيد إعادة الفتح'}</Button>
+        </div></form>
+      </Modal>
+
+      <Modal open={Boolean(reversalEntry)} onClose={() => setReversalEntry(null)} title={`عكس القيد #${reversalEntry?.id ?? ''}`}>
+        <form onSubmit={submitReversal}><div className="madar-form-stack">
+          <p className="madar-small madar-muted">سيُنشأ قيد عكسي مرتبط بالأصل. لا يمكن عكس القيد مرتين، ولا الكتابة على فترة مقفلة.</p>
+          <Input label="تاريخ القيد العكسي *" type="date" value={reversalDate} onChange={(event) => setReversalDate(event.target.value)} required />
+          <Textarea label="بيان العكس" value={reversalDescription} onChange={(event) => setReversalDescription(event.target.value)} maxLength={500} rows={2} />
+        </div>{errorMessageText && <Alert tone="error">{errorMessageText}</Alert>}<div className="madar-form-actions">
+          <Button type="button" variant="secondary" onClick={() => setReversalEntry(null)}>إلغاء</Button>
+          <Button type="submit" disabled={saving}>{saving ? 'جارٍ التنفيذ…' : 'تأكيد العكس'}</Button>
+        </div></form>
+      </Modal>
+
+      <Modal open={reconcileOpen} onClose={() => setReconcileOpen(false)} title={`مطابقة سلف كشف ${month}`}>
+        <form onSubmit={submitReconcile}><div className="madar-form-stack">
+          <p className="madar-small madar-muted">يُستخدم هذا الإجراء للكشوف المعتمدة قبل إضافة ربط السلف ببنودها. يربط سلف كل موظف في هذا الشهر ببند كشفه فقط، ولا يحرك النقد.</p>
+          <Textarea label="سبب المطابقة *" value={reconcileReason} onChange={(event) => setReconcileReason(event.target.value)} required maxLength={500} rows={3} />
+        </div>{errorMessageText && <Alert tone="error">{errorMessageText}</Alert>}<div className="madar-form-actions">
+          <Button type="button" variant="secondary" onClick={() => setReconcileOpen(false)}>إلغاء</Button>
+          <Button type="submit" disabled={saving || !reconcileReason.trim()}>{saving ? 'جارٍ المطابقة…' : 'تأكيد المطابقة'}</Button>
+        </div></form>
+      </Modal>
+
       <Toast notice={notice} onClose={clearToast} />
     </>
   );

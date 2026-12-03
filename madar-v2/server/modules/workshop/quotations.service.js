@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { db } from '../../database/connection.js';
 import { recordAudit } from '../audit.js';
 import { WORKSHOP_PRODUCTION_GATE_VERSION } from './service.js';
+import { ALGORITHM_VERSION, calculateCutPlanning } from './cut-planning.service.js';
+import { createSalesInvoiceForQuotationOrder } from '../finance/invoices.service.js';
 import {
   allowOnlyKeys,
   HttpError,
@@ -14,6 +16,45 @@ import {
 
 const PRODUCT_TYPES = ['channel_letters', 'banner_flex', 'cladding_facade', 'custom_signage'];
 const QUOTATION_STATUSES = ['draft', 'pending_approval', 'approved', 'rejected', 'converted_to_order'];
+const QUOTATION_ISSUE_SETTING = 'quotation_issue_documents';
+const MAX_SALES_TAX_RATE_BPS = 10000;
+
+function salesTaxRateBps(value) {
+  const rate = value === undefined || value === null ? 0 : Number(value);
+  if (!Number.isSafeInteger(rate) || rate < 0 || rate > MAX_SALES_TAX_RATE_BPS) {
+    throw new HttpError(400, `salesTaxRateBps must be an integer between 0 and ${MAX_SALES_TAX_RATE_BPS}.`);
+  }
+  return rate;
+}
+
+function taxForNet(netCents, rateBps) {
+  const net = nonNegativeInteger(netCents, 'netCents');
+  // Uniform half-up rounding to the smallest currency unit.
+  return Math.floor((net * rateBps + 5000) / 10000);
+}
+
+function issueDocumentsEnabled(database) {
+  try {
+    return database.prepare('SELECT value FROM settings WHERE key = ?').get(QUOTATION_ISSUE_SETTING)?.value === '1';
+  } catch {
+    return false;
+  }
+}
+
+function readQuotationDocuments(quotationId, database) {
+  const order = database.prepare(`SELECT id, order_code, status, billing_mode, sale_price_cents, sales_invoice_id
+    FROM workshop_orders WHERE quotation_id = ? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1`).get(quotationId);
+  if (!order) return null;
+  const invoice = order.sales_invoice_id === null
+    ? database.prepare(`SELECT * FROM invoices
+        WHERE workshop_order_id = ? AND kind = 'sales' AND deleted_at IS NULL LIMIT 1`).get(order.id)
+    : database.prepare('SELECT * FROM invoices WHERE id = ?').get(order.sales_invoice_id);
+  const salesLines = invoice ? database.prepare(`
+    SELECT id, line_number, description, quantity, unit, unit_price_cents, line_total_cents
+    FROM sales_invoice_lines WHERE invoice_id = ? ORDER BY line_number
+  `).all(invoice.id) : [];
+  return { order, invoice: invoice ? { ...invoice, salesLines } : null };
+}
 
 function nextQuotationCode(database) {
   const codes = database.prepare("SELECT quotation_code FROM product_quotations WHERE quotation_code GLOB 'QUO-[0-9]*'").all();
@@ -209,15 +250,195 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
   };
 }
 
+const CUT_INPUT_KEYS = [
+  'catalogSnapshot', 'rateSnapshot', 'taxPolicySnapshot', 'stockSnapshot',
+  'itemLines', 'plannedOperations', 'extraCosts',
+];
+
+function pickCutInputs(value) {
+  const body = requireObject(value, 'cutPlan');
+  const unknown = Object.keys(body).find((key) => !CUT_INPUT_KEYS.includes(key));
+  if (unknown) throw new HttpError(400, `Unsupported cut-plan field: ${unknown}.`);
+  return Object.fromEntries(CUT_INPUT_KEYS.filter((key) => body[key] !== undefined).map((key) => [key, body[key]]));
+}
+
+function stableJson(value) {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+function fingerprint(value) {
+  return createHash('sha256').update(stableJson(value)).digest('hex');
+}
+
+function collectSourceEntries(stockSnapshot) {
+  if (Array.isArray(stockSnapshot)) return stockSnapshot;
+  const entries = [];
+  for (const key of ['sources', 'sheets', 'remnants']) {
+    if (Array.isArray(stockSnapshot?.[key])) entries.push(...stockSnapshot[key]);
+  }
+  return entries;
+}
+
+// What the preview saw: the price and availability of every code it consumed.
+function cutExpectations(inputs) {
+  const prices = {};
+  const availability = {};
+  for (const material of Array.isArray(inputs.catalogSnapshot?.materials) ? inputs.catalogSnapshot.materials : []) {
+    if (!material?.code) continue;
+    prices[material.code] = Number(material.weightedAverageCostCents ?? material.unitCostCents ?? 0);
+  }
+  for (const entry of collectSourceEntries(inputs.stockSnapshot)) {
+    const code = entry?.code ?? entry?.sku ?? entry?.barcode;
+    if (!code) continue;
+    if (entry.unitValueCents !== undefined) prices[code] = Number(entry.unitValueCents);
+    const available = entry.availableQuantity ?? entry.quantity ?? entry.stock;
+    if (available !== undefined) availability[code] = Number(available);
+  }
+  for (const material of Array.isArray(inputs.catalogSnapshot?.materials) ? inputs.catalogSnapshot.materials : []) {
+    if (material?.code && availability[material.code] === undefined && material.stock !== undefined) {
+      availability[material.code] = Number(material.stock);
+    }
+  }
+  return { prices, availability };
+}
+
+function liveMaterialState(database, codes) {
+  const state = {};
+  const statement = database.prepare(`SELECT code, COALESCE(weighted_average_cost_cents, unit_cost_cents, 0) AS cost_cents,
+      stock, COALESCE(reserved_stock, 0) AS reserved_stock
+    FROM materials WHERE code = ? AND active = 1 AND deleted_at IS NULL`);
+  for (const code of codes) {
+    const row = statement.get(code);
+    state[code] = row
+      ? { priceCents: Number(row.cost_cents), availableQuantity: Number(row.stock) - Number(row.reserved_stock) }
+      : null;
+  }
+  return state;
+}
+
+function compareEstimateWithLive(database, payload) {
+  const expected = payload.expectations ?? { prices: {}, availability: {} };
+  const codes = [...new Set([...Object.keys(expected.prices ?? {}), ...Object.keys(expected.availability ?? {})])].sort();
+  const live = liveMaterialState(database, codes);
+  const changedPrices = [];
+  const changedAvailability = [];
+  const missing = [];
+  for (const code of codes) {
+    const current = live[code];
+    if (!current) { missing.push(code); continue; }
+    if (expected.prices?.[code] !== undefined && Number(expected.prices[code]) !== current.priceCents) {
+      changedPrices.push({ code, expectedCents: Number(expected.prices[code]), actualCents: current.priceCents });
+    }
+    if (expected.availability?.[code] !== undefined && Number(expected.availability[code]) !== current.availableQuantity) {
+      changedAvailability.push({
+        code, expectedQuantity: Number(expected.availability[code]), actualQuantity: current.availableQuantity,
+      });
+    }
+  }
+  const details = { changedPrices, changedAvailability, missing };
+  return { stale: changedPrices.length + changedAvailability.length + missing.length > 0, details };
+}
+
+function nextCutSnapshotVersion(database, quotationId) {
+  return Number(database.prepare('SELECT COALESCE(MAX(version_number), 0) + 1 AS next FROM quotation_cut_snapshots WHERE quotation_id = ?')
+    .get(quotationId).next);
+}
+
+/**
+ * Freeze the exact preview inputs + resulting plan. When the live catalog or
+ * availability no longer matches what the user saw, the caller must refresh or
+ * record an explicit override reason; the snapshot still stores both views so a
+ * stale estimate remains explainable after the catalog changes.
+ */
+function saveCutSnapshot(database, { quotationId, kind, inputs, overrideReason = null, actorId, databaseRef = null }) {
+  const plan = calculateCutPlanning(inputs);
+  const expectations = cutExpectations(inputs);
+  const priceFingerprint = fingerprint(expectations.prices);
+  const stockFingerprint = fingerprint(expectations.availability);
+  const comparison = compareEstimateWithLive(database, { expectations });
+  if (comparison.stale && !overrideReason) {
+    throw new HttpError(409, 'The displayed cut estimate no longer matches the live price or availability; refresh the preview.', {
+      apiCode: 'QUOTATION_ESTIMATE_STALE',
+      details: comparison.details,
+    });
+  }
+  const payload = {
+    savedAt: new Date().toISOString(),
+    algorithmVersion: plan.algorithmVersion ?? ALGORITHM_VERSION,
+    inputFingerprint: plan.inputFingerprint,
+    inputs,
+    expectations,
+    plan,
+  };
+  const version = nextCutSnapshotVersion(database, quotationId);
+  const inserted = database.prepare(`
+    INSERT INTO quotation_cut_snapshots
+      (quotation_id, version_number, kind, algorithm_version, input_fingerprint,
+       price_fingerprint, stock_fingerprint, stale, stale_details_json, override_reason, payload_json, created_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    quotationId, version, kind, payload.algorithmVersion, payload.inputFingerprint,
+    priceFingerprint, stockFingerprint, comparison.stale ? 1 : 0,
+    comparison.stale ? JSON.stringify(comparison.details) : null,
+    overrideReason ?? null, JSON.stringify(payload), actorId,
+  );
+  if (comparison.stale && overrideReason) {
+    recordAudit({
+      database, actorId, action: 'override_stale_quotation_estimate',
+      entityType: 'product_quotation', entityId: quotationId,
+      oldValues: { price_fingerprint: priceFingerprint, stock_fingerprint: stockFingerprint },
+      newValues: { reason: overrideReason, details: comparison.details },
+    });
+  }
+  return { id: Number(inserted.lastInsertRowid), version, stale: comparison.stale, details: comparison.details, payload };
+}
+
+function assertStoredEstimateFresh(database, snapshot, overrideReason) {
+  const payload = snapshot.payload ?? JSON.parse(snapshot.payload_json ?? '{}');
+  const comparison = compareEstimateWithLive(database, payload);
+  if (comparison.stale && !overrideReason) {
+    throw new HttpError(409, 'The approved estimate is stale: the catalog price or availability changed after the preview.', {
+      apiCode: 'QUOTATION_ESTIMATE_STALE',
+      details: comparison.details,
+    });
+  }
+  return comparison;
+}
+
+function readCutSnapshots(quotationId, database) {
+  return database.prepare(`SELECT id, quotation_id, version_number, kind, algorithm_version,
+      input_fingerprint, price_fingerprint, stock_fingerprint, stale, stale_details_json,
+      override_reason, payload_json, created_by, created_at
+    FROM quotation_cut_snapshots WHERE quotation_id = ? ORDER BY version_number DESC`).all(quotationId).map((row) => ({
+    id: row.id,
+    quotationId: row.quotation_id,
+    versionNumber: row.version_number,
+    kind: row.kind,
+    algorithmVersion: row.algorithm_version,
+    inputFingerprint: row.input_fingerprint,
+    priceFingerprint: row.price_fingerprint,
+    stockFingerprint: row.stock_fingerprint,
+    stale: row.stale === 1,
+    staleDetails: row.stale_details_json ? JSON.parse(row.stale_details_json) : null,
+    overrideReason: row.override_reason,
+    createdAt: row.created_at,
+    payload: JSON.parse(row.payload_json),
+  }));
+}
+
 export function listQuotations(database = db, filters = {}) {
-  const conditions = ['deleted_at IS NULL'];
+  const conditions = ['q.deleted_at IS NULL'];
   const params = [];
   if (filters.clientId) {
-    conditions.push('client_id = ?');
+    conditions.push('q.client_id = ?');
     params.push(positiveId(filters.clientId, 'clientId'));
   }
   if (filters.status && QUOTATION_STATUSES.includes(filters.status)) {
-    conditions.push('status = ?');
+    conditions.push('q.status = ?');
     params.push(filters.status);
   }
   return database.prepare(`
@@ -251,12 +472,14 @@ export function getQuotation(quotationId, database = db) {
     ...quote,
     specifications: JSON.parse(quote.specifications_json || '{}'),
     snapshots,
+    cutSnapshots: readCutSnapshots(id, database),
+    documents: readQuotationDocuments(id, database),
   };
 }
 
 export function createQuotation(input, actorId = null, database = db) {
   const body = requireObject(input);
-  allowOnlyKeys(body, ['clientId', 'title', 'productType', 'specifications', 'targetMargin', 'manualNetSalePriceCents']);
+  allowOnlyKeys(body, ['clientId', 'title', 'productType', 'specifications', 'targetMargin', 'manualNetSalePriceCents', 'salesTaxRateBps', 'cutPlan', 'cutPlanOverrideReason']);
   const clientId = positiveId(body.clientId, 'clientId');
   const title = requireText(body.title, 'title', { maxLength: 300 });
   const productType = body.productType ?? 'channel_letters';
@@ -268,6 +491,9 @@ export function createQuotation(input, actorId = null, database = db) {
     ? nonNegativeInteger(body.manualNetSalePriceCents, 'manualNetSalePriceCents')
     : estimate.netSalePriceCents;
 
+  const taxRateBps = salesTaxRateBps(body.salesTaxRateBps);
+  const salesTaxCents = taxForNet(netSalePriceCents, taxRateBps);
+  const grossTotalCents = netSalePriceCents + salesTaxCents;
   const actualProfitCents = netSalePriceCents - estimate.totalCostCents;
   const actualMargin = netSalePriceCents > 0 ? (actualProfitCents / netSalePriceCents) : 0;
   // If margin < 0.20, quote enters pending_approval gate
@@ -281,8 +507,9 @@ export function createQuotation(input, actorId = null, database = db) {
     const result = database.prepare(`
       INSERT INTO product_quotations
         (quotation_code, client_id, title, product_type, specifications_json, target_margin,
-         estimated_cost_cents, net_sale_price_cents, tax_cents, status, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+         estimated_cost_cents, net_sale_price_cents, tax_cents, sales_tax_rate_bps,
+         gross_total_cents, status, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       quotationCode,
       clientId,
@@ -292,10 +519,22 @@ export function createQuotation(input, actorId = null, database = db) {
       targetMargin,
       estimate.totalCostCents,
       netSalePriceCents,
+      salesTaxCents,
+      taxRateBps,
+      grossTotalCents,
       initialStatus,
       actorId,
     );
     const quotationId = Number(result.lastInsertRowid);
+    if (body.cutPlan !== undefined) {
+      saveCutSnapshot(database, {
+        quotationId,
+        kind: 'estimate',
+        inputs: pickCutInputs(body.cutPlan),
+        overrideReason: optionalText(body.cutPlanOverrideReason, 'cutPlanOverrideReason', { maxLength: 1000 }),
+        actorId,
+      });
+    }
     recordAudit({
       database,
       actorId,
@@ -309,6 +548,9 @@ export function createQuotation(input, actorId = null, database = db) {
         product_type: productType,
         estimated_cost_cents: estimate.totalCostCents,
         net_sale_price_cents: netSalePriceCents,
+        tax_cents: salesTaxCents,
+        sales_tax_rate_bps: taxRateBps,
+        gross_total_cents: grossTotalCents,
         status: initialStatus,
       },
     });
@@ -316,15 +558,192 @@ export function createQuotation(input, actorId = null, database = db) {
   }).immediate();
 }
 
-export function approveQuotation(quotationId, actorId = null, database = db) {
+function nextWorkshopOrderCode(database) {
+  const orderCodes = database.prepare("SELECT order_code FROM workshop_orders WHERE order_code GLOB 'MFG-[0-9]*'").all();
+  const largest = orderCodes.reduce((maximum, row) => {
+    const match = /^MFG-(\d+)$/.exec(row.order_code);
+    return match ? Math.max(maximum, Number(match[1])) : maximum;
+  }, 1000);
+  return `MFG-${String(largest + 1).padStart(4, '0')}`;
+}
+
+/**
+ * Issue the workshop order and the sales invoice for an approved quotation in
+ * the caller's transaction. Retries return the same documents: the unique
+ * quotation/order and order/invoice indexes backstop the lookup.
+ */
+function issueQuotationDocuments(database, quote, { actorId, taxRateBps, machineType, targetDeliveryDate, technicianIds, description }) {
+  const existing = readQuotationDocuments(quote.id, database);
+  if (existing?.order) return existing;
+
+  const rate = salesTaxRateBps(taxRateBps ?? quote.sales_tax_rate_bps ?? 0);
+  const subtotalCents = nonNegativeInteger(quote.net_sale_price_cents, 'net_sale_price_cents');
+  const taxCents = taxForNet(subtotalCents, rate);
+  const totalCents = subtotalCents + taxCents;
+  const orderCode = nextWorkshopOrderCode(database);
+  const machine = machineType ?? (quote.product_type === 'channel_letters' ? 'both' : 'cnc_router');
+  const deliveryDate = targetDeliveryDate ?? new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+
+  const orderResult = database.prepare(`
+    INSERT INTO workshop_orders
+      (order_code, client_id, quotation_id, product_name, description, machine_type,
+       target_delivery_date, sale_price_cents, status, created_by, production_gate_version,
+       production_started_at, billing_mode)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_production', ?, ?, NULL, 'approval_issue')
+  `).run(
+    orderCode,
+    quote.client_id,
+    quote.id,
+    quote.title,
+    description || `Generated from quotation ${quote.quotation_code}`,
+    machine,
+    deliveryDate,
+    totalCents,
+    actorId,
+    WORKSHOP_PRODUCTION_GATE_VERSION,
+  );
+  const orderId = Number(orderResult.lastInsertRowid);
+
+  const technicianList = Array.isArray(technicianIds) ? technicianIds : [];
+  for (const technicianId of technicianList) {
+    // A bad technician id must roll back the order and the invoice together.
+    database.prepare('INSERT INTO workshop_order_technicians (order_id, employee_id) VALUES (?, ?)')
+      .run(orderId, positiveId(technicianId, 'technicianIds[]'));
+  }
+
+  database.prepare(`UPDATE product_quotations
+    SET status = 'converted_to_order', sales_tax_rate_bps = ?, tax_cents = ?, gross_total_cents = ?,
+      approved_by = COALESCE(approved_by, ?), approved_at = COALESCE(approved_at, CURRENT_TIMESTAMP),
+      updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?`).run(rate, taxCents, totalCents, actorId, quote.id);
+
+  const invoice = createSalesInvoiceForQuotationOrder({
+    workshopOrderId: orderId,
+    quotationId: quote.id,
+    subtotalCents,
+    taxCents,
+    notes: `Automated invoice for quotation ${quote.quotation_code}`,
+    actorId,
+  }, database);
+
+  recordAudit({
+    database,
+    actorId,
+    action: 'issue_quotation_documents',
+    entityType: 'product_quotation',
+    entityId: quote.id,
+    newValues: {
+      order_id: orderId,
+      order_code: orderCode,
+      invoice_id: invoice.id,
+      invoice_code: invoice.code,
+      subtotal_cents: subtotalCents,
+      tax_cents: taxCents,
+      total_cents: totalCents,
+      billing_mode: 'approval_issue',
+    },
+  });
+
+  return readQuotationDocuments(quote.id, database);
+}
+
+function normalizeApprovalArguments(actorIdOrOptions, maybeDatabase) {
+  // Existing callers pass (id, actorId) or (id, actorId, database). The R4 cut
+  // plan gate needs extra options, so an object is accepted in the same slot.
+  if (actorIdOrOptions && typeof actorIdOrOptions === 'object') {
+    const options = actorIdOrOptions;
+    return {
+      actorId: options.actorId ?? null,
+      database: options.database ?? maybeDatabase ?? db,
+      cutPlan: options.cutPlan,
+      overrideReason: options.overrideReason,
+      issueDocuments: options.issueDocuments,
+      taxRateBps: options.taxRateBps,
+      machineType: options.machineType,
+      targetDeliveryDate: options.targetDeliveryDate,
+      technicianIds: options.technicianIds,
+      description: options.description,
+    };
+  }
+  return {
+    actorId: actorIdOrOptions ?? null,
+    database: maybeDatabase ?? db,
+    cutPlan: undefined,
+    overrideReason: undefined,
+    issueDocuments: undefined,
+    taxRateBps: undefined,
+    machineType: undefined,
+    targetDeliveryDate: undefined,
+    technicianIds: undefined,
+    description: undefined,
+  };
+}
+
+export function approveQuotation(quotationId, actorIdOrOptions = null, maybeDatabase = db) {
   const id = positiveId(quotationId, 'quotationId');
+  const options = normalizeApprovalArguments(actorIdOrOptions, maybeDatabase);
+  const { actorId, database, cutPlan, overrideReason } = options;
+  const overrideText = optionalText(overrideReason, 'overrideReason', { maxLength: 1000 });
+  const issueMode = options.issueDocuments !== undefined
+    ? Boolean(options.issueDocuments)
+    : issueDocumentsEnabled(database);
+  if (cutPlan !== undefined && (!cutPlan || typeof cutPlan !== 'object' || Array.isArray(cutPlan))) {
+    throw new HttpError(400, 'cutPlan must be an object.');
+  }
+
   return database.transaction(() => {
     const quote = getQuotation(id, database);
-    if (quote.status === 'approved' || quote.status === 'converted_to_order') {
+    if (quote.status === 'converted_to_order') {
       return quote;
+    }
+    if (quote.status === 'approved') {
+      if (!issueMode) return quote;
+      // Approved earlier by an older journey: issue the linked documents now.
+      if (cutPlan !== undefined) {
+        saveCutSnapshot(database, {
+          quotationId: id,
+          kind: 'approval',
+          inputs: pickCutInputs(cutPlan),
+          overrideReason: overrideText,
+          actorId,
+        });
+      }
+      const documents = issueQuotationDocuments(database, quote, { ...options, actorId });
+      return { ...getQuotation(id, database), documents };
     }
     if (quote.status === 'rejected') {
       throw new HttpError(409, 'Cannot approve a rejected quotation.');
+    }
+
+    // Freeze/refresh the cut estimate before approval. A supplied plan is saved
+    // as the approval snapshot; otherwise the newest stored estimate is re-checked
+    // against live price and availability so approval cannot silently use a plan
+    // the catalog has already invalidated.
+    if (cutPlan !== undefined) {
+      saveCutSnapshot(database, {
+        quotationId: id,
+        kind: 'approval',
+        inputs: pickCutInputs(cutPlan),
+        overrideReason: overrideText,
+        actorId,
+      });
+    } else {
+      const storedEstimate = quote.cutSnapshots?.find((snapshot) => snapshot.kind === 'estimate')
+        ?? quote.cutSnapshots?.[0];
+      if (storedEstimate) {
+        const comparison = assertStoredEstimateFresh(database, storedEstimate, overrideText);
+        // An allowed override is frozen as its own approval snapshot, so the
+        // reason and the exact stale values survive next to the estimate.
+        if (comparison.stale) {
+          saveCutSnapshot(database, {
+            quotationId: id,
+            kind: 'approval',
+            inputs: pickCutInputs(storedEstimate.payload.inputs),
+            overrideReason: overrideText,
+            actorId,
+          });
+        }
+      }
     }
 
     const payload = JSON.stringify({
@@ -339,6 +758,7 @@ export function approveQuotation(quotationId, actorId = null, database = db) {
       netSalePriceCents: quote.net_sale_price_cents,
       approvedAt: new Date().toISOString(),
       approvedBy: actorId,
+      cutPlanVersion: quote.cutSnapshots?.[0]?.versionNumber ?? null,
     });
     const hash = createHash('sha256').update(payload).digest('hex');
 
@@ -348,29 +768,118 @@ export function approveQuotation(quotationId, actorId = null, database = db) {
       VALUES (?, ?, ?, ?)
     `).run(id, nextVersion, payload, hash);
 
+    if (!issueMode) {
+      database.prepare(`
+        UPDATE product_quotations
+        SET status = 'approved', approved_by = ?, approved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(actorId, id);
+
+      recordAudit({
+        database,
+        actorId,
+        action: 'approve_quotation',
+        entityType: 'product_quotation',
+        entityId: id,
+        newValues: { status: 'approved', version: nextVersion, snapshot_hash: hash, stale_override: Boolean(overrideText) },
+      });
+      return getQuotation(id, database);
+    }
+
     database.prepare(`
       UPDATE product_quotations
-      SET status = 'approved', approved_by = ?, approved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+      SET approved_by = ?, approved_at = COALESCE(approved_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `).run(actorId, id);
-
+    const documents = issueQuotationDocuments(database, quote, { ...options, actorId });
     recordAudit({
       database,
       actorId,
       action: 'approve_quotation',
       entityType: 'product_quotation',
       entityId: id,
-      newValues: { status: 'approved', version: nextVersion, snapshot_hash: hash },
+      newValues: {
+        status: 'converted_to_order',
+        version: nextVersion,
+        snapshot_hash: hash,
+        stale_override: Boolean(overrideText),
+        order_id: documents?.order?.id ?? null,
+        invoice_id: documents?.invoice?.id ?? null,
+      },
     });
+    return { ...getQuotation(id, database), documents };
+  }).immediate();
+}
 
+export function rejectQuotation(quotationId, { reason = null, actorId = null, database = db } = {}) {
+  const id = positiveId(quotationId, 'quotationId');
+  const note = optionalText(reason, 'reason', { maxLength: 1000 });
+  return database.transaction(() => {
+    const quote = getQuotation(id, database);
+    if (quote.status === 'rejected') return quote;
+    if (quote.status === 'approved' || quote.status === 'converted_to_order') {
+      throw new HttpError(409, 'An approved or converted quotation cannot be rejected.');
+    }
+    database.prepare(`UPDATE product_quotations
+      SET status = 'rejected', updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(id);
+    recordAudit({
+      database,
+      actorId,
+      action: 'reject_quotation',
+      entityType: 'product_quotation',
+      entityId: id,
+      oldValues: { status: quote.status },
+      newValues: { status: 'rejected', reason: note },
+    });
     return getQuotation(id, database);
   }).immediate();
 }
 
 export function convertQuotationToWorkshopOrder(quotationId, input = {}, actorId = null, database = db) {
   const body = requireObject(input);
-  allowOnlyKeys(body, ['targetDeliveryDate', 'technicianIds', 'machineType', 'description', 'quotationId', 'quotation_id']);
+  allowOnlyKeys(body, [
+    'targetDeliveryDate', 'technicianIds', 'machineType', 'description', 'quotationId', 'quotation_id', 'taxRateBps',
+  ]);
   const id = positiveId(quotationId ?? body.quotationId ?? body.quotation_id, 'quotationId');
+
+  // New journey: conversion produces the same order+invoice pair as approval.
+  if (issueDocumentsEnabled(database)) {
+    const existing = readQuotationDocuments(id, database);
+    if (existing?.order) {
+      return {
+        success: true,
+        orderId: existing.order.id,
+        id: existing.order.id,
+        orderCode: existing.order.order_code,
+        invoice: existing.invoice,
+        documents: existing,
+        alreadyConverted: true,
+      };
+    }
+    const quote = getQuotation(id, database);
+    if (quote.status !== 'approved') {
+      throw new HttpError(409, 'Only approved quotations can be converted into workshop production orders.');
+    }
+    const approved = approveQuotation(id, {
+      actorId,
+      database,
+      issueDocuments: true,
+      taxRateBps: body.taxRateBps,
+      machineType: body.machineType,
+      targetDeliveryDate: body.targetDeliveryDate,
+      technicianIds: body.technicianIds,
+      description: body.description,
+    });
+    return {
+      success: true,
+      orderId: approved.documents.order.id,
+      id: approved.documents.order.id,
+      orderCode: approved.documents.order.order_code,
+      quotationCode: approved.quotation_code,
+      invoice: approved.documents.invoice,
+      documents: approved.documents,
+    };
+  }
 
   return database.transaction(() => {
     // Check existing order for idempotency first

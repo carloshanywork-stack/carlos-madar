@@ -226,7 +226,9 @@ test('fresh initialization leaves administrator setup to the first-run screen by
       .get('20261031-maintenance-machine-decommission-recovery').count, 1);
     assert.equal(cleanDatabase.prepare('SELECT COUNT(*) AS count FROM schema_migrations WHERE version = ?')
       .get('20261031-maintenance-unmatched-folder-purge-recovery').count, 1);
-    assert.equal(cleanDatabase.prepare('SELECT COUNT(*) AS count FROM settings').get().count, 5);
+    assert.equal(cleanDatabase.prepare('SELECT COUNT(*) AS count FROM settings').get().count, 7);
+    assert.equal(cleanDatabase.prepare("SELECT value FROM settings WHERE key = 'quotation_issue_documents'").get().value, '0');
+    assert.equal(cleanDatabase.prepare("SELECT value FROM settings WHERE key = 'operational_ledger_enabled'").get().value, '0');
   } finally {
     cleanDatabase.close();
   }

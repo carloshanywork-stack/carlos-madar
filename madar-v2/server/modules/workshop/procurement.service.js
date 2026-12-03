@@ -226,15 +226,59 @@ export function listPurchaseOrders({ workshopOrderId = null, status = null } = {
 
 export function createGoodsReceipt(input, actorId = null, database = db) {
   const body = requireObject(input);
-  allowOnlyKeys(body, ['purchaseOrderId', 'notes', 'items']);
+  allowOnlyKeys(body, ['purchaseOrderId', 'notes', 'items', 'operationId']);
   const purchaseOrderId = positiveId(body.purchaseOrderId, 'purchaseOrderId');
   const notes = optionalText(body.notes, 'notes', { maxLength: 2000 });
+  const operationId = body.operationId;
+  if (operationId !== undefined && operationId !== null && (typeof operationId !== 'string'
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId))) {
+    throw new HttpError(400, 'operationId must be a UUID v4.');
+  }
+  const normalizedOperationId = operationId?.toLowerCase() ?? null;
 
   if (!Array.isArray(body.items) || body.items.length === 0) {
     throw new HttpError(400, 'items must be a non-empty array of goods receipt items.');
   }
 
+  const items = body.items.map((item, index) => {
+    const quantityReceived = positiveNumber(item.quantityReceived ?? item.quantityAccepted, `items[${index}].quantityReceived`);
+    const quantityAccepted = item.quantityAccepted !== undefined ? Number(item.quantityAccepted) : quantityReceived;
+    const quantityRejected = item.quantityRejected !== undefined
+      ? Number(item.quantityRejected)
+      : Math.max(0, quantityReceived - quantityAccepted);
+    if (!Number.isFinite(quantityAccepted) || !Number.isFinite(quantityRejected)
+        || quantityAccepted < 0 || quantityRejected < 0 || quantityAccepted > quantityReceived
+        || quantityAccepted + quantityRejected > quantityReceived) {
+      throw new HttpError(400, `Accepted/rejected quantities are invalid for line ${index + 1}.`);
+    }
+    return {
+      poItemId: positiveId(item.poItemId, `items[${index}].poItemId`),
+      quantityReceived,
+      quantityAccepted,
+      quantityRejected,
+      warehouse: item.warehouse === 'secondary' ? 'secondary' : 'main',
+    };
+  });
+  const payloadSha256 = normalizedOperationId
+    ? createHash('sha256').update(JSON.stringify({ purchaseOrderId, notes: notes ?? null, items })).digest('hex')
+    : null;
+
   return database.transaction(() => {
+    if (normalizedOperationId) {
+      const existing = database.prepare(`
+        SELECT actor_id, payload_sha256, response_json
+        FROM goods_receipt_operations WHERE operation_id = ?
+      `).get(normalizedOperationId);
+      if (existing) {
+        if (existing.actor_id !== (actorId ?? null) || existing.payload_sha256 !== payloadSha256) {
+          throw new HttpError(409, 'operationId was already used for different goods receipt content or by another actor.', {
+            apiCode: 'GOODS_RECEIPT_OPERATION_ID_CONFLICT',
+          });
+        }
+        return { ...JSON.parse(existing.response_json), idempotent: true };
+      }
+    }
+
     const po = database.prepare(`
       SELECT id, po_code, status, workshop_order_id FROM purchase_orders WHERE id = ?
     `).get(purchaseOrderId);
@@ -277,18 +321,11 @@ export function createGoodsReceipt(input, actorId = null, database = db) {
       UPDATE materials SET stock = stock + ?, unit_cost_cents = ? WHERE id = ?
     `);
 
-    for (const [idx, item] of body.items.entries()) {
-      const poItemId = positiveId(item.poItemId, `items[${idx}].poItemId`);
+    for (const item of items) {
+      const poItemId = item.poItemId;
+      const { quantityReceived, quantityAccepted, quantityRejected } = item;
       const poItem = getPoItem.get(poItemId, po.id);
       if (!poItem) throw new HttpError(404, `Purchase order line ${poItemId} was not found on this PO.`);
-
-      const quantityReceived = positiveNumber(item.quantityReceived ?? item.quantityAccepted, `items[${idx}].quantityReceived`);
-      const quantityAccepted = item.quantityAccepted !== undefined ? Number(item.quantityAccepted) : quantityReceived;
-      const quantityRejected = item.quantityRejected !== undefined ? Number(item.quantityRejected) : Math.max(0, quantityReceived - quantityAccepted);
-
-      if (quantityAccepted < 0 || quantityRejected < 0 || quantityAccepted > quantityReceived) {
-        throw new HttpError(400, `Accepted/rejected quantities are invalid for line ${poItemId}.`);
-      }
 
       // Check over-receipt against outstanding quantity
       const outstanding = poItem.quantity - poItem.received_quantity;
@@ -296,7 +333,7 @@ export function createGoodsReceipt(input, actorId = null, database = db) {
         throw new HttpError(409, `Over-receipt prohibited: accepted quantity (${quantityAccepted}) exceeds remaining outstanding PO line quantity (${outstanding}).`);
       }
 
-      const warehouse = item.warehouse === 'secondary' ? 'secondary' : 'main';
+      const warehouse = item.warehouse;
       let movementId = null;
 
       if (quantityAccepted > 0) {
@@ -368,7 +405,15 @@ export function createGoodsReceipt(input, actorId = null, database = db) {
       newValues: { receiptCode, purchaseOrderId: po.id, fullyReceived },
     });
 
-    return readGoodsReceipt(grId, database);
+    const receipt = readGoodsReceipt(grId, database);
+    if (normalizedOperationId) {
+      database.prepare(`
+        INSERT INTO goods_receipt_operations
+          (operation_id, actor_id, payload_sha256, goods_receipt_id, response_json)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(normalizedOperationId, actorId ?? null, payloadSha256, grId, JSON.stringify(receipt));
+    }
+    return receipt;
   }).immediate();
 }
 

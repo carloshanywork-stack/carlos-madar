@@ -88,6 +88,16 @@ export function getClientProfile(clientId, database = db) {
       AND m.deleted_at IS NULL
     ORDER BY deployed.site_area COLLATE NOCASE, m.name_ar COLLATE NOCASE, m.id
   `).all(id);
+  const workNow = [
+    ...database.prepare(`SELECT id, order_code AS code, status, updated_at AS updatedAt
+      FROM maintenance_orders WHERE client_id = ? AND deleted_at IS NULL
+        AND status IN ('in_progress', 'review') ORDER BY updated_at DESC, id DESC LIMIT 20`).all(id)
+      .map((order) => ({ ...order, source: 'maintenance', sourceLabel: 'صيانة', href: '/maintenance' })),
+    ...database.prepare(`SELECT id, order_code AS code, status, updated_at AS updatedAt
+      FROM workshop_orders WHERE client_id = ? AND deleted_at IS NULL
+        AND status IN ('in_production', 'ready') ORDER BY updated_at DESC, id DESC LIMIT 20`).all(id)
+      .map((order) => ({ ...order, source: 'workshop', sourceLabel: 'ورشة', href: `/workshop/${order.id}` })),
+  ].sort((left, right) => String(right.updatedAt ?? '').localeCompare(String(left.updatedAt ?? '')));
 
   return {
     ...client,
@@ -98,6 +108,7 @@ export function getClientProfile(clientId, database = db) {
       activeWorkshopOrders,
     },
     machines,
+    workNow,
   };
 }
 

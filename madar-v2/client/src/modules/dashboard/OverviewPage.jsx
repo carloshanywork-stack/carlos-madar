@@ -20,6 +20,7 @@ const machineNames = { cnc_router: 'CNC Router', laser: 'Laser', both: 'CNC + La
 export default function OverviewPage() {
   const [dashboard, setDashboard] = useState(null);
   const [profitability, setProfitability] = useState(null);
+  const [tasks, setTasks] = useState([]);
   const [profitabilityError, setProfitabilityError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -69,6 +70,13 @@ export default function OverviewPage() {
           .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
           .slice(0, 5),
       });
+
+      try {
+        const taskQueue = await api.get('/api/operations/tasks');
+        setTasks(taskQueue.tasks ?? []);
+      } catch {
+        setTasks([]);
+      }
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
@@ -178,6 +186,11 @@ export default function OverviewPage() {
             ))}
           </div>
 
+          <section className="madar-panel madar-section">
+            <div className="madar-panel-header"><div><h2>مهامي حسب الصلاحية</h2><p>قائمة قراءة من سجلات العمل المفتوحة في دورك الحالي.</p></div></div>
+            {tasks.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>نوع المهمة</th><th>السجل</th><th>الحالة</th><th>فتح</th></tr></thead><tbody>{tasks.slice(0, 15).map((task) => <tr key={task.id}><td>{task.sourceLabel}</td><td className="madar-code">{task.title}</td><td>{task.status}</td><td><Link className="madar-table-link" to={task.href}>فتح السجل</Link></td></tr>)}</tbody></table></div> : <EmptyState icon="check" title="لا توجد مهام مفتوحة" description="تظهر هنا المهام التي تنتظر دورك." />}
+          </section>
+
           {/* Management Dashboard Profitability Widget */}
           <section className="madar-panel madar-section">
             <div className="madar-panel-header">
@@ -240,6 +253,11 @@ export default function OverviewPage() {
                     <div className="madar-profitability-kpi-foot">الربح ÷ التكلفة الفعلية (On Cost)</div>
                   </div>
                 </div>
+
+                {profitability.estimated && profitability.realized && <div className="madar-grid madar-grid-2" style={{ marginTop: 14, marginBottom: 18 }}>
+                  <div className="madar-stat-tile"><span>التقدير المحفوظ · {profitability.estimated.orderCount} أمر</span><strong>{formatMoney(profitability.estimated.profitCents)} ربح متوقع</strong><small>مبيعات {formatMoney(profitability.estimated.netSalesCents)} · تكلفة {formatMoney(profitability.estimated.costCents)}</small></div>
+                  <div className="madar-stat-tile"><span>الفعلي المفوتر · {profitability.realized.orderCount} أمر</span><strong>{formatMoney(profitability.realized.profitCents)} ربح فعلي</strong><small>مبيعات صافية {formatMoney(profitability.realized.netSalesCents)} · تكلفة {formatMoney(profitability.realized.costCents)}</small></div>
+                </div>}
 
                 {/* Filter Toolbar */}
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../lib/api.js';
 import { egpToCents, errorMessage, formatDate, formatMoney } from '../../lib/format.js';
-import { clearPendingSettlementOperation, markSettlementVerificationRequired, planSettlementVerification, resolveSettlementAttempt } from './finance-operation-id.js';
+import { clearPendingSettlementOperation, createFinanceOperationId, markSettlementVerificationRequired, planSettlementVerification, resolveSettlementAttempt } from './finance-operation-id.js';
 import { useApi } from '../../lib/useApi.js';
 import { useToast } from '../../lib/useToast.js';
 import Alert from '../../components/ui/Alert.jsx';
@@ -115,9 +115,51 @@ export default function FinancePage() {
       items,
       notes: form.get('notes') || undefined,
     };
+    const actorId = authStatus?.user?.id;
+    if (!Number.isSafeInteger(actorId) || actorId < 1) {
+      setFormError('تعذر تحديد المستخدم الحالي بعد. انتظر تحميل الصفحة ثم أعد المحاولة؛ لم تُنشأ فاتورة.');
+      setSaving(false);
+      return;
+    }
+    const pendingPurchaseKey = `madar.finance.purchase.pending.v1:${actorId}`;
+    let operationId;
+    try {
+      const fingerprint = JSON.stringify(payload);
+      const pending = JSON.parse(localStorage.getItem(pendingPurchaseKey) || 'null');
+      const reusable = typeof pending?.operationId === 'string'
+        && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pending.operationId);
+      if (reusable && pending.fingerprint !== fingerprint) {
+        try {
+          const recorded = await api.get(`/api/finance/purchase-invoice-operations/${pending.operationId}`);
+          try { localStorage.removeItem(pendingPurchaseKey); } catch { /* Keep the server result authoritative if browser cleanup fails. */ }
+          setModal('');
+          await reloadPurchases();
+          showToast(`الفاتورة السابقة ${recorded?.invoice?.code ?? ''} مسجلة؛ لم تُنشأ فاتورة ثانية.`);
+          setSaving(false);
+          return;
+        } catch (caught) {
+          if (caught?.status !== 404) {
+            setFormError('تعذر التحقق من محاولة الفاتورة السابقة. أعد المحاولة بعد عودة الاتصال؛ لم تُرسل فاتورة جديدة.');
+            setSaving(false);
+            return;
+          }
+        }
+      }
+      operationId = reusable ? pending.operationId : createFinanceOperationId();
+      localStorage.setItem(pendingPurchaseKey, JSON.stringify({ operationId, fingerprint }));
+    } catch {
+      setFormError('تعذر حفظ معرف إعادة المحاولة على هذا المتصفح. فعّل التخزين المحلي أو أفرغ مساحة ثم أعد المحاولة؛ لم تُنشأ فاتورة.');
+      setSaving(false);
+      return;
+    }
+    payload.operationId = operationId;
 
     try {
       await api.post('/api/finance/invoices/purchase', payload);
+      try {
+        const pending = JSON.parse(localStorage.getItem(pendingPurchaseKey) || 'null');
+        if (pending?.operationId === operationId) localStorage.removeItem(pendingPurchaseKey);
+      } catch { /* The next submission can safely replay the pinned server operation. */ }
       setModal('');
       setPurchaseLines([{ materialId: '', quantity: '1', unitCost: '0.00' }]);
       await reloadPurchases();

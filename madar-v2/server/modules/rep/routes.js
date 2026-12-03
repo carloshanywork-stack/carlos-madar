@@ -49,6 +49,7 @@ import {
 } from './service.js';
 import { createRepBugReport, downloadRepBugAttachment, listMyRepBugReports } from './support.js';
 import { recordAutomaticDiagnostic } from './automatic-diagnostics.js';
+import { getRepMaintenanceCustody, syncRepMaintenanceCustody } from './custody.js';
 
 const router = Router();
 const syncVisitUpload = diskUploadMany({
@@ -209,6 +210,17 @@ router.get('/map/tiles/:packId/:z/:x/:y', requireAuthentication, (req, res, next
 });
 
 router.use(requireActiveRep);
+
+router.get('/custody', (req, res) => {
+  res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+  res.json(getRepMaintenanceCustody(req.user, db));
+});
+
+router.post('/custody/sync', asyncHandler(async (req, res) => {
+  const result = syncRepMaintenanceCustody(req.user, req.body, db);
+  res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+  res.status(result.idempotent ? 200 : 201).json(result);
+}));
 
 router.get('/events', (req, res) => {
   const repId = Number(req.user.id);

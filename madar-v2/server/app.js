@@ -31,6 +31,7 @@ import attendanceRouter from './modules/employees/attendance-routes.js';
 import repRouter from './modules/rep/routes.js';
 import supervisorRouter from './modules/supervisor/routes.js';
 import notificationsRouter from './modules/notifications/routes.js';
+import operationsRouter from './modules/operations/routes.js';
 import { getStorageHealth } from './modules/system/health.js';
 import sharp from 'sharp';
 
@@ -296,10 +297,18 @@ const RELEASE_DISTRIBUTION_ERRORS = Object.freeze({
   },
 });
 
-function downloadApkArtifact(req, res, next, path, downloadName, { release = false, checkRegistry = true } = {}) {
+function downloadApkArtifact(req, res, next, path, downloadName, { release = false, checkRegistry = true, requireRelease = false } = {}) {
   let descriptor;
   try {
     ({ descriptor } = openRegularFileNoFollow(path));
+    if (requireRelease && !release) {
+      closeSync(descriptor);
+      res.set('Cache-Control', 'private, no-store').status(503).json({
+        error: 'Only a clean signed release APK may be distributed.',
+        code: 'ARTIFACT_NOT_RELEASE',
+      });
+      return;
+    }
     if (release) {
       const verified = readVerifiedApkMetadata(path, descriptor, { required: true });
       if (checkRegistry) {
@@ -398,11 +407,13 @@ app.get('/download/apk', apkDownloadLimiter, (req, res, next) => {
     downloadApkArtifact(req, res, next, managerApkPath, 'madar-manager.apk', {
       release: basename(managerApkPath) === 'madar-manager-release.apk',
       checkRegistry: true,
+      requireRelease: true,
     });
     return;
   }
   downloadApkArtifact(req, res, next, repApkPath, 'madar-rep.apk', {
     release: basename(repApkPath) === 'madar-rep-release.apk',
+    requireRelease: true,
   });
 });
 
@@ -815,6 +826,7 @@ app.use('/api', requireAuthentication);
 // Representatives may read and update only their own notification inbox, so
 // this router stays ahead of the business-route restriction below.
 app.use('/api/notifications', notificationsRouter);
+app.use('/api/operations', operationsRouter);
 app.use('/api', (req, res, next) => {
   if (req.user?.role === 'rep') {
     res.status(403).json({ error: 'Field representative accounts may only access /api/rep endpoints.' });

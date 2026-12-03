@@ -13,6 +13,7 @@ import {
   authenticateUser,
   REP_ACCOUNT_DISABLED_MESSAGE,
 } from './service.js';
+import { USER_ROLES } from './roles.js';
 import { env } from '../../config/env.js';
 import { syncRepTracking } from '../rep/service.js';
 import { loginRateLimiter } from './login-rate-limit.js';
@@ -53,7 +54,7 @@ router.post('/login', loginRateLimiter, asyncHandler(async (req, res) => {
     throw new HttpError(400, 'Username and password are required.');
   }
   const result = authenticateUser(username, password, undefined, {
-    allowedRoles: ['admin', 'sales', 'operations', 'purchasing', 'finance', 'accountant', 'rep'],
+    allowedRoles: USER_ROLES,
   });
   if (result?.disabled) {
     res.clearCookie(env.authCookieName, authCookieOptions(req));

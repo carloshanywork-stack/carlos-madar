@@ -23,7 +23,7 @@ const ENTITY_LABELS = {
 };
 
 const ROLE_LABELS = {
-  admin: 'مدير النظام', finance: 'مالية', accountant: 'محاسب', sales: 'مبيعات',
+  admin: 'مدير النظام', supervisor: 'مشرف ميداني', finance: 'مالية', accountant: 'محاسب', sales: 'مبيعات',
   operations: 'عمليات', purchasing: 'مشتريات', rep: 'مندوب ميداني',
 };
 

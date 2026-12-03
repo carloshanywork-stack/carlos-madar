@@ -165,6 +165,7 @@ export default function SupervisorRadarMap({
   onSelect = () => {},
   selectedRoute = null,
   showHeatmap = false,
+  mapSettings = null,
 }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
@@ -178,7 +179,11 @@ export default function SupervisorRadarMap({
   const isFirstFitRef = useRef(true);
   const addressCacheRef = useRef({});
 
-  const [activeTileType, setActiveTileType] = useState('googleHybrid'); // Default: Google Hybrid Satellite
+  const hasGoogleMapsSettings = mapSettings?.googleMapsConfigured === true;
+  const fallbackTileType = hasGoogleMapsSettings ? 'googleHybrid' : mapSettings?.available ? 'localEgypt' : 'streets';
+  const availableTilePresets = useMemo(() => Object.values(TILE_PRESETS)
+    .filter((preset) => !preset.id.startsWith('google') || hasGoogleMapsSettings), [hasGoogleMapsSettings]);
+  const [activeTileType, setActiveTileType] = useState('localEgypt');
   const [showLabelsOnSatellite, setShowLabelsOnSatellite] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState('');
@@ -323,7 +328,8 @@ export default function SupervisorRadarMap({
       labelsLayerRef.current = null;
     }
 
-    const preset = TILE_PRESETS[activeTileType] || TILE_PRESETS.googleHybrid;
+    const preset = availableTilePresets.find((item) => item.id === activeTileType)
+      || TILE_PRESETS[fallbackTileType];
     const baseLayer = L.tileLayer(preset.url, {
       maxZoom: preset.maxZoom || 20,
       attribution: preset.attribution,
@@ -343,7 +349,11 @@ export default function SupervisorRadarMap({
       labelsLayer.addTo(map);
       labelsLayerRef.current = labelsLayer;
     }
-  }, [activeTileType, showLabelsOnSatellite]);
+  }, [activeTileType, availableTilePresets, fallbackTileType, showLabelsOnSatellite]);
+
+  useEffect(() => {
+    if (!availableTilePresets.some((preset) => preset.id === activeTileType)) setActiveTileType(fallbackTileType);
+  }, [activeTileType, availableTilePresets, fallbackTileType]);
 
   // Fit Bounds
   const fitAllReps = useCallback(() => {
@@ -662,7 +672,7 @@ export default function SupervisorRadarMap({
       <div className="radar-map-floating-bar" dir="rtl">
         {/* Layer Switcher */}
         <div className="radar-map-layer-selector">
-          {Object.values(TILE_PRESETS).map((preset) => (
+          {availableTilePresets.map((preset) => (
             <button
               key={preset.id}
               type="button"

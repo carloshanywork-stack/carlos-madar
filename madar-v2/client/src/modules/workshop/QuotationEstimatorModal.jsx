@@ -5,11 +5,12 @@ import Button from '../../components/ui/Button.jsx';
 import Modal from '../../components/ui/Modal.jsx';
 import { Input, Select } from '../../components/ui/Field.jsx';
 
-export default function QuotationEstimatorModal({ open, onClose, onCreated, clients = [] }) {
+export default function QuotationEstimatorModal({ open, onClose, onCreated, clients = [], cutPlan = null, onClearCutPlan, canViewFinance = false }) {
   const [productType, setProductType] = useState('channel_letters');
   const [clientId, setClientId] = useState('');
   const [title, setTitle] = useState('');
   const [targetMargin, setTargetMargin] = useState('25');
+  const [taxRateBps, setTaxRateBps] = useState('0');
 
   // Lettering specs
   const [letterHeightCm, setLetterHeightCm] = useState('40');
@@ -138,7 +139,9 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
         productType,
         specifications: specs,
         targetMargin: (Number(targetMargin) || 25) / 100,
+        salesTaxRateBps: Number(taxRateBps) || 0,
         manualNetSalePriceCents: egpToCents(calculation.netSale),
+        ...(cutPlan ? { cutPlan } : {}),
       });
 
       if (onCreated) onCreated(created);
@@ -155,6 +158,18 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
       <form onSubmit={handleSaveQuotation} className="madar-stack">
         {error && <div className="madar-alert madar-alert-error">{error}</div>}
 
+        {cutPlan && (
+          <div className="madar-alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+            <span>
+              خطة قص مرفقة: ستُجمَّد مدخلاتها ونتيجتها (الإصدار، المقاسات، الدوران، المصادر، التكلفة، البواقي والهالك)
+              مع هذا العرض، ويُرفض الاعتماد إذا تغيّر السعر أو الرصيد بعد المعاينة.
+            </span>
+            {onClearCutPlan && (
+              <Button size="small" variant="ghost" onClick={onClearCutPlan}>إزالة الخطة</Button>
+            )}
+          </div>
+        )}
+
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
           <Select label="العميل" required value={clientId} onChange={(e) => setClientId(e.target.value)}>
             <option value="">اختر العميل...</option>
@@ -167,6 +182,10 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
             <option value="channel_letters">حروف مجسمة أكريليك مضيئة 3D (الطيار)</option>
             <option value="banner_flex">بانر وفلكس مع شاسيه حديد</option>
             <option value="cladding_facade">واجهة تجليد كلادينج ألومنيوم</option>
+          </Select>
+          <Select label="ضريبة القيمة المضافة" value={taxRateBps} onChange={(e) => setTaxRateBps(e.target.value)}>
+            <option value="0">بدون ضريبة</option>
+            <option value="1400">14% (تُضاف على الصافي)</option>
           </Select>
         </div>
 
@@ -245,6 +264,14 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
               <div style={{ fontSize: '1.05rem', fontWeight: 700, marginTop: 4 }}>{calculation.markupPct}%</div>
             </div>
           </div>
+
+          {Number(taxRateBps) > 0 && (
+            <div style={{ marginTop: 8, fontSize: '0.8rem', color: '#cbd5e1' }}>
+              الصافي {calculation.netSale.toLocaleString()} ج.م + ضريبة {(Number(taxRateBps) / 100)}% ={' '}
+              <strong>{Math.round(calculation.netSale * (1 + Number(taxRateBps) / 10000)).toLocaleString()} ج.م</strong>{' '}
+              (تُثبَّت عند الاعتماد وتُرحَّل بعد اعتماد حساب الضريبة)
+            </div>
+          )}
 
           {Number(targetMargin) < 20 && (
             <div style={{ marginTop: 10, padding: '6px 10px', background: '#7f1d1d', color: '#fca5a5', borderRadius: 4, fontSize: '0.8rem' }}>

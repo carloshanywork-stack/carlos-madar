@@ -94,6 +94,7 @@ export const env = Object.freeze({
   backupRoot: process.env.MADAR_V2_BACKUP_ROOT?.trim() || undefined,
   offlineMapPath: process.env.MADAR_V2_OFFLINE_MAP_PATH?.trim() || undefined,
   offlineMapDirectory: process.env.MADAR_V2_OFFLINE_MAPS_DIR?.trim() || undefined,
+  googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY?.trim() || undefined,
   repApkPath: process.env.MADAR_REP_APK_PATH?.trim() || undefined,
   repTransitionApkPath: process.env.MADAR_REP_TRANSITION_APK_PATH?.trim() || undefined,
   managerApkPath: process.env.MADAR_MANAGER_APK_PATH?.trim() || undefined,

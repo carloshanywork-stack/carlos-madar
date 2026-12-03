@@ -25,5 +25,6 @@ export function errorHandler(error, req, res, next) {
       ? 'Internal server error'
       : error.message,
     ...(error.apiCode ? { code: error.apiCode } : {}),
+    ...(error.details !== undefined ? { details: error.details } : {}),
   });
 }

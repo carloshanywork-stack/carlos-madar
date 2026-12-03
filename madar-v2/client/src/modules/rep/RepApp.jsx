@@ -1,5 +1,6 @@
 import { usableNativeGpsSnapshot } from './native-gps-state.js';
 import RepSupportPanel from './RepSupportPanel.jsx';
+import RepCustodyPanel from './RepCustodyPanel.jsx';
 import { getNativePhotoArchiveStatus, chooseNativePhotoArchiveFolder } from './native-bridges.js';
 import { subscribeNativeOperations } from './native-bridges.js';
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -2310,6 +2311,12 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
         </div>
       )}
 
+      {activeTab === 'custody' && (
+        <div className="rep-tab-view rep-tab-custody">
+          <RepCustodyPanel repId={userId} offlineOnly={offlineOnly} />
+        </div>
+      )}
+
       {/* Fixed Mobile Bottom Navigation Bar */}
       <nav className="rep-bottom-nav" aria-label="شريط التنقل الرئيسي">
         <button
@@ -2341,6 +2348,15 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
         >
           <span className="rep-nav-icon">💬</span>
           <span className="rep-nav-label">البلاغات</span>
+        </button>
+        <button
+          type="button"
+          className={`rep-nav-item ${activeTab === 'custody' ? 'active' : ''}`}
+          onClick={() => { setShowQueue(false); setActiveTab('custody'); }}
+          aria-label="تبويب عهدة الصيانة"
+        >
+          <span className="rep-nav-icon">🧰</span>
+          <span className="rep-nav-label">العهدة</span>
         </button>
       </nav>
 

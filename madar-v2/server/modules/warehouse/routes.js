@@ -14,6 +14,7 @@ import {
   releaseReservation,
   reserveMaterial,
   returnMaterial,
+  scanCatalogIdentityConflicts,
   sellScrap,
   updateMaterialReplacementCost,
 } from './service.js';
@@ -30,6 +31,10 @@ router.get('/export.xlsx', requireFinanceOrAdmin, (req, res) => {
     'Cache-Control': 'private, no-store',
   });
   res.send(buffer);
+});
+
+router.get('/catalog/conflicts', requireWarehouseMutationAccess, (req, res) => {
+  res.json(scanCatalogIdentityConflicts());
 });
 
 router.get('/materials', (req, res) => {

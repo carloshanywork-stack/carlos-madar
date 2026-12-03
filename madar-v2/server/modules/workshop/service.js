@@ -275,10 +275,12 @@ export function getWorkshopOrder(orderId, database = db) {
       material.code AS material_code,
       COALESCE(material.name, offcut.name) AS material_name,
       COALESCE(material.unit, offcut.unit) AS unit,
-      movement.warehouse, movement.reference, movement.notes, movement.created_at
+      movement.warehouse, movement.reference, movement.notes, movement.created_at,
+      movement.design_file_id, design_file.original_name AS design_file_name
     FROM inventory_movements movement
     LEFT JOIN materials material ON material.id = movement.material_id
     LEFT JOIN secondary_warehouse_offcuts offcut ON offcut.id = movement.offcut_id
+    LEFT JOIN workshop_design_files design_file ON design_file.id = movement.design_file_id
     WHERE movement.source_type = 'workshop_order' AND movement.source_id = ? AND movement.kind = 'issue'
     ORDER BY movement.id
   `).all(order.id);
@@ -422,6 +424,16 @@ export function transitionWorkshopToReady(orderId, input, actorId = null, databa
     if (order.production_gate_version === 1 && !order.production_started_at) {
       throw new HttpError(409, 'Workshop order is waiting for production readiness.');
     }
+    if (order.production_gate_version === 1) {
+      const latestInspection = database.prepare(`
+        SELECT decision FROM workshop_quality_inspections WHERE order_id = ? ORDER BY id DESC LIMIT 1
+      `).get(id);
+      if (latestInspection?.decision !== 'approved') {
+        throw new HttpError(409, 'The latest quality inspection must be approved before the order can move to ready.', {
+          apiCode: 'QUALITY_INSPECTION_NOT_APPROVED',
+        });
+      }
+    }
     database.prepare(`
       UPDATE workshop_orders SET status = 'ready', updated_at = CURRENT_TIMESTAMP WHERE id = ?
     `).run(id);
@@ -452,7 +464,7 @@ export function transitionWorkshopToReady(orderId, input, actorId = null, databa
       newValues: { status: 'ready', offcut_ids: createdOffcuts },
     });
     return createdOffcuts;
-  })();
+  }).immediate();
   return getWorkshopOrder(id, database);
 }
 

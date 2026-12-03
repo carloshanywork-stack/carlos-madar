@@ -1,6 +1,7 @@
 import { migrateMachineTimestampMetadata } from './schema-compatibility.js';
-import { migrateTransactionalEventOutbox } from './event-outbox.js';
+import { migrateTransactionalEventOutbox, migrateN8nEventDeliveries } from './event-outbox.js';
 import { readFileSync } from 'node:fs';
+import { USER_ROLES } from '../modules/auth/roles.js';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import bcrypt from 'bcryptjs';
@@ -71,6 +72,96 @@ const repAutomaticDiagnosticsMigration = '20261124-rep-automatic-diagnostics';
 const repLocationExceptionRequestsMigration = '20261124-rep-location-exception-requests';
 const clientProfileCrudMigration = '20261105-client-profile-crud';
 const financeAccountRolesMigration = '20261105-finance-account-roles';
+
+export const unifiedUserRolesMigration = '20261202-unified-user-roles';
+
+function hasUnifiedUserRolesSchema(database) {
+  const table = database.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
+  return Boolean(table?.sql?.includes("'supervisor'"));
+}
+
+/**
+ * Bring the stored users.role CHECK in line with the role list the server and
+ * client actually use (admin, supervisor, sales, operations, purchasing,
+ * finance, accountant, rep). Rebuilds the table additively, preserving ids so
+ * every dependent foreign key already pointing at users(id) stays valid.
+ */
+export function migrateUnifiedUserRoles(database) {
+  if (!tableExists(database, 'users')) return;
+  const applied = tableExists(database, 'schema_migrations')
+    && database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(unifiedUserRolesMigration);
+  if (hasUnifiedUserRolesSchema(database)) {
+    if (!applied && tableExists(database, 'schema_migrations')) {
+      database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(unifiedUserRolesMigration);
+    }
+    return;
+  }
+  if (database.inTransaction) {
+    throw new Error('Unified role migration must run outside a transaction to preserve existing user foreign keys.');
+  }
+
+  const roles = USER_ROLES.map((role) => `'${role}'`).join(', ');
+  const foreignKeysWereEnabled = database.pragma('foreign_keys', { simple: true }) === 1;
+  database.pragma('foreign_keys = OFF');
+  try {
+    const rebuild = database.transaction(() => {
+      if (tableExists(database, 'users_role_migration_v1')) {
+        throw new Error('A prior unified-role migration table exists; refusing to overwrite it.');
+      }
+      const columns = new Set(database.pragma('table_info(users)').map((column) => column.name));
+      const source = (column, fallback) => columns.has(column) ? column : fallback;
+      // SQLite refuses to drop a table that other triggers still reference, so
+      // capture and temporarily remove those dependent objects, then restore
+      // them verbatim after the rename.
+      const dependents = database.prepare(`SELECT type, name, sql FROM sqlite_master
+        WHERE type IN ('trigger', 'view') AND sql IS NOT NULL AND sql LIKE '%users%'`).all()
+        .filter((item) => /\busers\b/.test(item.sql));
+      for (const item of dependents) database.exec(`DROP ${item.type.toUpperCase()} IF EXISTS "${item.name}"`);
+      database.exec(`
+        CREATE TABLE users_role_migration_v1 (
+          id INTEGER PRIMARY KEY,
+          username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          password_hash TEXT NOT NULL,
+          full_name TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN (${roles})),
+          active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+          failed_login_attempts INTEGER NOT NULL DEFAULT 0 CHECK (failed_login_attempts >= 0),
+          locked_until TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          deleted_at TEXT,
+          assigned_regions_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(assigned_regions_json)),
+          is_online INTEGER NOT NULL DEFAULT 0 CHECK (is_online IN (0, 1)),
+          last_location_json TEXT CHECK (last_location_json IS NULL OR json_valid(last_location_json)),
+          can_self_approve_visits INTEGER NOT NULL DEFAULT 0 CHECK (can_self_approve_visits IN (0, 1))
+        );
+        INSERT INTO users_role_migration_v1 (
+          id, username, password_hash, full_name, role, active, failed_login_attempts, locked_until,
+          created_at, deleted_at, assigned_regions_json, is_online, last_location_json, can_self_approve_visits
+        )
+        SELECT id, username, password_hash, full_name, role, active,
+          COALESCE(${source('failed_login_attempts', '0')}, 0), ${source('locked_until', 'NULL')},
+          created_at, deleted_at, COALESCE(${source('assigned_regions_json', "'[]'")}, '[]'),
+          COALESCE(${source('is_online', '0')}, 0), ${source('last_location_json', 'NULL')},
+          COALESCE(${source('can_self_approve_visits', '0')}, 0)
+        FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_role_migration_v1 RENAME TO users;
+        CREATE INDEX IF NOT EXISTS idx_users_role_presence ON users(role, is_online, active, deleted_at);
+      `);
+      for (const item of dependents) database.exec(item.sql);
+      if (tableExists(database, 'schema_migrations')) {
+        database.prepare('INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)').run(unifiedUserRolesMigration);
+      }
+      const violations = database.pragma('foreign_key_check').filter((violation) => violation.parent === 'users');
+      if (violations.length) {
+        throw new Error(`Unified role migration would leave foreign-key violations: ${JSON.stringify(violations.slice(0, 5))}`);
+      }
+    });
+    rebuild.immediate();
+  } finally {
+    if (foreignKeysWereEnabled) database.pragma('foreign_keys = ON');
+  }
+}
 
 const repUsersTableSql = `
   CREATE TABLE users_rep_migration_v1 (
@@ -2189,6 +2280,7 @@ function migrateFinanceSettlementIdempotency(database) {
 }
 
 const accountingLedgerMigration = '20261201-accounting-ledger';
+const monthlyBusinessTargetsMigration = '20261202-monthly-business-targets';
 
 /**
  * Additive double-entry ledger. Only the tables and the three mappings that the
@@ -2271,6 +2363,73 @@ export function migrateAccountingLedger(database) {
     insertMapping.run('sales_revenue', '4000');
 
     database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(accountingLedgerMigration);
+  })();
+}
+
+export const operationalLedgerConfigurationMigration = '20261202-operational-ledger-config';
+
+export function migrateOperationalLedgerConfiguration(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+    .get(operationalLedgerConfigurationMigration)) return;
+  database.transaction(() => {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS ledger_event_account_mappings (
+        id INTEGER PRIMARY KEY,
+        event_key TEXT NOT NULL,
+        line_key TEXT NOT NULL,
+        side TEXT NOT NULL CHECK (side IN ('debit', 'credit')),
+        account_id INTEGER REFERENCES accounts(id),
+        effective_from TEXT NOT NULL,
+        approval_source TEXT,
+        approved INTEGER NOT NULL DEFAULT 0 CHECK (approved IN (0, 1)),
+        updated_by INTEGER REFERENCES users(id),
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CHECK (approved = 0 OR (account_id IS NOT NULL AND length(trim(approval_source)) > 0)),
+        UNIQUE (event_key, line_key, effective_from)
+      );
+      CREATE INDEX IF NOT EXISTS idx_ledger_event_account_mapping_lookup
+        ON ledger_event_account_mappings(event_key, line_key, effective_from DESC, id DESC);
+      CREATE TABLE IF NOT EXISTS finance_purchase_invoice_operations (
+        operation_id TEXT PRIMARY KEY,
+        actor_id INTEGER NOT NULL REFERENCES users(id),
+        payload_sha256 TEXT NOT NULL CHECK (length(payload_sha256) = 64),
+        invoice_id INTEGER NOT NULL REFERENCES invoices(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_finance_purchase_invoice_operations_invoice
+        ON finance_purchase_invoice_operations(invoice_id, created_at);
+      INSERT OR IGNORE INTO settings (key, value)
+        VALUES ('operational_ledger_enabled', '0');
+    `);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)')
+      .run(operationalLedgerConfigurationMigration);
+  })();
+}
+
+export const quotationSalesInvoiceLinesMigration = '20261202-quotation-sales-invoice-lines';
+
+export function migrateQuotationSalesInvoiceLines(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+    .get(quotationSalesInvoiceLinesMigration)) return;
+  database.transaction(() => {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS sales_invoice_lines (
+        id INTEGER PRIMARY KEY,
+        invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+        line_number INTEGER NOT NULL CHECK (line_number > 0),
+        description TEXT NOT NULL,
+        quantity REAL NOT NULL CHECK (quantity > 0),
+        unit TEXT NOT NULL,
+        unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
+        line_total_cents INTEGER NOT NULL CHECK (line_total_cents >= 0),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (invoice_id, line_number)
+      );
+      CREATE INDEX IF NOT EXISTS idx_sales_invoice_lines_invoice
+        ON sales_invoice_lines(invoice_id, line_number);
+    `);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)')
+      .run(quotationSalesInvoiceLinesMigration);
   })();
 }
 
@@ -2718,6 +2877,168 @@ export function migrateMaterialsCatalogFields(database) {
   })();
 }
 
+export const warehouseSchemaFreezeMigration = '20261202-warehouse-schema-freeze';
+
+/**
+ * Freeze every warehouse column that used to be created lazily on first request
+ * into a registered migration, and add the catalog identity indexes. Existing
+ * values are preserved; new columns are additive with safe defaults.
+ */
+export function migrateWarehouseSchemaFreeze(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(warehouseSchemaFreezeMigration)) return;
+  database.transaction(() => {
+    const addColumn = (table, column, declaration) => {
+      const columns = new Set(database.prepare(`PRAGMA table_info(${table})`).all().map((item) => item.name));
+      if (!columns.has(column)) database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
+    };
+
+    addColumn('secondary_warehouse_offcuts', 'is_scrap', 'INTEGER NOT NULL DEFAULT 0 CHECK (is_scrap IN (0, 1))');
+    addColumn('secondary_warehouse_offcuts', 'client_id', 'INTEGER REFERENCES clients(id)');
+    addColumn('secondary_warehouse_offcuts', 'is_customer_owned', 'INTEGER NOT NULL DEFAULT 0 CHECK (is_customer_owned IN (0, 1))');
+    addColumn('secondary_warehouse_offcuts', 'location', 'TEXT');
+    addColumn('secondary_warehouse_offcuts', 'finish', 'TEXT');
+
+    addColumn('materials', 'is_customer_owned', 'INTEGER NOT NULL DEFAULT 0 CHECK (is_customer_owned IN (0, 1))');
+    addColumn('materials', 'client_id', 'INTEGER REFERENCES clients(id)');
+    addColumn('materials', 'weighted_average_cost_cents', 'INTEGER NOT NULL DEFAULT 0 CHECK (weighted_average_cost_cents >= 0)');
+    addColumn('materials', 'replacement_cost_cents', 'INTEGER NOT NULL DEFAULT 0 CHECK (replacement_cost_cents >= 0)');
+
+    // Backfill new cost columns from the historical unit cost exactly once.
+    database.exec(`
+      UPDATE materials SET weighted_average_cost_cents = unit_cost_cents
+      WHERE COALESCE(weighted_average_cost_cents, 0) = 0 AND COALESCE(unit_cost_cents, 0) > 0;
+      UPDATE materials SET replacement_cost_cents = unit_cost_cents
+      WHERE COALESCE(replacement_cost_cents, 0) = 0 AND COALESCE(unit_cost_cents, 0) > 0;
+      UPDATE materials SET sku = NULL WHERE sku IS NOT NULL AND trim(sku) = '';
+      UPDATE materials SET barcode = NULL WHERE barcode IS NOT NULL AND trim(barcode) = '';
+    `);
+
+    // Scope of uniqueness: a filled SKU/barcode identifies one active catalog
+    // row. Blank values stay unspecified until reviewed, and a duplicate legacy
+    // value does not abort the upgrade: the unique index is added only when the
+    // existing data allows it, otherwise a lookup index plus the conflict report
+    // keep the ambiguity visible instead of silently guessing.
+    const hasColumn = (column) => database.prepare('PRAGMA table_info(materials)').all().some((item) => item.name === column);
+    for (const [column, indexName, lookupName] of [
+      ['sku', 'idx_materials_sku_unique', 'idx_materials_sku_lookup'],
+      ['barcode', 'idx_materials_barcode_unique', 'idx_materials_barcode_lookup'],
+    ]) {
+      if (!hasColumn(column)) continue;
+      const duplicates = database.prepare(`
+        SELECT lower(trim(${column})) AS value, COUNT(*) AS count
+        FROM materials
+        WHERE ${column} IS NOT NULL AND trim(${column}) <> ''
+        GROUP BY lower(trim(${column})) HAVING COUNT(*) > 1
+      `).all();
+      if (duplicates.length === 0) {
+        database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS ${indexName}
+          ON materials(${column} COLLATE NOCASE)
+          WHERE ${column} IS NOT NULL AND trim(${column}) <> ''`);
+      } else {
+        console.warn('%s uniqueness skipped: %d duplicate %s value(s) need review.', column, duplicates.length, column);
+        database.exec(`CREATE INDEX IF NOT EXISTS ${lookupName}
+          ON materials(${column} COLLATE NOCASE)
+          WHERE ${column} IS NOT NULL AND trim(${column}) <> ''`);
+      }
+    }
+
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(warehouseSchemaFreezeMigration);
+  })();
+}
+
+export const quotationCutSnapshotsMigration = '20261202-quotation-cut-snapshots';
+
+// Frozen cut-plan estimates per quotation: the full inputs the preview used,
+// the plan it produced, the algorithm version, and the price/stock fingerprints
+// that approval re-checks against live catalog and availability.
+export function migrateQuotationCutSnapshots(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(quotationCutSnapshotsMigration)) return;
+  database.transaction(() => {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS quotation_cut_snapshots (
+        id INTEGER PRIMARY KEY,
+        quotation_id INTEGER NOT NULL REFERENCES product_quotations(id) ON DELETE CASCADE,
+        version_number INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('estimate', 'approval')),
+        algorithm_version TEXT NOT NULL,
+        input_fingerprint TEXT NOT NULL,
+        price_fingerprint TEXT NOT NULL,
+        stock_fingerprint TEXT NOT NULL,
+        stale INTEGER NOT NULL DEFAULT 0 CHECK (stale IN (0, 1)),
+        stale_details_json TEXT,
+        override_reason TEXT,
+        payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+        created_by INTEGER REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (quotation_id, version_number)
+      );
+      CREATE INDEX IF NOT EXISTS idx_quotation_cut_snapshots_quote
+        ON quotation_cut_snapshots(quotation_id, version_number DESC);
+    `);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(quotationCutSnapshotsMigration);
+  })();
+}
+
+export const quotationIssueDocumentsMigration = '20261203-quotation-issue-documents';
+
+/**
+ * R5: approving a quotation can issue the sales invoice and the workshop order
+ * in one transaction. The new journey stays OFF until finance reconciles the
+ * tax mapping and turns the setting on; legacy orders keep invoicing on
+ * delivery and are marked explicitly so they are never invoiced twice.
+ */
+export function migrateQuotationIssueDocuments(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(quotationIssueDocumentsMigration)) return;
+  database.transaction(() => {
+    const addColumn = (table, column, declaration) => {
+      const columns = new Set(database.prepare(`PRAGMA table_info(${table})`).all().map((item) => item.name));
+      if (!columns.has(column)) database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
+    };
+
+    addColumn('workshop_orders', 'billing_mode',
+      "TEXT NOT NULL DEFAULT 'legacy_delivery' CHECK (billing_mode IN ('legacy_delivery', 'approval_issue'))");
+    addColumn('invoices', 'quotation_id', 'INTEGER REFERENCES product_quotations(id)');
+    addColumn('product_quotations', 'sales_tax_rate_bps',
+      'INTEGER NOT NULL DEFAULT 0 CHECK (sales_tax_rate_bps >= 0 AND sales_tax_rate_bps <= 10000)');
+    addColumn('product_quotations', 'gross_total_cents', 'INTEGER');
+    database.exec(`
+      UPDATE product_quotations
+      SET gross_total_cents = COALESCE(net_sale_price_cents, 0) + COALESCE(tax_cents, 0)
+      WHERE gross_total_cents IS NULL;
+    `);
+
+    // One invoice and one order per quotation, but only when the existing data
+    // can satisfy uniqueness: a legacy duplicate stays visible instead of
+    // aborting the upgrade.
+    const uniqueProblems = (query) => database.prepare(query).all();
+    const orderDuplicates = uniqueProblems(`
+      SELECT quotation_id, COUNT(*) AS count FROM workshop_orders
+      WHERE quotation_id IS NOT NULL AND deleted_at IS NULL
+      GROUP BY quotation_id HAVING COUNT(*) > 1`);
+    if (orderDuplicates.length === 0) {
+      database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_workshop_orders_quotation_unique
+        ON workshop_orders(quotation_id)
+        WHERE quotation_id IS NOT NULL AND deleted_at IS NULL`);
+    } else {
+      console.warn('quotation/order uniqueness skipped: %d quotation(s) already have several orders.', orderDuplicates.length);
+    }
+    const invoiceDuplicates = uniqueProblems(`
+      SELECT workshop_order_id, COUNT(*) AS count FROM invoices
+      WHERE workshop_order_id IS NOT NULL AND kind = 'sales' AND deleted_at IS NULL
+      GROUP BY workshop_order_id HAVING COUNT(*) > 1`);
+    if (invoiceDuplicates.length === 0) {
+      database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_order_sales_unique
+        ON invoices(workshop_order_id)
+        WHERE workshop_order_id IS NOT NULL AND kind = 'sales' AND deleted_at IS NULL`);
+    } else {
+      console.warn('sales-invoice uniqueness skipped: %d order(s) already have several invoices.', invoiceDuplicates.length);
+    }
+
+    database.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('quotation_issue_documents', '0')").run();
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(quotationIssueDocumentsMigration);
+  })();
+}
+
 export function initializeDatabase({ database = db, initialAdminPassword = env.initialAdminPassword } = {}) {
   const schema = readFileSync(schemaPath, 'utf8');
   let adminCreated = false;
@@ -2726,9 +3047,16 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
   // safely preserve every table that references users(id).
   migrateRepUserProfiles(database);
   migrateFinanceAccountRoles(database);
+  migrateUnifiedUserRoles(database);
 
   const initialize = database.transaction(() => {
     database.exec(schema);
+    // On a fresh database the users table only exists after the schema ran, so
+    // record the unified-role migration here as well: the CHECK already matches
+    // and no rebuild is needed, but the version must be recorded exactly like it
+    // is for an upgraded database, otherwise a restored copy of this database
+    // would look like it carries an unknown migration.
+    migrateUnifiedUserRoles(database);
     migrateRepUserProfiles(database);
     migrateFinanceAccountRoles(database);
     migrateAccountLoginProtection(database);
@@ -2740,6 +3068,9 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateFinanceLifecycle(database);
     migrateFinanceSettlementIdempotency(database);
     migrateAccountingLedger(database);
+    migrateOperationalLedgerConfiguration(database);
+    migrateQuotationSalesInvoiceLines(database);
+    migrateMonthlyBusinessTargets(database);
     migrateV2FeatureParity(database);
     migrateRepVisitIngestion(database);
     migrateRepSupervisorRadar(database);
@@ -2789,6 +3120,7 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateMaintenanceCardPhotoReviews(database);
     migrateMaintenanceRepPhotoEdits(database);
     migrateTransactionalEventOutbox(database);
+    migrateN8nEventDeliveries(database);
     migrateMachineTimestampMetadata(database);
     migrateNativeDeviceSessions(database);
     migrateWorkshopJobCostingProductionSystem(database);
@@ -2797,9 +3129,16 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateProcurementAndReceiptMatching(database);
     migrateCostValuationAndOverheadRates(database);
     migrateMaterialsCatalogFields(database);
+    migrateWarehouseSchemaFreeze(database);
+    migrateQuotationCutSnapshots(database);
+    migrateQuotationIssueDocuments(database);
     migrateAccountingPeriods(database);
+    migrateAccountingPeriodControls(database);
     migrateInventoryReturnKind(database);
     migratePayrollDisbursementColumns(database);
+    migrateWorkshopExecutionEvidence(database);
+    migratePayrollAdvanceSettlement(database);
+    migrateRepCustodyOperations(database);
 
     const hasUsers = database.prepare('SELECT 1 FROM users LIMIT 1').get();
 
@@ -2836,6 +3175,25 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     .prepare('SELECT COUNT(*) AS count FROM users WHERE deleted_at IS NULL')
     .get().count === 0;
   return { adminCreated, setupRequired };
+}
+
+export function migrateMonthlyBusinessTargets(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(monthlyBusinessTargetsMigration)) return;
+  database.transaction(() => {
+    database.exec(`CREATE TABLE IF NOT EXISTS monthly_business_targets (
+      id INTEGER PRIMARY KEY,
+      effective_month TEXT NOT NULL CHECK (effective_month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+      sales_target_cents INTEGER CHECK (sales_target_cents IS NULL OR sales_target_cents >= 0),
+      fixed_expense_budget_cents INTEGER CHECK (fixed_expense_budget_cents IS NULL OR fixed_expense_budget_cents >= 0),
+      notes TEXT,
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CHECK (sales_target_cents IS NOT NULL OR fixed_expense_budget_cents IS NOT NULL)
+    );
+    CREATE INDEX IF NOT EXISTS idx_monthly_business_targets_effective
+      ON monthly_business_targets(effective_month DESC, id DESC);`);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(monthlyBusinessTargetsMigration);
+  })();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -2944,5 +3302,204 @@ export function migratePayrollDisbursementColumns(database) {
     const advanceCols = new Set(database.prepare('PRAGMA table_info(employee_salary_advances)').all().map((c) => c.name));
     if (!advanceCols.has('settled_at')) database.exec('ALTER TABLE employee_salary_advances ADD COLUMN settled_at TEXT');
     database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(payrollDisbursementColumnsMigration);
+  })();
+}
+
+export const workshopExecutionEvidenceMigration = '20261203-workshop-execution-evidence';
+
+export function migrateWorkshopExecutionEvidence(database) {
+  database.transaction(() => {
+    if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+      .get(workshopExecutionEvidenceMigration)) return;
+    const movementColumns = new Set(database.prepare('PRAGMA table_info(inventory_movements)').all().map((column) => column.name));
+    if (!movementColumns.has('design_file_id')) {
+      database.exec('ALTER TABLE inventory_movements ADD COLUMN design_file_id INTEGER REFERENCES workshop_design_files(id)');
+    }
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS goods_receipt_operations (
+        operation_id TEXT PRIMARY KEY,
+        actor_id INTEGER REFERENCES users(id),
+        payload_sha256 TEXT NOT NULL,
+        goods_receipt_id INTEGER NOT NULL UNIQUE REFERENCES goods_receipts(id),
+        response_json TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS inventory_reservation_operations (
+        operation_id TEXT PRIMARY KEY,
+        actor_id INTEGER REFERENCES users(id),
+        payload_sha256 TEXT NOT NULL,
+        reservation_id INTEGER NOT NULL UNIQUE REFERENCES inventory_reservations(id),
+        response_json TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(workshopExecutionEvidenceMigration);
+  })();
+}
+
+export const accountingPeriodControlsMigration = '20261202-accounting-period-controls';
+
+// Period lifecycle history + database-level balance guard for journal headers.
+export function migrateAccountingPeriodControls(database) {
+  database.transaction(() => {
+    if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+      .get(accountingPeriodControlsMigration)) return;
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS accounting_period_events (
+        id INTEGER PRIMARY KEY,
+        year_month TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN ('open', 'close', 'reopen')),
+        actor_id INTEGER REFERENCES users(id),
+        reason TEXT,
+        occurred_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_accounting_period_events_month
+        ON accounting_period_events(year_month, id);
+      CREATE INDEX IF NOT EXISTS idx_accounting_period_events_actor
+        ON accounting_period_events(actor_id, occurred_at);
+
+      CREATE TRIGGER IF NOT EXISTS trg_journal_entries_balanced_insert
+      BEFORE INSERT ON journal_entries
+      WHEN NEW.total_debit_cents <> NEW.total_credit_cents OR NEW.total_debit_cents <= 0
+      BEGIN SELECT RAISE(ABORT, 'Journal entry header is not balanced.'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_journal_entries_balanced_update
+      BEFORE UPDATE OF total_debit_cents, total_credit_cents ON journal_entries
+      WHEN NEW.total_debit_cents <> NEW.total_credit_cents OR NEW.total_debit_cents <= 0
+      BEGIN SELECT RAISE(ABORT, 'Journal entry header is not balanced.'); END;
+    `);
+    // Backfill the opening state for periods that predate the event log.
+    const known = database.prepare(`
+      SELECT period.year_month, period.status, period.closed_at, period.closed_by
+      FROM accounting_periods period
+      WHERE NOT EXISTS (SELECT 1 FROM accounting_period_events event WHERE event.year_month = period.year_month)
+    `).all();
+    const insertEvent = database.prepare(`INSERT INTO accounting_period_events
+      (year_month, action, actor_id, reason, occurred_at) VALUES (?, 'open', NULL, ?, ?)`);
+    for (const period of known) {
+      insertEvent.run(period.year_month, 'backfilled open state', period.created_at ?? new Date().toISOString());
+      if (period.status === 'closed') {
+        database.prepare(`INSERT INTO accounting_period_events (year_month, action, actor_id, reason, occurred_at)
+          VALUES (?, 'close', ?, 'backfilled close state', ?)`)
+          .run(period.year_month, period.closed_by ?? null, period.closed_at ?? new Date().toISOString());
+      }
+    }
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(accountingPeriodControlsMigration);
+  })();
+}
+
+export const payrollAdvanceSettlementMigration = '20261202-payroll-advance-settlement';
+
+// Binds each deducted salary advance to the payroll line that deducted it, so a
+// disbursement settles exactly those advances (never an employee outside the run),
+// and enforces that a payout points at a real, single treasury entry.
+export function migratePayrollAdvanceSettlement(database) {
+  database.transaction(() => {
+    if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+      .get(payrollAdvanceSettlementMigration)) return;
+
+    const runColumns = new Set(database.prepare('PRAGMA table_info(payroll_runs)').all().map((c) => c.name));
+    if (!runColumns.has('reconciled_at')) database.exec('ALTER TABLE payroll_runs ADD COLUMN reconciled_at TEXT');
+    if (!runColumns.has('reconciled_by')) database.exec('ALTER TABLE payroll_runs ADD COLUMN reconciled_by INTEGER REFERENCES users(id)');
+    if (!runColumns.has('reconcile_reason')) database.exec('ALTER TABLE payroll_runs ADD COLUMN reconcile_reason TEXT');
+
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS payroll_line_advances (
+        id INTEGER PRIMARY KEY,
+        payroll_run_id INTEGER NOT NULL REFERENCES payroll_runs(id) ON DELETE CASCADE,
+        payroll_line_id INTEGER NOT NULL REFERENCES payroll_lines(id) ON DELETE CASCADE,
+        advance_id INTEGER NOT NULL REFERENCES employee_salary_advances(id),
+        amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (advance_id),
+        UNIQUE (payroll_line_id, advance_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_payroll_line_advances_run
+        ON payroll_line_advances(payroll_run_id);
+      CREATE INDEX IF NOT EXISTS idx_payroll_line_advances_line
+        ON payroll_line_advances(payroll_line_id);
+    `);
+
+    // Only an advance that is bound to an approved line may be marked settled.
+    database.exec(`
+      CREATE TRIGGER IF NOT EXISTS trg_advance_settled_requires_line
+      BEFORE UPDATE OF settled_at ON employee_salary_advances
+      WHEN NEW.settled_at IS NOT NULL AND OLD.settled_at IS NULL
+      BEGIN
+        SELECT RAISE(ABORT, 'A salary advance can only be settled through an approved payroll line.')
+        WHERE NOT EXISTS (SELECT 1 FROM payroll_line_advances link WHERE link.advance_id = OLD.id);
+      END;
+    `);
+
+    // A payout must reference an existing treasury entry for this run.
+    database.exec(`
+      CREATE TRIGGER IF NOT EXISTS trg_payroll_runs_disbursed_link_insert
+      BEFORE INSERT ON payroll_runs
+      WHEN NEW.disbursed_treasury_entry_id IS NOT NULL
+      BEGIN
+        SELECT RAISE(ABORT, 'Payroll disbursement must reference an existing treasury entry.')
+        WHERE NOT EXISTS (SELECT 1 FROM treasury_entries WHERE id = NEW.disbursed_treasury_entry_id);
+      END;
+      CREATE TRIGGER IF NOT EXISTS trg_payroll_runs_disbursed_link_update
+      BEFORE UPDATE OF disbursed_treasury_entry_id ON payroll_runs
+      WHEN NEW.disbursed_treasury_entry_id IS NOT NULL
+      BEGIN
+        SELECT RAISE(ABORT, 'Payroll disbursement must reference an existing treasury entry.')
+        WHERE NOT EXISTS (SELECT 1 FROM treasury_entries WHERE id = NEW.disbursed_treasury_entry_id);
+        SELECT RAISE(ABORT, 'Payroll disbursement treasury entry does not belong to this run.')
+        WHERE EXISTS (
+          SELECT 1 FROM treasury_entries
+          WHERE id = NEW.disbursed_treasury_entry_id AND reference <> 'Payroll ' || NEW.month_year
+        );
+      END;
+    `);
+
+    // Uniqueness is created only after proving the historical data allows it.
+    const duplicates = database.prepare(`SELECT disbursed_treasury_entry_id, COUNT(*) c FROM payroll_runs
+      WHERE disbursed_treasury_entry_id IS NOT NULL
+      GROUP BY disbursed_treasury_entry_id HAVING COUNT(*) > 1`).all();
+    const dangling = database.prepare(`SELECT run.id FROM payroll_runs run
+      LEFT JOIN treasury_entries entry ON entry.id = run.disbursed_treasury_entry_id
+      WHERE run.disbursed_treasury_entry_id IS NOT NULL AND entry.id IS NULL`).all();
+    if (duplicates.length === 0 && dangling.length === 0) {
+      database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_payroll_runs_disbursed_entry
+        ON payroll_runs(disbursed_treasury_entry_id)
+        WHERE disbursed_treasury_entry_id IS NOT NULL;`);
+    } else {
+      console.warn('payroll disbursement link uniqueness skipped: duplicates=%d dangling=%d',
+        duplicates.length, dangling.length);
+      database.exec('CREATE INDEX IF NOT EXISTS idx_payroll_runs_disbursed_entry_lookup ON payroll_runs(disbursed_treasury_entry_id);');
+    }
+
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(payrollAdvanceSettlementMigration);
+  })();
+}
+
+export const repCustodyOperationsMigration = '20261203-rep-custody-operations';
+
+export function migrateRepCustodyOperations(database) {
+  database.transaction(() => {
+    if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+      .get(repCustodyOperationsMigration)) return;
+
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS rep_custody_operations (
+        operation_id TEXT PRIMARY KEY,
+        rep_user_id INTEGER NOT NULL REFERENCES users(id),
+        action TEXT NOT NULL CHECK (action IN ('consume', 'return')),
+        payload_sha256 TEXT NOT NULL,
+        order_id INTEGER NOT NULL REFERENCES maintenance_orders(id),
+        card_id INTEGER REFERENCES maintenance_cards(id),
+        material_id INTEGER NOT NULL REFERENCES materials(id),
+        employee_id INTEGER NOT NULL REFERENCES employees(id),
+        quantity REAL NOT NULL CHECK (quantity > 0),
+        movement_id INTEGER REFERENCES inventory_movements(id),
+        response_json TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_rep_custody_operations_balance
+        ON rep_custody_operations(rep_user_id, order_id, card_id, material_id, action);
+    `);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(repCustodyOperationsMigration);
   })();
 }
