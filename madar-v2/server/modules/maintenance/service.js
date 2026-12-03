@@ -4,7 +4,7 @@ import { lstat, mkdtemp, readFile, readdir, rename, rm, stat } from 'node:fs/pro
 import sharp from 'sharp';
 import * as XLSX from 'xlsx';
 import { applyPhotoRotation } from './photo-images.js';
-import { buildMaintenancePhotoStoredPath } from './photo-routing.js';
+import { buildMaintenancePhotoStoredPath, MONTH_ABBREVIATIONS } from './photo-routing.js';
 import { db } from '../../database/connection.js';
 import { archiveMonth, addArchiveMonthFilter } from '../archive-period.js';
 import { queueCardPhotoReview, reconcileCardPhotoReviewPaths } from './photo-review.js';
@@ -3437,6 +3437,40 @@ async function collectTestMockPurgeTargets(order, card, database) {
   const candidates = [];
   const machineFolder = safeMachineStorageSegment(`${card.machine_code}_${card.machine_name_ar}`);
   const areaRoot = storageDirectory('Areas', safeMachineStorageSegment(card.machine_area));
+  const visits = database.prepare(`SELECT visit_uuid, status, staging_path, final_path, card_id, machine_id
+    FROM rep_visits WHERE order_id = ?`).all(order.id);
+  const canonicalFolders = new Set();
+  for (const visit of visits) {
+    const parts = visit.final_path.split('/');
+    if (parts.length !== 6) continue;
+    if (visit.status === 'receiving' || visit.card_id !== card.id || visit.machine_id !== card.machine_id
+      || parts[0] !== 'Areas' || !/^\d{4}$/u.test(parts[1])
+      || !MONTH_ABBREVIATIONS.includes(parts[2].toUpperCase())
+      || parts[3] !== safeMachineStorageSegment(card.machine_area || 'Unassigned Area')
+      || parts[4] !== machineFolder || parts[5] !== safeMachineStorageSegment(order.order_code)) {
+      throw new HttpError(409, 'مسار زيارة التدريب لا يطابق ماكينة وأمر التدريب.');
+    }
+    const folder = visit.final_path;
+    const intersects = (path) => path === folder || path?.startsWith(`${folder}/`);
+    const otherPaths = database.prepare(`
+      SELECT final_path AS path FROM rep_visits WHERE order_id IS NOT ?
+      UNION ALL
+      SELECT photo.stored_path FROM rep_visit_photos photo JOIN rep_visits v ON v.id = photo.visit_id
+      WHERE v.order_id IS NOT ?
+    `).iterate(order.id, order.id);
+    for (const { path } of otherPaths) {
+      if (intersects(path) || (path && folder.startsWith(`${path}/`))) {
+        throw new HttpError(409, 'مجلد زيارة التدريب مرتبط بأمر آخر.');
+      }
+    }
+    for (const other of database.prepare(`SELECT before_photos_json, after_photos_json
+      FROM maintenance_cards WHERE id != ?`).iterate(card.id)) {
+      if (maintenanceCardPhotoPaths(other).some(intersects)) {
+        throw new HttpError(409, 'مجلد زيارة التدريب مرتبط ببطاقة أخرى.');
+      }
+    }
+    canonicalFolders.add(folder);
+  }
   const testAreaFolder = (storedPath) => {
     const parts = storedPath.split('/');
     if (parts.length < 5 || parts[0] !== 'Areas' || parts[1] !== safeMachineStorageSegment(card.machine_area)
@@ -3480,6 +3514,7 @@ async function collectTestMockPurgeTargets(order, card, database) {
     if (await resolveStorageDirectoryIfPresent(path)) candidates.push({ path, kind: 'directory' });
   }
   for (const path of maintenanceCardPhotoPaths(card)) {
+    if ([...canonicalFolders].some((folder) => path.startsWith(`${folder}/`))) continue;
     if (!orderDirectories.some((directory) => path.startsWith(`${directory}/`))) {
       if (!path.startsWith('Areas/')) throw new HttpError(409, 'A test inspection photo is outside its machine folder.');
       const folder = testAreaFolder(path);
@@ -3489,12 +3524,11 @@ async function collectTestMockPurgeTargets(order, card, database) {
     if (!candidates.some((directory) => path.startsWith(`${directory.path}/`))
       && await resolveStorageFileIfPresent(path)) candidates.push({ path, kind: 'file' });
   }
-  const visits = database.prepare(`SELECT visit_uuid, status, staging_path, final_path
-    FROM rep_visits WHERE order_id = ?`).all(order.id);
   for (const visit of visits) {
     if (visit.status === 'receiving') throw new HttpError(409, 'A test visit upload is still in progress.');
     const visitSegments = visit.final_path.split('/');
-    if (visitSegments.length !== 5 || testAreaFolder(visit.final_path) !== visit.final_path)
+    if (!canonicalFolders.has(visit.final_path)
+      && (visitSegments.length !== 5 || testAreaFolder(visit.final_path) !== visit.final_path))
       throw new HttpError(409, 'A test visit file path is outside its machine folder.');
     if (await resolveStorageDirectoryIfPresent(visit.final_path)) {
       candidates.push({ path: visit.final_path, kind: 'directory' });

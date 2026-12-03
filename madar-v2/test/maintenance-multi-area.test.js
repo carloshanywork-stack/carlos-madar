@@ -104,7 +104,7 @@ test('deleting one isolated training order permanently removes its machine, visi
   mkdirSync(machineFolder, { recursive: true });
   writeFileSync(join(machineFolder, 'training.jpg'), 'training-photo');
   const visitUuid = randomUUID();
-  const finalPath = `Areas/QA Training/2026/11/${machineCode}_ماكينة تجريبية لاختبار التطبيق`;
+  const finalPath = `Areas/2026/nov/QA Training/${machineCode}_ماكينة تجريبية لاختبار التطبيق/${first.body.order_code}`;
   const finalFolder = join(storageRoot, finalPath);
   mkdirSync(join(finalFolder, 'Before'), { recursive: true });
   writeFileSync(join(finalFolder, 'Before', `${visitUuid}_0001.jpg`), 'visit-photo');
