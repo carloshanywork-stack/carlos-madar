@@ -14,6 +14,7 @@ import {
   getPendingVisitReviews,
   getSupervisorRadar,
   getSupervisorRepRoute,
+  getSupervisorRepRouteRange,
   getSupervisorVisitPhoto,
   reviewRepVisit,
   approveRepVisitsTogether,
@@ -114,7 +115,12 @@ router.get('/radar', (_req, res) => {
 router.get('/reps/:id/route', (req, res, next) => {
   try {
     res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-    res.json(getSupervisorRepRoute(req.params.id, req.query.date));
+    const { date, from, to } = req.query;
+    if (from !== undefined || to !== undefined) {
+      res.json(getSupervisorRepRouteRange(req.params.id, { from, to }, undefined));
+      return;
+    }
+    res.json(getSupervisorRepRoute(req.params.id, date));
   } catch (error) {
     next(error);
   }

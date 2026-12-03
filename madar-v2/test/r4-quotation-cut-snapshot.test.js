@@ -277,6 +277,75 @@ test('internal cost is absent from a non-finance API copy while the operational 
   assert.ok(JSON.stringify(adminView).includes('"costCents"'), 'finance/admin sees the cost breakdown');
 });
 
+test('dimension pricing supports multi-unit materials, separated finishing & labor, 0%/50% markup vs margin, preview/save parity, and catalog immutability', async () => {
+  const wood = warehouse.createMaterial({ code: 'WD-M2-1', name: 'خشب كونتر', unit: 'm2', minStock: 0, unitCostCents: 20000, initialStock: 50 }, 1);
+  const iron = warehouse.createMaterial({ code: 'IR-M-1', name: 'علبة حديد', unit: 'm', minStock: 0, unitCostCents: 10000, initialStock: 50 }, 1);
+
+  // 1000mm x 1000mm x 1 piece: wood = 1 m2 (200 EGP), iron = 1 m (100 EGP), finishing = 500 EGP, labor = 2h * 100 = 200 EGP => total = 1000 EGP (100000 cents)
+  const baseSpecs = {
+    widthMm: 1000,
+    heightMm: 1000,
+    pieceCount: 1,
+    materials: [{ materialId: wood.id }, { materialId: iron.id }, { materialId: wood.id }], // duplicate wood ignored
+    finishingCostCents: 50000,
+    laborHours: 2,
+    laborHourlyRateCents: 10000,
+  };
+
+  // 0% markup => 1000 EGP
+  const zeroPreviewRes = await request('/api/workshop/quotations/estimate-preview', {
+    method: 'POST',
+    body: { productType: 'dimension_pricing', specifications: baseSpecs, pricingMode: 'markup', targetMargin: 0 },
+  });
+  const zeroPreview = await zeroPreviewRes.json();
+  assert.equal(zeroPreviewRes.status, 200, JSON.stringify(zeroPreview));
+  assert.equal(zeroPreview.totalCostCents, 100000);
+  assert.equal(zeroPreview.netSalePriceCents, 100000);
+  assert.equal(zeroPreview.breakdown.materials.length, 2);
+
+  // 50% markup => 1500 EGP
+  const markup50 = await (await request('/api/workshop/quotations/estimate-preview', {
+    method: 'POST',
+    body: { productType: 'dimension_pricing', specifications: baseSpecs, pricingMode: 'markup', targetMargin: 0.5 },
+  })).json();
+  assert.equal(markup50.totalCostCents, 100000);
+  assert.equal(markup50.netSalePriceCents, 150000);
+
+  // 50% margin => 2000 EGP
+  const margin50 = await (await request('/api/workshop/quotations/estimate-preview', {
+    method: 'POST',
+    body: { productType: 'dimension_pricing', specifications: baseSpecs, pricingMode: 'margin', targetMargin: 0.5 },
+  })).json();
+  assert.equal(margin50.totalCostCents, 100000);
+  assert.equal(margin50.netSalePriceCents, 200000);
+
+  // Save quotation with 50% markup and verify exact preview/save parity
+  const savedRes = await request('/api/workshop/quotations', {
+    method: 'POST',
+    body: {
+      clientId,
+      title: 'مقايسة مقاس خشب وحديد',
+      productType: 'dimension_pricing',
+      specifications: baseSpecs,
+      pricingMode: 'markup',
+      targetMargin: 0.5,
+      salesTaxRateBps: 1400,
+    },
+  });
+  assert.equal(savedRes.status, 201);
+  const saved = await savedRes.json();
+  assert.equal(saved.estimated_cost_cents, markup50.totalCostCents);
+  assert.equal(saved.net_sale_price_cents, markup50.netSalePriceCents);
+
+  // Mutate catalog price and verify saved quotation snapshot stays unchanged
+  db.prepare('UPDATE materials SET unit_cost_cents = 99900 WHERE id = ?').run(wood.id);
+  const reloaded = await (await request(`/api/workshop/quotations/${saved.id}`)).json();
+  assert.equal(reloaded.estimated_cost_cents, 100000);
+  assert.equal(reloaded.net_sale_price_cents, 150000);
+  const specsObj = JSON.parse(reloaded.specifications_json);
+  assert.equal(specsObj.__estimateSnapshot.breakdown.materials[0].unitCostCents, 20000);
+});
+
 after(async () => {
   if (server) await new Promise((resolve) => server.close(resolve));
   try {

@@ -3139,6 +3139,8 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateWorkshopExecutionEvidence(database);
     migratePayrollAdvanceSettlement(database);
     migrateRepCustodyOperations(database);
+    migrateMaintenanceCardArchiving(database);
+    migrateCibPublicSites(database);
 
     const hasUsers = database.prepare('SELECT 1 FROM users LIMIT 1').get();
 
@@ -3501,5 +3503,66 @@ export function migrateRepCustodyOperations(database) {
         ON rep_custody_operations(rep_user_id, order_id, card_id, material_id, action);
     `);
     database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(repCustodyOperationsMigration);
+  })();
+}
+
+export const maintenanceCardArchivingMigration = '20261203-maintenance-card-archiving';
+
+export function migrateMaintenanceCardArchiving(database) {
+  database.transaction(() => {
+    if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+      .get(maintenanceCardArchivingMigration)) return;
+
+    const columns = database.prepare('PRAGMA table_info(maintenance_cards)').all().map((column) => column.name);
+    if (!columns.includes('archived_at')) {
+      database.exec('ALTER TABLE maintenance_cards ADD COLUMN archived_at TEXT');
+    }
+    if (!columns.includes('archived_by')) {
+      database.exec('ALTER TABLE maintenance_cards ADD COLUMN archived_by INTEGER REFERENCES users(id)');
+    }
+    database.exec(`CREATE INDEX IF NOT EXISTS idx_maintenance_cards_archived
+      ON maintenance_cards(archived_at, order_id) WHERE deleted_at IS NULL`);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(maintenanceCardArchivingMigration);
+  })();
+}
+
+export const cibPublicSitesMigration = '20261203-cib-public-sites';
+
+export function migrateCibPublicSites(database) {
+  database.transaction(() => {
+    if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+      .get(cibPublicSitesMigration)) return;
+
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS cib_public_sites (
+        id INTEGER PRIMARY KEY,
+        external_id TEXT,
+        source TEXT NOT NULL DEFAULT 'cib_official',
+        site_type TEXT NOT NULL DEFAULT 'atm' CHECK (site_type IN ('atm', 'branch')),
+        name_ar TEXT NOT NULL,
+        name_en TEXT,
+        governorate TEXT,
+        address TEXT,
+        latitude REAL NOT NULL,
+        longitude REAL NOT NULL,
+        verified_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_cib_public_sites_external
+        ON cib_public_sites(source, external_id) WHERE external_id IS NOT NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_cib_public_sites_coords
+        ON cib_public_sites(name_ar, latitude, longitude);
+      CREATE TABLE IF NOT EXISTS cib_site_machine_links (
+        id INTEGER PRIMARY KEY,
+        site_id INTEGER NOT NULL REFERENCES cib_public_sites(id) ON DELETE CASCADE,
+        machine_id INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+        match_method TEXT NOT NULL DEFAULT 'manual' CHECK (match_method IN ('external_id', 'suggested_accepted', 'manual')),
+        created_by INTEGER REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(site_id, machine_id)
+      );
+    `);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(cibPublicSitesMigration);
   })();
 }

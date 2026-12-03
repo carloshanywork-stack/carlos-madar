@@ -1,0 +1,193 @@
+- generic [ref=f5e4]:
+  - complementary [ref=f5e5]:
+    - generic [ref=f5e6]:
+      - img "شعار مدار" [ref=f5e8]
+      - generic [ref=f5e9]:
+        - generic [ref=f5e10]: MADAR
+        - generic [ref=f5e11]: نظام إدارة التشغيل والصيانة
+    - generic [ref=f5e12]: مساحات العمل
+    - navigation "التنقل الرئيسي" [ref=f5e13]:
+      - link "لوحة المتابعة" [ref=f5e14] [cursor=pointer]:
+        - /url: /
+      - link "العملاء" [ref=f5e22] [cursor=pointer]:
+        - /url: /clients
+      - link "الصيانة الميدانية" [ref=f5e29] [cursor=pointer]:
+        - /url: /maintenance
+      - link "رادار المشرف" [ref=f5e35] [cursor=pointer]:
+        - /url: /supervisor
+      - link "متابعة الموظفين" [ref=f5e42] [cursor=pointer]:
+        - /url: /attendance
+      - link "أمر التشغيل" [ref=f5e47] [cursor=pointer]:
+        - /url: /workshop
+      - link "شغلي في الورشة" [ref=f5e53] [cursor=pointer]:
+        - /url: /my-workshop
+      - link "المخزون والمواد" [ref=f5e59] [cursor=pointer]:
+        - /url: /warehouse
+      - link "الفواتير" [ref=f5e65] [cursor=pointer]:
+        - /url: /finance
+      - link "الخزينة والمحاسبة" [ref=f5e71] [cursor=pointer]:
+        - /url: /accounting
+      - link "دعم تطبيق المندوبين" [ref=f5e77] [cursor=pointer]:
+        - /url: /rep-support
+      - link "الأرشيف والتقارير" [ref=f5e83] [cursor=pointer]:
+        - /url: /archive
+      - link "إعدادات النظام" [ref=f5e89] [cursor=pointer]:
+        - /url: /settings
+    - generic [ref=f5e95]:
+      - generic [ref=f5e96]:
+        - generic [ref=f5e97]: النظام يعمل
+        - generic [ref=f5e99]: MADAR v2.0.0-release
+      - generic [ref=f5e100]: منظومة محلية لإدارة العمليات
+  - generic [ref=f5e101]:
+    - banner [ref=f5e102]:
+      - generic [ref=f5e103]:
+        - button "فتح القائمة" [ref=f5e104] [cursor=pointer]
+        - generic [ref=f5e108]:
+          - heading "تشغيل الورشة" [level=1] [ref=f5e109]
+          - generic [ref=f5e110]: متابعة الإنتاج والتسليم والفواتير
+      - generic [ref=f5e111]:
+        - generic "حالة النظام" [ref=f5e112]:
+          - generic [ref=f5e113]: الخادم متصل
+          - generic [ref=f5e115]: تشغيل محلي
+        - button "الإشعارات، 1 غير مقروءة" [ref=f5e121] [cursor=pointer]:
+          - generic [aria-hidden] [ref=f5e126]: "1"
+        - generic "admin" [ref=f5e127]:
+          - generic [aria-hidden] [ref=f5e128]: S
+          - generic [ref=f5e129]:
+            - strong [ref=f5e130]: System Administrator
+            - generic [ref=f5e131]: المدير العام
+        - generic [ref=f5e132]:
+          - button "التبديل إلى المظهر الداكن" [ref=f5e133] [cursor=pointer]
+          - button "خروج" [ref=f5e137] [cursor=pointer]
+    - main [ref=f5e143]:
+      - generic [ref=f5e151]:
+        - generic [ref=f5e152]:
+          - generic [ref=f5e153]: الإنتاج · الورشة
+          - heading "تشغيل الورشة والتسعير" [level=1] [ref=f5e154]
+          - paragraph [ref=f5e155]: تسعير مقايسات اللافتات، اعتماد عروض الأسعار، وإدارة ومتابعة أوامر التشغيل.
+        - generic [ref=f5e157]:
+          - button "حاسبة تسعير جديدة" [active] [ref=f5e158] [cursor=pointer]
+          - button "معاينة القص" [ref=f5e164] [cursor=pointer]
+          - button "إنشاء أمر تشغيل مباشر" [ref=f5e170] [cursor=pointer]
+      - generic [ref=f5e175]:
+        - tablist "مراحل تشغيل الورشة" [ref=f5e176]:
+          - tab "قيد التشغيل 0" [selected] [ref=f5e177] [cursor=pointer]:
+            - text: قيد التشغيل
+            - generic [ref=f5e178]: "0"
+          - tab "جاهز للتسليم" [ref=f5e179] [cursor=pointer]
+          - tab "تم التسليم ومؤرشف" [ref=f5e180] [cursor=pointer]
+          - tab "عروض الأسعار والتسعير" [ref=f5e181] [cursor=pointer]
+          - tab "المشتريات والتوريدات" [ref=f5e182] [cursor=pointer]
+        - textbox "بحث أوامر الورشة" [ref=f5e188]:
+          - /placeholder: ابحث برقم الأمر أو العميل أو المنتج
+      - generic [ref=f5e191]:
+        - paragraph [ref=f5e197]: لا توجد أوامر في هذه المرحلة
+        - paragraph [ref=f5e198]: أنشئ أمر تشغيل لتسجيل المنتج والآلة وموعد التسليم.
+        - button "إنشاء أمر تشغيل" [ref=f5e200] [cursor=pointer]
+      - dialog "حاسبة تكاليف عروض الأسعار والتصنيع" [ref=f5e206]:
+        - generic [ref=f5e207]:
+          - heading "حاسبة تكاليف عروض الأسعار والتصنيع" [level=2] [ref=f5e209]
+          - button "إغلاق" [ref=f5e210] [cursor=pointer]
+        - generic [ref=f5e215]:
+          - generic [ref=f5e216]:
+            - generic [ref=f5e217]:
+              - generic [ref=f5e218]: العميل
+              - combobox "العميل" [ref=f5e219]:
+                - option "اختر العميل..." [selected]
+                - option "CIB (C-1001)"
+                - option "Test Client (C-TEST)"
+            - generic [ref=f5e220]:
+              - generic [ref=f5e221]: وضع التسعير / القالب
+              - combobox "وضع التسعير / القالب" [ref=f5e222]:
+                - option "تسعير بالمقاس وخامات المخزن (مم)" [selected]
+                - option "حروف مجسمة أكريليك مضيئة 3D"
+                - option "بانر وفلكس مع شاسيه حديد"
+                - option "واجهة تجليد كلادينج ألومنيوم"
+            - generic [ref=f5e223]:
+              - generic [ref=f5e224]: ضريبة القيمة المضافة
+              - combobox "ضريبة القيمة المضافة" [ref=f5e225]:
+                - option "بدون ضريبة" [selected]
+                - option "14% (تُضاف على الصافي)"
+          - generic [ref=f5e226]:
+            - generic [ref=f5e227]: عنوان المقايسة
+            - textbox "عنوان المقايسة" [ref=f5e228]:
+              - /placeholder: "مثال: لوحة خشب وحديد بالمقاس أو يافطة حروف"
+          - generic [ref=f5e229]:
+            - heading "المحددات الهندسية وخامات المخزن" [level=4] [ref=f5e230]
+            - generic [ref=f5e231]:
+              - generic [ref=f5e232]:
+                - generic [ref=f5e233]:
+                  - generic [ref=f5e234]: الطول (ملّيمتر)
+                  - spinbutton "الطول (ملّيمتر)" [ref=f5e235]: "1000"
+                - generic [ref=f5e236]:
+                  - generic [ref=f5e237]: العرض (ملّيمتر)
+                  - spinbutton "العرض (ملّيمتر)" [ref=f5e238]: "500"
+                - generic [ref=f5e239]:
+                  - generic [ref=f5e240]: عدد القطع
+                  - spinbutton "عدد القطع" [ref=f5e241]: "1"
+              - generic [ref=f5e242]:
+                - generic [ref=f5e243]:
+                  - strong [ref=f5e244]: خامات كتالوج المخزن
+                  - button "+ إضافة خامة" [ref=f5e245] [cursor=pointer]
+                - generic [ref=f5e247]:
+                  - generic [ref=f5e248]:
+                    - generic [ref=f5e249]: الخامة
+                    - combobox "الخامة" [ref=f5e250]:
+                      - option "-- اختر خامة --" [selected]
+                      - option "WOOD-1 - خشب كونتر (m2 · ‏٢٠٠٫٠٠ ج.م.‏)"
+                      - option "IRON-1 - علبة حديد (m · ‏١٠٠٫٠٠ ج.م.‏)"
+                  - generic [ref=f5e251]:
+                    - generic [ref=f5e252]: كمية صريحة (اختياري)
+                    - spinbutton "كمية صريحة (اختياري)" [ref=f5e253]
+              - generic [ref=f5e254]:
+                - generic [ref=f5e255]:
+                  - generic [ref=f5e256]: التشطيب (ج.م)
+                  - spinbutton "التشطيب (ج.م)" [ref=f5e257]
+                - generic [ref=f5e258]:
+                  - generic [ref=f5e259]: ساعات العمالة
+                  - spinbutton "ساعات العمالة" [ref=f5e260]: "0"
+                - generic [ref=f5e261]:
+                  - generic [ref=f5e262]: أجر ساعة العمالة (ج.م)
+                  - spinbutton "أجر ساعة العمالة (ج.م)" [ref=f5e263]: "100"
+                - generic [ref=f5e264]:
+                  - generic [ref=f5e265]: التشغيل والماكينات (ج.م)
+                  - spinbutton "التشغيل والماكينات (ج.م)" [ref=f5e266]: "0"
+                - generic [ref=f5e267]:
+                  - generic [ref=f5e268]: النقل (ج.م)
+                  - spinbutton "النقل (ج.م)" [ref=f5e269]: "0"
+                - generic [ref=f5e270]:
+                  - generic [ref=f5e271]: التركيب (ج.م)
+                  - spinbutton "التركيب (ج.م)" [ref=f5e272]: "0"
+                - generic [ref=f5e273]:
+                  - generic [ref=f5e274]: مصاريف إضافية (ج.م)
+                  - spinbutton "مصاريف إضافية (ج.م)" [ref=f5e275]: "0"
+          - generic [ref=f5e276]:
+            - generic [ref=f5e277]:
+              - generic [ref=f5e278]:
+                - button "حساب التكلفة فقط" [ref=f5e279] [cursor=pointer]
+                - button "سعر مقترح (إضافة % على التكلفة)" [ref=f5e281] [cursor=pointer]
+                - button "سعر مقترح (هامش % من البيع)" [ref=f5e283] [cursor=pointer]
+                - button "سعر يدوي" [ref=f5e285] [cursor=pointer]
+              - generic [ref=f5e287]:
+                - generic [ref=f5e288]: النسبة %
+                - spinbutton [ref=f5e289]: "25"
+            - generic [ref=f5e290]:
+              - generic [ref=f5e291]:
+                - text: إجمالي التكلفة
+                - generic [ref=f5e292]: ‏٠٫٠٠ ج.م.‏
+              - generic [ref=f5e293]:
+                - text: صافي سعر البيع
+                - generic [ref=f5e294]: ‏٠٫٠٠ ج.م.‏
+              - generic [ref=f5e295]:
+                - text: الربح المتوقع
+                - generic [ref=f5e296]: ‏٠٫٠٠ ج.م.‏
+              - generic [ref=f5e297]:
+                - text: الهامش / الإضافة
+                - generic [ref=f5e298]: 0% / 0%
+            - generic [ref=f5e299]: "⚠️ تنبيه: هامش الربح أقل من 20%. سيتطلب عرض السعر اعتماداً خاصاً من الإدارة قبل إصداره."
+          - generic [ref=f5e300]:
+            - button "إلغاء" [ref=f5e301] [cursor=pointer]
+            - button "حفظ عرض السعر وتجميد اللقطة" [ref=f5e303] [cursor=pointer]
+    - contentinfo [ref=f5e148]:
+      - generic [ref=f5e149]: MADAR V2
+      - generic [ref=f5e150]: نظام محلي لإدارة التشغيل والصيانة

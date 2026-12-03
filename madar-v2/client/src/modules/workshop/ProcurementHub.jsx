@@ -327,7 +327,7 @@ export default function ProcurementHub({ canMutate = false, canViewFinance = fal
       else if (subTab === 'receipts') await reloadReceipts();
       else await reloadRequests();
 
-      showToast(`تم تنفيذ الشراء النقدي المباشر بنجاح: أمر شراء ${res.poCode} وإذن استلام ${res.receiptCode} وفاتورة مسددة ${res.invoiceCode}.`);
+      showToast(`تم تنفيذ شراء الخامة والدفع الفوري بنجاح: أمر شراء ${res.poCode} وإذن استلام ${res.receiptCode} وفاتورة مسددة ${res.invoiceCode}.`);
     } catch (err) {
       setFormError(errorMessage(err));
     } finally {
@@ -371,7 +371,7 @@ export default function ProcurementHub({ canMutate = false, canViewFinance = fal
               icon="wallet"
               onClick={() => { setFormError(''); setCreateCashPurchaseOpen(true); }}
             >
-              شراء نقدي مباشر
+              شراء خامة ودفع فوري
             </Button>
           )}
 
@@ -1018,10 +1018,10 @@ export default function ProcurementHub({ canMutate = false, canViewFinance = fal
         </Modal>
       )}
 
-      {/* --- Modal: Direct Cash Purchase (شراء نقدي مباشر) --- */}
+      {/* --- Modal: Direct Cash Purchase (شراء خامة ودفع فوري) --- */}
       {createCashPurchaseOpen && (
         <Modal
-          title="شراء نقدي مباشر (توريد وفاتورة وصرف نقدي فوري)"
+          title="شراء خامة ودفع فوري (توريد وفاتورة وصرف نقدي فوري)"
           onClose={() => setCreateCashPurchaseOpen(false)}
           width="750px"
         >
@@ -1104,11 +1104,17 @@ export default function ProcurementHub({ canMutate = false, canViewFinance = fal
                 <option value="secondary">المخزن الثانوي / الفضلات (Secondary)</option>
               </Select>
 
-              <div style={{ background: 'var(--madar-surface-alt)', padding: '10px 14px', borderRadius: 6, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-                <span style={{ fontSize: '0.85rem', color: 'var(--madar-muted)' }}>إجمالي المبلغ المنصرف نقداً:</span>
-                <span style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--madar-primary)' }}>
-                  {formatMoney(Math.round(Number(cashQuantity || 0) * (Number(cashUnitCostEgp || 0) * 100)))}
+              <div style={{ background: 'var(--madar-surface-alt)', padding: '10px 14px', borderRadius: 6, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 4 }}>
+                <span style={{ fontSize: '0.85rem', color: 'var(--madar-muted)' }}>ملخص التأكيد وأثر الخزنة:</span>
+                <span style={{ fontSize: '1.2rem', fontWeight: 700, color: 'var(--madar-primary)' }}>
+                  الإجمالي: {formatMoney(Math.round(Number(cashQuantity || 0) * (Number(cashUnitCostEgp || 0) * 100)))}
                 </span>
+                <small style={{ color: 'var(--madar-muted)' }}>
+                  المخزن المستلم: <strong>{cashWarehouse === 'main' ? 'المخزن الرئيسي' : 'المخزن الثانوي / الفضلات'}</strong>
+                </small>
+                <small style={{ color: '#f59e0b' }}>
+                  أثر الصرف: خصم فوري من الخزنة + توريد للمخزن + فاتورة مسددة في عملية واحدة.
+                </small>
               </div>
             </div>
 

@@ -34,6 +34,7 @@ export default function MaintenancePage({ isAdmin = false }) {
   const [view, setView] = useState(() => isAdmin && ['machines', 'corrections'].includes(requestedView) ? 'machines' : 'orders');
   const [status, setStatus] = useState('in_progress');
   const { data: orders, loading, error, reload } = useApi(`/api/maintenance/orders?status=${status}`);
+  const { data: archivedCardsData } = useApi('/api/maintenance/archived-cards', { enabled: view === 'orders' && status === 'archived' });
   const { data: clients } = useApi('/api/clients');
   const { data: areas } = useApi('/api/maintenance/areas');
   const { data: representatives, loading: representativesLoading } = useApi('/api/maintenance/representatives');
@@ -164,6 +165,34 @@ export default function MaintenancePage({ isAdmin = false }) {
           </table></div>
         ) : <EmptyState icon="wrench" title={search ? 'لا توجد نتائج' : 'لا توجد أوامر في هذه المرحلة'} description={search ? 'جرّب كلمة بحث أخرى.' : 'يمكنك إنشاء أمر صيانة جديد لبدء الزيارة الميدانية.'} action={status === 'in_progress' && !search && <Button icon="plus" onClick={() => setCreateOpen(true)}>إنشاء أمر صيانة</Button>} />}
       </section>
+      {status === 'archived' && Boolean(archivedCardsData?.cards?.length) && (
+        <section className="madar-panel madar-section">
+          <h3 style={{ marginBottom: '0.75rem' }}>بطاقات ماكينات مؤرشفة بشكل فردي ({archivedCardsData.cards.length})</h3>
+          <div className="madar-table-wrap"><table className="madar-table">
+            <thead><tr><th>كود الماكينة</th><th>الماكينة</th><th>العميل</th><th>أمر الصيانة</th><th>تاريخ الأرشفة</th><th>الصور</th></tr></thead>
+            <tbody>{archivedCardsData.cards.map((card) => (
+              <tr key={card.id}>
+                <td><span className="madar-code">{card.machine_code}</span></td>
+                <td><strong>{card.machine_name_ar}</strong><div><small>{card.machine_area || '—'}</small></div></td>
+                <td>{card.client_name} <small className="madar-code">{card.client_code}</small></td>
+                <td><Link className="madar-table-link madar-code" to={`/maintenance/${card.order_id}`}>{card.order_code}</Link></td>
+                <td>{formatDate(card.archived_at)}</td>
+                <td>
+                  <div className="madar-inline-wrap" style={{ gap: '6px' }}>
+                    {card.before_photo_urls?.map((url, idx) => (
+                      <a key={`b-${idx}`} href={url} target="_blank" rel="noreferrer" className="madar-button madar-button-ghost madar-button-small">قبل #{idx + 1}</a>
+                    ))}
+                    {card.after_photo_urls?.map((url, idx) => (
+                      <a key={`a-${idx}`} href={url} target="_blank" rel="noreferrer" className="madar-button madar-button-ghost madar-button-small">بعد #{idx + 1}</a>
+                    ))}
+                    {!card.before_photo_urls?.length && !card.after_photo_urls?.length && <span>—</span>}
+                  </div>
+                </td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </section>
+      )}
 
         <Modal open={mockOrderOpen} onClose={() => setMockOrderOpen(false)} title="إنشاء أمر صيانة تجريبي" description="ينشئ ماكينة اختبار وبطاقة زيارة مسندة للمندوب المحدد.">
           <form onSubmit={createMockOrder}><div className="madar-form-stack">

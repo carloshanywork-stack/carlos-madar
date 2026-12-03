@@ -69,12 +69,15 @@ export default function OfflineRouteMap({
   routeData = null,
   selectedMachine = null,
   routeLoading = false,
+  enableClustering = false,
+  initialZoom = null,
+  initialCenter = null,
 }) {
-  const defaultCenter = useMemo(() => routeCenter(machines, pack), [machines, pack]);
+  const defaultCenter = useMemo(() => initialCenter || routeCenter(machines, pack), [initialCenter, machines, pack]);
   const [center, setCenter] = useState(() => gps ? { latitude: gps.latitude, longitude: gps.longitude } : defaultCenter);
   const isOnline = typeof navigator !== 'undefined' && navigator.onLine;
   const effectiveMaxZoom = pack.maxZoom;
-  const [zoom, setZoom] = useState(() => Math.min(pack.maxZoom, getDefaultZoom(pack)));
+  const [zoom, setZoom] = useState(() => Math.min(pack.maxZoom, initialZoom ?? getDefaultZoom(pack)));
   const [tiles, setTiles] = useState([]);
   const [tilesLoading, setTilesLoading] = useState(true);
   const [selectedMachineId, setSelectedMachineId] = useState(() => selectedMachine?.id || selectedMachine?.machineId || null);
@@ -384,19 +387,86 @@ export default function OfflineRouteMap({
             );
           })()}
 
-          {/* 4. Machine Coordinate Markers */}
-          {locatedMachines.map((machine) => {
-            const point = projectToWorld(machine, zoom);
-            const x = VIEW_WIDTH / 2 + point.x - worldCenter.x;
-            const y = VIEW_HEIGHT / 2 + point.y - worldCenter.y;
-            if (x < -30 || x > VIEW_WIDTH + 30 || y < -30 || y > VIEW_HEIGHT + 30) return null;
+          {/* 4. Machine Coordinate Markers (with optional zoom-out clustering) */}
+          {(() => {
+            const visibleMarkers = [];
+            for (const machine of locatedMachines) {
+              const point = projectToWorld(machine, zoom);
+              const x = VIEW_WIDTH / 2 + point.x - worldCenter.x;
+              const y = VIEW_HEIGHT / 2 + point.y - worldCenter.y;
+              if (x < -30 || x > VIEW_WIDTH + 30 || y < -30 || y > VIEW_HEIGHT + 30) continue;
+              visibleMarkers.push({ machine, x, y });
+            }
+
+            if (enableClustering && zoom < 11 && visibleMarkers.length > 12) {
+              const cellSize = 46;
+              const buckets = new Map();
+              for (const item of visibleMarkers) {
+                const key = `${Math.floor(item.x / cellSize)}:${Math.floor(item.y / cellSize)}`;
+                if (!buckets.has(key)) buckets.set(key, []);
+                buckets.get(key).push(item);
+              }
+              return [...buckets.entries()].map(([key, group]) => {
+                if (group.length === 1) {
+                  const { machine, x, y } = group[0];
+                  const status = getMachineStatus(machine);
+                  const selected = Number(selectedMachineId) === Number(machine.machineId || machine.id);
+                  const pinColor = machine.isPublicSite
+                    ? '#d97706'
+                    : machine.isCorrectionPin
+                      ? '#ea580c'
+                      : machine.isUnverifiedPin
+                        ? '#2563eb'
+                        : (status.color || '#168267');
+                  return (
+                    <g
+                      key={`${machine.cardId || machine.id}-${machine.machineCode || machine.code}`}
+                      role="button"
+                      tabIndex="0"
+                      onClick={() => {
+                        setSelectedMachineId(machine.cardId || machine.id);
+                        onMachineSelect?.(machine);
+                      }}
+                    >
+                      <circle cx={x} cy={y} r={selected ? 14 : 11} fill="#fff" stroke={pinColor} strokeWidth="3.5" />
+                      <circle cx={x} cy={y} r="4" fill={pinColor} />
+                      <title>{`${machine.machineCode || machine.code} · ${machine.arabicName || machine.name_ar || ''}`}</title>
+                    </g>
+                  );
+                }
+                const avgX = group.reduce((s, i) => s + i.x, 0) / group.length;
+                const avgY = group.reduce((s, i) => s + i.y, 0) / group.length;
+                const avgLat = group.reduce((s, i) => s + Number(i.machine.latitude), 0) / group.length;
+                const avgLng = group.reduce((s, i) => s + Number(i.machine.longitude), 0) / group.length;
+                return (
+                  <g
+                    key={`cluster-${key}`}
+                    role="button"
+                    tabIndex="0"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => {
+                      setCenter({ latitude: avgLat, longitude: avgLng });
+                      setZoom((z) => Math.min(effectiveMaxZoom, z + 2));
+                    }}
+                  >
+                    <circle cx={avgX} cy={avgY} r="18" fill="#1d4ed8" fillOpacity="0.9" stroke="#fff" strokeWidth="2.5" />
+                    <text x={avgX} y={avgY + 4} textAnchor="middle" fill="#fff" fontSize="12" fontWeight="700">{group.length}</text>
+                    <title>{`مجموعة (${group.length} نقطة) — اضغط للتكبير`}</title>
+                  </g>
+                );
+              });
+            }
+
+            return visibleMarkers.map(({ machine, x, y }) => {
             const status = getMachineStatus(machine);
             const selected = Number(selectedMachineId) === Number(machine.machineId || machine.id);
-            const pinColor = machine.isCorrectionPin
-              ? '#ea580c'
-              : machine.isUnverifiedPin
-                ? '#d97706'
-                : (status.color || '#168267');
+            const pinColor = machine.isPublicSite
+              ? '#d97706'
+              : machine.isCorrectionPin
+                ? '#ea580c'
+                : machine.isUnverifiedPin
+                  ? '#2563eb'
+                  : (status.color || '#168267');
 
             return (
               <g
@@ -424,10 +494,11 @@ export default function OfflineRouteMap({
                 )}
                 <circle cx={x} cy={y} r={selected ? 15 : 12} fill="#fff" stroke={pinColor} strokeWidth="4" />
                 <circle cx={x} cy={y} r="4" fill={pinColor} />
-                <title>{`${machine.machineCode || machine.code} · ${machine.arabicName || machine.name_ar || ''} · ${machine.isCorrectionPin ? 'موقع مقترح' : machine.isUnverifiedPin ? 'غير مؤكد' : 'معتمد'}`}</title>
+                <title>{`${machine.machineCode || machine.code} · ${machine.arabicName || machine.name_ar || ''} · ${machine.isPublicSite ? 'موقع CIB عام' : machine.isCorrectionPin ? 'موقع مقترح' : machine.isUnverifiedPin ? 'غير مؤكد' : 'معتمد'}`}</title>
               </g>
             );
-          })}
+          });
+          })()}
 
           {/* 5. Real-time GPS Fix */}
           {gps && (() => {

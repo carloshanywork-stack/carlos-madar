@@ -48,22 +48,31 @@ function currentLocalDate() {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+function shiftLocalDate(baseDate, offsetDays) {
+  const [year, month, day] = baseDate.split('-').map(Number);
+  const utc = Date.UTC(year, month - 1, day + offsetDays);
+  return new Date(utc).toISOString().slice(0, 10);
+}
+
 export default function SupervisorRadarPage() {
   const [radar, setRadar] = useState(null);
   const [mapSettings, setMapSettings] = useState(null);
   const [visits, setVisits] = useState([]);
   const [overdueAttendance, setOverdueAttendance] = useState([]);
+  const [activeTab, setActiveTab] = useState('route');
   const [selectedRep, setSelectedRep] = useState(null);
+  const [rangeMode, setRangeMode] = useState('today'); // 'today' | 'last7' | 'custom'
   const [routeDate, setRouteDate] = useState(currentLocalDate);
+  const [routeFrom, setRouteFrom] = useState(currentLocalDate);
+  const [routeTo, setRouteTo] = useState(currentLocalDate);
   const manuallySelectedRouteDate = useRef(false);
+  const routeRequestSeqRef = useRef(0);
   const [selectedRoute, setSelectedRoute] = useState(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeRevision, setRouteRevision] = useState(0);
   const [selectedVisit, setSelectedVisit] = useState(null);
-  const [showHeatmap, setShowHeatmap] = useState(false);
   const [reviewNotes, setReviewNotes] = useState({});
   const [loading, setLoading] = useState(true);
-  const [mobileTab, setMobileTab] = useState('map');
   const [busyVisit, setBusyVisit] = useState(null);
   const [selectedBulkIds, setSelectedBulkIds] = useState(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -112,25 +121,55 @@ export default function SupervisorRadarPage() {
   }, [refresh]);
 
   const representatives = radar?.representatives ?? [];
-  const focusedRep = representatives.find((rep) => rep.id === selectedRep) ?? null;
 
   useEffect(() => {
-    if (radar?.businessDate && !manuallySelectedRouteDate.current) setRouteDate(radar.businessDate);
-  }, [radar?.businessDate]);
+    if (radar?.businessDate && !manuallySelectedRouteDate.current) {
+      setRouteDate(radar.businessDate);
+      if (rangeMode === 'today') {
+        setRouteFrom(radar.businessDate);
+        setRouteTo(radar.businessDate);
+      } else if (rangeMode === 'last7') {
+        setRouteFrom(shiftLocalDate(radar.businessDate, -6));
+        setRouteTo(radar.businessDate);
+      }
+    }
+  }, [radar?.businessDate, rangeMode]);
 
   useEffect(() => {
+    const seq = ++routeRequestSeqRef.current;
     if (!selectedRep) {
       setSelectedRoute(null);
+      setRouteLoading(false);
       return undefined;
     }
     let active = true;
+    const controller = new AbortController();
     setRouteLoading(true);
-    api.get(`/api/supervisor/reps/${selectedRep}/route?date=${encodeURIComponent(routeDate)}`)
-      .then((result) => { if (active) setSelectedRoute(result); })
-      .catch((requestError) => { if (active) setError(requestError.message || 'تعذر تحميل خط سير المندوب.'); })
-      .finally(() => { if (active) setRouteLoading(false); });
-    return () => { active = false; };
-  }, [routeDate, routeRevision, selectedRep]);
+    const query = rangeMode === 'today'
+      ? `date=${encodeURIComponent(routeDate)}`
+      : `from=${encodeURIComponent(routeFrom)}&to=${encodeURIComponent(routeTo)}`;
+    api.get(`/api/supervisor/reps/${selectedRep}/route?${query}`, { signal: controller.signal })
+      .then((result) => {
+        if (active && seq === routeRequestSeqRef.current) {
+          setSelectedRoute(result);
+        }
+      })
+      .catch((requestError) => {
+        if (requestError?.name === 'AbortError') return;
+        if (active && seq === routeRequestSeqRef.current) {
+          setError(requestError.message || 'تعذر تحميل خط سير المندوب.');
+        }
+      })
+      .finally(() => {
+        if (active && seq === routeRequestSeqRef.current) {
+          setRouteLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [rangeMode, routeDate, routeFrom, routeTo, routeRevision, selectedRep]);
 
   const review = async (visit, action) => {
     const reviewNote = reviewNotes[visit.id] ?? '';
@@ -195,16 +234,48 @@ export default function SupervisorRadarPage() {
     }
   };
 
-  const mapStatus = focusedRep ? STATUS[focusedRep.status] ?? STATUS.offline : null;
-  const visibleRoute = selectedRoute?.representative?.id === selectedRep && selectedRoute?.date === routeDate
-    ? selectedRoute : null;
+  const visibleRoute = useMemo(() => {
+    if (!selectedRoute || selectedRoute?.representative?.id !== selectedRep) return null;
+    if (rangeMode === 'today') {
+      return selectedRoute.date === routeDate ? selectedRoute : null;
+    }
+    return selectedRoute.from === routeFrom && selectedRoute.to === routeTo ? selectedRoute : null;
+  }, [rangeMode, routeDate, routeFrom, routeTo, selectedRep, selectedRoute]);
+
+  const routeSummary = useMemo(() => {
+    if (!visibleRoute) return { points: 0, emptyDays: [] };
+    if (Array.isArray(visibleRoute.days)) {
+      const points = visibleRoute.days.reduce((sum, day) => sum + (day.polyline?.length ?? 0), 0);
+      const emptyDays = visibleRoute.days.filter((day) => !(day.polyline?.length)).map((day) => day.date);
+      return { points, emptyDays };
+    }
+    const points = visibleRoute.polyline?.length ?? 0;
+    return { points, emptyDays: points === 0 && visibleRoute.date ? [visibleRoute.date] : [] };
+  }, [visibleRoute]);
+
+  const applyTodayRange = () => {
+    const today = radar?.businessDate || currentLocalDate();
+    manuallySelectedRouteDate.current = true;
+    setRangeMode('today');
+    setRouteDate(today);
+    setRouteFrom(today);
+    setRouteTo(today);
+  };
+
+  const applyLast7Range = () => {
+    const today = radar?.businessDate || currentLocalDate();
+    manuallySelectedRouteDate.current = true;
+    setRangeMode('last7');
+    setRouteFrom(shiftLocalDate(today, -6));
+    setRouteTo(today);
+  };
 
   return (
     <div className="supervisor-page" dir="rtl">
       <PageHeader
         kicker="FIELD OPERATIONS · SUPERVISOR"
         title="رادار الإشراف الميداني"
-        description="متابعة إشارات الوردية ومراجعة صور الزيارات قبل اعتمادها للتقارير."
+        description="متابعة مسارات المندوبين على الخريطة ومراجعة واعتماد صور الزيارات."
         actions={
           <div className="supervisor-head-actions">
             <a className="supervisor-export" href="/api/supervisor/reports/approved-visits.xlsx">تنزيل Excel المعتمد ↓</a>
@@ -222,141 +293,64 @@ export default function SupervisorRadarPage() {
         </Alert>
       )}
 
-      <section className="supervisor-kpis" aria-label="ملخص الوردية">
-        <article><span>المناديب المسجلون</span><strong>{representatives.length}</strong><small>إجمالي حسابات المناديب</small></article>
-        <article><span>في الوردية اليوم</span><strong>{representatives.filter((rep) => rep.onDuty).length}</strong><small>تم تسجيل الحضور ومتابعة اليوم</small></article>
-        <article><span>على المسار الآن</span><strong>{representatives.filter((rep) => rep.status === 'active').length}</strong><small>إشارة حديثة وحركة مستمرة</small></article>
-        <article><span>في موقع صيانة / ثابت</span><strong>{representatives.filter((rep) => rep.status === 'onsite' || rep.status === 'stationary').length}</strong><small>في موقع عميل أو انتظار إشارة</small></article>
-        <article className="qa-kpi"><span>طابور مراجعة الصور</span><strong>{visits.length}</strong><small>لا تدخل التقارير قبل الاعتماد</small></article>
-      </section>
-
-      <LocationReviews />
-
-      <div className="supervisor-mobile-tabs" role="tablist" aria-label="أقسام الرادار للهواتف">
+      <div className="supervisor-mobile-tabs" style={{ display: 'flex', marginBottom: '1rem' }} role="tablist" aria-label="أقسام الإشراف">
         <button
           type="button"
-          className={`supervisor-mobile-tab ${mobileTab === 'map' ? 'active' : ''}`}
-          onClick={() => setMobileTab('map')}
+          role="tab"
+          aria-selected={activeTab === 'route'}
+          className={`supervisor-mobile-tab ${activeTab === 'route' ? 'active' : ''}`}
+          onClick={() => setActiveTab('route')}
         >
-          🗺️ الخريطة والمسار
+          🗺️ الخريطة ومسارات المندوبين
         </button>
         <button
           type="button"
-          className={`supervisor-mobile-tab ${mobileTab === 'qa' ? 'active' : ''}`}
-          onClick={() => setMobileTab('qa')}
+          role="tab"
+          aria-selected={activeTab === 'reviews'}
+          className={`supervisor-mobile-tab ${activeTab === 'reviews' ? 'active' : ''}`}
+          onClick={() => setActiveTab('reviews')}
         >
-          📋 مراجعة الصور ({visits.length})
+          📋 المراجعات والتصحيحات ({visits.length})
         </button>
       </div>
 
-      <div className={`supervisor-main-grid show-mobile-${mobileTab}`}>
+      {activeTab === 'route' ? (
         <section className="supervisor-panel radar-panel">
-          <div className="supervisor-panel-head">
-            <div><span className="supervisor-eyebrow">GPS · LAST SIGNAL</span><h2>الخريطة ومسارات اليوم</h2></div>
-            <span className="live-pill"><i /> تحديث فوري · تحقق احتياطي كل دقيقة</span>
-          </div>
-          <div className="radar-route-controls">
+          <div className="radar-route-controls" style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'flex-end', marginBottom: '12px' }}>
             <label>المندوب<select value={selectedRep ?? ''} onChange={(event) => setSelectedRep(event.target.value ? Number(event.target.value) : null)}>
               <option value="">كل المندوبين · نظرة عامة</option>
               {representatives.map((rep) => <option key={rep.id} value={rep.id}>{rep.fullName}</option>)}
             </select></label>
-            <label>التاريخ<input type="date" value={routeDate} onChange={(event) => { manuallySelectedRouteDate.current = true; setRouteDate(event.target.value); }} /></label>
-            <button
-              type="button"
-              className={`radar-heatmap-btn ${showHeatmap ? 'is-active' : ''}`}
-              onClick={() => {
-                const next = !showHeatmap;
-                setShowHeatmap(next);
-                if (next && selectedRep === null && representatives.length > 0) {
-                  setSelectedRep(representatives[0].id);
-                }
-              }}
-              title="تبديل عرض خريطة الكثافة والتوقفات الحرارية"
-            >
-              🔥 {showHeatmap ? 'إخفاء الخريطة الحرارية' : 'خريطة الكثافة والوقفات (Heat Map)'}
-            </button>
-            {selectedRep !== null && <button type="button" className="radar-overview-button" onClick={() => setSelectedRep(null)}>العودة إلى كل المندوبين</button>}
-            <span>{selectedRep === null ? `${representatives.length} مندوب · الحالة وآخر إشارة على الخريطة` : routeLoading ? 'جارٍ تحميل كامل نقاط المسار…' : `${visibleRoute?.polyline?.length ?? 0} نقطة مسجلة · ${visibleRoute?.stops?.length ?? 0} توقف · ${visibleRoute?.visitedMachines?.length ?? 0} زيارة`}</span>
+            <div className="madar-inline-wrap" style={{ gap: '6px' }}>
+              <Button variant={rangeMode === 'today' ? 'primary' : 'secondary'} size="small" onClick={applyTodayRange}>النهارده</Button>
+              <Button variant={rangeMode === 'last7' ? 'primary' : 'secondary'} size="small" onClick={applyLast7Range}>آخر 7 أيام</Button>
+              <Button variant={rangeMode === 'custom' ? 'primary' : 'secondary'} size="small" onClick={() => { manuallySelectedRouteDate.current = true; setRangeMode('custom'); }}>من–إلى</Button>
+            </div>
+            {rangeMode === 'custom' && (
+              <div className="madar-inline-wrap" style={{ gap: '8px' }}>
+                <label>من<input type="date" value={routeFrom} max={routeTo} onChange={(event) => { manuallySelectedRouteDate.current = true; setRouteFrom(event.target.value); }} /></label>
+                <label>إلى<input type="date" value={routeTo} min={routeFrom} onChange={(event) => { manuallySelectedRouteDate.current = true; setRouteTo(event.target.value); }} /></label>
+              </div>
+            )}
+            {selectedRep !== null && <button type="button" className="radar-overview-button" onClick={() => setSelectedRep(null)}>كل المندوبين</button>}
+            <span>{selectedRep === null ? `${representatives.length} مندوب على الخريطة` : routeLoading ? 'جارٍ تحميل المسار…' : `${routeSummary.points} نقطة GPS مسجلة`}</span>
           </div>
-          <SupervisorRadarMap representatives={representatives} selectedId={selectedRep} onSelect={setSelectedRep} selectedRoute={visibleRoute} showHeatmap={showHeatmap} mapSettings={mapSettings} />
-          {visibleRoute && showHeatmap && (
-            <div className="radar-heatmap-analytics">
-              <div className="heatmap-metric-card">
-                <span className="metric-icon">⏱️</span>
-                <div>
-                  <strong>{Math.floor((visibleRoute.stops?.reduce((sum, s) => sum + (Number(s.durationMinutes) || 0), 0) || 0) / 60)} س {(visibleRoute.stops?.reduce((sum, s) => sum + (Number(s.durationMinutes) || 0), 0) || 0) % 60} د</strong>
-                  <small>إجمالي فترات التوقف والانتظار</small>
-                </div>
-              </div>
-              <div className="heatmap-metric-card">
-                <span className="metric-icon">📍</span>
-                <div>
-                  <strong>{visibleRoute.stops?.length ?? 0} نقطة</strong>
-                  <small>إجمالي الوقفات المسجلة</small>
-                </div>
-              </div>
-              <div className="heatmap-metric-card">
-                <span className="metric-icon">🛑</span>
-                <div>
-                  <strong>{visibleRoute.stops?.length ? Math.max(...visibleRoute.stops.map((s) => Number(s.durationMinutes) || 0)) : 0} دقيقة</strong>
-                  <small>أطول فترة توقف متصلة</small>
-                </div>
-              </div>
+          {selectedRep !== null && !routeLoading && routeSummary.emptyDays.length > 0 && (
+            <div style={{ marginBottom: '10px' }}>
+              <Alert tone="info">
+                {routeSummary.points === 0
+                  ? 'لا توجد نقاط GPS مسجلة للمندوب في الفترة المحددة.'
+                  : `أيام بدون نقاط GPS: ${routeSummary.emptyDays.join('، ')}`}
+              </Alert>
             </div>
           )}
-          {visibleRoute && <div className="radar-speed-summary" aria-label="سرعة المندوب في اليوم المختار">
-            <span>متوسط السرعة أثناء الحركة · {visibleRoute.date}: <strong>{formatSpeed(visibleRoute.speedSummary?.averageKmh)}</strong></span>
-            <span>أعلى قراءة: <strong>{formatSpeed(visibleRoute.speedSummary?.maxKmh)}</strong></span>
-            <small>من {visibleRoute.speedSummary?.sampleCount ?? 0} قراءة GPS صالحة أثناء الحركة</small>
-          </div>}
-          {visibleRoute && <div className="radar-stops-list" aria-label="توقفات المندوب المحدد">
-            <strong>التوقفات والوقفات · {visibleRoute.date}</strong>
-            {visibleRoute.stops.length ? visibleRoute.stops.map((stop, index) => <span key={`${stop.arrivedAt}-${index}`} className={showHeatmap ? 'heatmap-active-stop' : ''}>
-              <b>{stop.name || `توقف ${index + 1}`}</b>
-              <small>وصول {formatTime(stop.arrivedAt)} · مغادرة {formatTime(stop.departedAt)} · {stop.durationMinutes} دقيقة</small>
-            </span>) : <small>لم تُسجّل توقفات متصلة لأكثر من 3 دقائق في هذا اليوم.</small>}
-          </div>}
-          {visibleRoute && <div className="radar-visited-list" aria-label="الماكينات التي زارها المندوب">
-            <strong>الماكينات التي زارها · {visibleRoute.visitedMachines?.length ?? 0}</strong>
-            {visibleRoute.visitedMachines?.length ? visibleRoute.visitedMachines.map((visit, index) => <span key={visit.visitUuid ?? index}>
-              <b dir="ltr">{visit.machineCode}</b>
-              <small>{visit.machineName || 'ماكينة'} · {visit.regionName} · {formatTime(visit.capturedAt)} · {visit.reviewStatus === 'approved' ? 'معتمدة' : visit.reviewStatus === 'reshoot_requested' ? 'إعادة تصوير' : 'بانتظار المراجعة'}</small>
-            </span>) : <small>لا توجد زيارات مسجلة لهذا المندوب في اليوم المحدد.</small>}
-          </div>}
-          <div className="radar-below">
-            <div className="radar-rep-list">
-              {representatives.map((rep) => {
-                const status = STATUS[rep.status] ?? STATUS.offline;
-                return <button className={`radar-rep-row ${selectedRep === rep.id ? 'selected' : ''}`} key={rep.id} type="button" onClick={() => setSelectedRep(rep.id)}>
-                  <i style={{ '--rep-status': status.color }} />
-                  <span><strong>{rep.fullName}</strong><small>{status.label} · {regionAccessLabel(rep.assignedRegions)}</small><small className="radar-rep-speed">الآن: {formatSpeed(rep.speedKmh)} · متوسط اليوم: {formatSpeed(rep.averageSpeedKmh)}</small></span>
-                  <b>{rep.distanceKm.toFixed(1)} كم</b>
-                </button>;
-              })}
-              {!representatives.length && <p className="supervisor-empty-small">لا توجد حسابات مندوبين حتى الآن.</p>}
-            </div>
-            {focusedRep && <aside className="radar-rep-details">
-              <div className="rep-details-title"><span className="rep-avatar">{focusedRep.fullName.slice(0, 1)}</span><div><strong>{focusedRep.fullName}</strong><small style={{ color: mapStatus?.color }}>{mapStatus?.label}</small></div></div>
-              <dl>
-                <div><dt>الهاتف</dt><dd dir="ltr">{focusedRep.phone || 'غير مسجل'}</dd></div>
-                <div><dt>المناطق</dt><dd>{regionAccessLabel(focusedRep.assignedRegions)}</dd></div>
-                <div><dt>زيارات معتمدة اليوم</dt><dd>{focusedRep.completedToday}</dd></div>
-                <div><dt>بانتظار المراجعة</dt><dd>{focusedRep.pendingReview}</dd></div>
-                <div><dt>المسافة التقديرية</dt><dd>{focusedRep.distanceKm.toFixed(1)} كم</dd></div>
-                <div><dt>السرعة الآن · آخر إشارة حديثة</dt><dd>{formatSpeed(focusedRep.speedKmh)}</dd></div>
-                <div><dt>متوسط السرعة أثناء الحركة اليوم</dt><dd>{formatSpeed(focusedRep.averageSpeedKmh)}</dd></div>
-                <div><dt>آخر إشارة GPS</dt><dd>{formatTime(focusedRep.lastSignal)}</dd></div>
-                <div><dt>عمر آخر موقع</dt><dd>{locationAge(focusedRep.lastLocation?.updatedAt ?? focusedRep.lastSignal)}</dd></div>
-                <div><dt>دقة الموقع</dt><dd>{focusedRep.lastLocation?.accuracy !== null && focusedRep.lastLocation?.accuracy !== undefined && Number.isFinite(Number(focusedRep.lastLocation.accuracy)) ? `±${Math.round(Number(focusedRep.lastLocation.accuracy))} متر` : 'غير متاحة'}</dd></div>
-                <div><dt>بداية الوردية</dt><dd>{formatTime(focusedRep.dutyStartedAt)}</dd></div>
-              </dl>
-              <p className="estimate-note">السرعة الحالية من آخر إشارة GPS خلال دقيقتين ووردية مفتوحة. المتوسط لقراءات الحركة الصالحة فقط، ولا يشمل التوقفات. الأرقام تقديرية وقد تتأثر بالتغطية أو التلاعب بالجهاز ولا تصلح وحدها لإثبات بدل انتقال.</p>
-            </aside>}
-          </div>
+          <SupervisorRadarMap representatives={representatives} selectedId={selectedRep} onSelect={setSelectedRep} selectedRoute={visibleRoute} showHeatmap={false} mapSettings={mapSettings} />
           {loading && <div className="supervisor-loading">جارٍ تحديث بيانات المندوبين…</div>}
         </section>
-
-        <section className="supervisor-panel qa-panel">
+      ) : (
+        <div style={{ display: 'grid', gap: '1rem' }}>
+          <LocationReviews />
+          <section className="supervisor-panel qa-panel">
           <div className="supervisor-panel-head">
             <div><span className="supervisor-eyebrow">QUALITY ASSURANCE · BEFORE REPORTS</span><h2>طابور اعتماد الزيارات</h2></div>
             <span className="queue-count">{visits.length}</span>
@@ -426,7 +420,8 @@ export default function SupervisorRadarPage() {
             </>
           )}
         </section>
-      </div>
+        </div>
+      )}
 
       {selectedVisit?.zoomPhoto && (() => {
         const beforePhotos = selectedVisit.beforePhotos ?? (selectedVisit.beforePhotoUrl ? [{ url: selectedVisit.beforePhotoUrl, capturedAt: selectedVisit.beforeCapturedAt }] : []);

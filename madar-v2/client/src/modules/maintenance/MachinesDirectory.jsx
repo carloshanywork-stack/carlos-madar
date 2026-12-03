@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../lib/api.js';
 import { errorMessage } from '../../lib/format.js';
 import { useApi } from '../../lib/useApi.js';
@@ -23,6 +23,7 @@ export default function MachinesDirectory({ isAdmin = false, initialCorrections 
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [area, setArea] = useState('');
+  const [clientCode, setClientCode] = useState('');
   const [locationStatus, setLocationStatus] = useState('all');
   const [page, setPage] = useState(1);
   const [directoryView, setDirectoryView] = useState(initialCorrections && isAdmin ? 'corrections' : 'machines');
@@ -35,6 +36,7 @@ export default function MachinesDirectory({ isAdmin = false, initialCorrections 
   if (area) mapQuery.set('area', area);
   if (debouncedSearch) mapQuery.set('search', debouncedSearch);
   if (locationStatus !== 'all') mapQuery.set('locationStatus', locationStatus);
+  if (clientCode) mapQuery.set('clientCode', clientCode);
   const { data: mapData, reload: reloadMap } = useApi(`/api/maintenance/machines/map?${mapQuery.toString()}`, { enabled: isAdmin });
   const [modal, setModal] = useState('');
   const [editing, setEditing] = useState(null);
@@ -42,6 +44,8 @@ export default function MachinesDirectory({ isAdmin = false, initialCorrections 
   const [preview, setPreview] = useState(null);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [purgingMachineId, setPurgingMachineId] = useState(null);
+  const purgeInFlightRef = useRef(false);
   const [formError, setFormError] = useState('');
   const [geofenceMachine, setGeofenceMachine] = useState(null);
   const [geofenceDraft, setGeofenceDraft] = useState({ latitude: '', longitude: '', areaName: '' });
@@ -95,21 +99,34 @@ export default function MachinesDirectory({ isAdmin = false, initialCorrections 
   }
 
   async function deactivate(machine) {
+    if (purgeInFlightRef.current) return;
     if (/^TEST-ATM-[A-Z0-9-]+$/iu.test(machine.code)) {
       if (!window.confirm(`حذف ماكينة التدريب ${machine.code} نهائيًا؟\n\nسيُحذف كل أمر اختبار مرتبط بها، حتى المخفي سابقًا، مع الزيارات والصور والملفات. لن تُحذف بيانات أو حركات مالية غير اختبارية.`)) return;
+      purgeInFlightRef.current = true;
+      setPurgingMachineId(machine.id);
       try {
         const result = await api.delete(`/api/maintenance/machines/${machine.id}/test-mock`);
         await Promise.all([reload(), reloadMap()]);
         showToast(result.cleanupPending ? 'حُذفت بيانات التدريب؛ تنظيف الملفات الممرحلة سيكتمل عند التشغيل التالي.' : 'حُذفت ماكينة التدريب وكل بياناتها المرتبطة نهائيًا.');
       } catch (caught) { showToast(errorMessage(caught), 'error'); }
+      finally {
+        purgeInFlightRef.current = false;
+        setPurgingMachineId(null);
+      }
       return;
     }
     if (!window.confirm(`هل تريد إيقاف الماكينة ${machine.code}؟ ستظل سجلاتها السابقة محفوظة.`)) return;
+    purgeInFlightRef.current = true;
+    setPurgingMachineId(machine.id);
     try {
       await api.delete(`/api/maintenance/machines/${machine.id}`);
       await Promise.all([reload(), reloadMap()]);
       showToast('تم إيقاف الماكينة مع الاحتفاظ بسجلها.');
     } catch (caught) { showToast(errorMessage(caught), 'error'); }
+    finally {
+      purgeInFlightRef.current = false;
+      setPurgingMachineId(null);
+    }
   }
 
   async function captureGeofenceLocation() {
@@ -210,6 +227,10 @@ export default function MachinesDirectory({ isAdmin = false, initialCorrections 
         <Select label="المنطقة" value={area} onChange={(event) => { setArea(event.target.value); setPage(1); }}>
           <option value="">كل المناطق</option>{areaOptions.map((item) => <option key={item} value={item}>{item}</option>)}
         </Select>
+        <Select label="العميل" value={clientCode} onChange={(event) => { setClientCode(event.target.value); setPage(1); }}>
+          <option value="">كل العملاء</option>
+          <option value="C-1001">CIB (C-1001)</option>
+        </Select>
         <Select label="حالة الموقع" value={locationStatus} onChange={(event) => { setLocationStatus(event.target.value); setPage(1); }}>
           <option value="all">كل المواقع</option>
           <option value="located">موقع محدد</option>
@@ -225,10 +246,13 @@ export default function MachinesDirectory({ isAdmin = false, initialCorrections 
       {isAdmin && (
         <MachineDirectoryMap
           machines={mapData?.machines ?? []}
+          publicSites={mapData?.publicSites ?? []}
           counts={mapData?.counts}
+          governorateCoverage={mapData?.governorateCoverage ?? []}
           locationStatus={locationStatus}
           selectedMachineId={selectedMapMachineId}
           onSelectMachine={(m) => setSelectedMapMachineId(m?.id ?? null)}
+          onRefreshMap={reloadMap}
         />
       )}
       <section className="madar-panel madar-section">
@@ -266,7 +290,7 @@ export default function MachinesDirectory({ isAdmin = false, initialCorrections 
                   setGeofenceError('');
                 }}>إعداد الموقع</Button>}
                 <Button variant="ghost" size="small" icon="settings" onClick={() => { setEditing(machine); setFormError(''); setModal('machine'); }}>تعديل</Button>
-                {(!/^TEST-ATM-[A-Z0-9-]+$/iu.test(machine.code) || isAdmin) && <Button variant="ghost" size="small" icon="close" onClick={() => deactivate(machine)}>{/^TEST-ATM-[A-Z0-9-]+$/iu.test(machine.code) ? 'حذف اختبار نهائي' : 'إيقاف'}</Button>}
+                {(!/^TEST-ATM-[A-Z0-9-]+$/iu.test(machine.code) || isAdmin) && <Button variant="ghost" size="small" icon="close" disabled={Boolean(purgingMachineId)} onClick={() => deactivate(machine)}>{purgingMachineId === machine.id ? 'جارٍ الحذف...' : (/^TEST-ATM-[A-Z0-9-]+$/iu.test(machine.code) ? 'حذف اختبار نهائي' : 'إيقاف')}</Button>}
               </div></td>
             </tr>)}</tbody>
           </table></div>

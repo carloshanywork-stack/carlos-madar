@@ -21,7 +21,9 @@ import { buildMaintenanceAnalysisWorkbook, getMaintenanceAreaAnalysis } from './
 import { buildAreaMaintenanceNotesWorkbook, getAreaMaintenanceNotes } from './area-notes.js';
 import {
   addMaintenanceCard,
+  archiveMaintenanceCard,
   archiveMaintenanceOrder,
+  listArchivedMaintenanceCards,
   beginMaintenanceTripProgress,
   bindUnmatchedMaintenanceFolder,
   clearMachineMaintenanceNotes,
@@ -47,6 +49,10 @@ import {
   getMachineCorrectionRequests,
   getMachineNotesHistory,
   getMachineMap,
+  getMachineLatestPhotos,
+  previewCibSitesImport,
+  commitCibSitesImport,
+  linkCibSiteToMachine,
   getMachineOrCardRoute,
   getMaintenancePhotoTagTargets,
   getMaintenancePhotoDetails,
@@ -228,7 +234,54 @@ router.get('/machines/map', requireRole('admin'), (req, res) => {
     area: req.query.area,
     search: req.query.search ?? req.query.q,
     locationStatus: req.query.locationStatus ?? 'all',
+    clientCode: req.query.clientCode,
+    clientId: req.query.clientId,
   }));
+});
+
+router.get('/machines/:id/latest-photos', requireRole('admin', 'operations', 'supervisor'), (req, res, next) => {
+  try {
+    res.set(NO_CACHE_HEADERS);
+    res.json(getMachineLatestPhotos(req.params.id));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/cib-sites/import-preview', requireRole('admin'), (req, res, next) => {
+  machineImportUpload(req, res, (uploadError) => {
+    if (uploadError) { next(uploadError); return; }
+    try {
+      if (!req.file?.buffer) throw new HttpError(400, 'ارفع ملف CSV أو Excel أولاً.');
+      res.json(previewCibSitesImport(req.file.buffer, { source: req.body?.source || 'cib_official' }));
+    } catch (error) {
+      next(error);
+    }
+  });
+});
+
+router.post('/cib-sites/import', requireRole('admin'), (req, res, next) => {
+  try {
+    res.json(commitCibSitesImport(req.body?.rows, {
+      source: req.body?.source || 'cib_official',
+      actorId: requestActorId(req),
+    }));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/cib-sites/:siteId/link', requireRole('admin'), (req, res, next) => {
+  try {
+    res.json(linkCibSiteToMachine(
+      req.params.siteId,
+      req.body?.machineId,
+      req.body?.matchMethod || 'manual',
+      requestActorId(req),
+    ));
+  } catch (error) {
+    next(error);
+  }
 });
 
 router.get('/machines/:id/route', (req, res, next) => {
@@ -802,6 +855,23 @@ router.patch('/orders/:id/cards/:cardId', asyncHandler(async (req, res) => {
 router.patch('/orders/:id/status', (req, res, next) => {
   try {
     res.json(transitionMaintenanceToReview(req.params.id, requestActorId(req)));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/archived-cards', (req, res, next) => {
+  try {
+    res.set(NO_CACHE_HEADERS);
+    res.json({ cards: listArchivedMaintenanceCards() });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/orders/:id/cards/:cardId/archive', requireRole('admin', 'operations'), (req, res, next) => {
+  try {
+    res.json(archiveMaintenanceCard(req.params.id, req.params.cardId, requestActorId(req)));
   } catch (error) {
     next(error);
   }

@@ -492,12 +492,25 @@ export default function SupervisorRadarMap({
     }
   }, [selectedId, activeRepLocations, fetchAddress]);
 
-  const cleanedPolylinePoints = useMemo(() => {
-    if (!selectedRoute?.polyline) return [];
-    return smoothPolyline(selectedRoute.polyline, selectedRoute.stops || []);
+  const routeDays = useMemo(() => {
+    if (!selectedRoute) return [];
+    if (Array.isArray(selectedRoute.days)) return selectedRoute.days;
+    return [{
+      date: selectedRoute.date,
+      polyline: selectedRoute.polyline ?? [],
+      stops: selectedRoute.stops ?? [],
+      visitedMachines: selectedRoute.visitedMachines ?? [],
+    }];
   }, [selectedRoute]);
 
-  // Render Clean Polyline (No jitter), Stops, Visited Machines, and Focused Heatmap
+  const cleanedPolylinePoints = useMemo(() => (
+    routeDays.flatMap((day) => smoothPolyline(day.polyline || [], day.stops || []).map((point) => ({
+      ...point,
+      dayDate: day.date,
+    })))
+  ), [routeDays]);
+
+  // Render Clean Polyline (No jitter, split by day and long gaps), Start/End, Clickable Points, Stops, and Visited Machines
   useEffect(() => {
     const map = mapInstanceRef.current;
     const routeLayer = routeLayerRef.current;
@@ -511,35 +524,112 @@ export default function SupervisorRadarMap({
 
     if (!selectedRoute) return;
 
-    // 1. Cleaned Polyline with Jitter Filtering
-    const cleanedCoords = cleanedPolylinePoints
-      .filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude))
-      .map((p) => [Number(p.latitude), Number(p.longitude)]);
+    const ROUTE_GAP_THRESHOLD_MS = 15 * 60 * 1000;
+    const allCoords = [];
+    const allOrderedPoints = [];
 
-    if (cleanedCoords.length > 1) {
-      // Background glow
-      L.polyline(cleanedCoords, {
-        color: '#1e40af',
-        weight: 6,
-        opacity: 0.35,
-        lineCap: 'round',
-        lineJoin: 'round',
-        smoothFactor: 2.0,
-      }).addTo(routeLayer);
+    for (const day of routeDays) {
+      const smoothed = smoothPolyline(day.polyline || [], day.stops || [])
+        .filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude));
+      if (!smoothed.length) continue;
 
-      // Main route polyline
-      L.polyline(cleanedCoords, {
-        color: '#38bdf8',
-        weight: 3.5,
-        opacity: 0.95,
-        lineCap: 'round',
-        lineJoin: 'round',
-        smoothFactor: 2.0,
-      }).addTo(routeLayer);
+      // Split into contiguous segments whenever recording gap exceeds 15 minutes
+      const segments = [];
+      let currentSegment = [];
+      for (const point of smoothed) {
+        const prev = currentSegment[currentSegment.length - 1];
+        if (prev) {
+          const prevMs = Date.parse(prev.recordedAt ?? '');
+          const currMs = Date.parse(point.recordedAt ?? '');
+          if (Number.isFinite(prevMs) && Number.isFinite(currMs) && (currMs - prevMs) > ROUTE_GAP_THRESHOLD_MS) {
+            segments.push(currentSegment);
+            currentSegment = [];
+          }
+        }
+        currentSegment.push(point);
+        allOrderedPoints.push({ ...point, dayDate: day.date });
+      }
+      if (currentSegment.length) segments.push(currentSegment);
+
+      for (const segment of segments) {
+        const coords = segment.map((p) => [Number(p.latitude), Number(p.longitude)]);
+        allCoords.push(...coords);
+        if (coords.length > 1) {
+          L.polyline(coords, {
+            color: '#1e40af',
+            weight: 6,
+            opacity: 0.35,
+            lineCap: 'round',
+            lineJoin: 'round',
+            smoothFactor: 2.0,
+          }).addTo(routeLayer);
+
+          L.polyline(coords, {
+            color: '#38bdf8',
+            weight: 3.5,
+            opacity: 0.95,
+            lineCap: 'round',
+            lineJoin: 'round',
+            smoothFactor: 2.0,
+          }).addTo(routeLayer);
+        }
+
+        // Clickable GPS points showing timestamp on click
+        for (const point of segment) {
+          const lat = Number(point.latitude);
+          const lng = Number(point.longitude);
+          const dot = L.circleMarker([lat, lng], {
+            radius: 4,
+            color: '#0284c7',
+            fillColor: '#38bdf8',
+            fillOpacity: 0.9,
+            weight: 1.5,
+          });
+          dot.bindPopup(`
+            <div dir="rtl" style="font-size:12px;">
+              <strong>نقطة GPS (${day.date || '—'})</strong>
+              <div>الوقت: <b>${formatTime(point.recordedAt)}</b></div>
+              ${Number.isFinite(point.speed) ? `<div>السرعة: <b>${Number(point.speed).toFixed(1)} كم/س</b></div>` : ''}
+            </div>
+          `);
+          dot.addTo(routeLayer);
+        }
+      }
+    }
+
+    // Start & End markers
+    if (allOrderedPoints.length > 0) {
+      const startPt = allOrderedPoints[0];
+      const endPt = allOrderedPoints[allOrderedPoints.length - 1];
+      const startIcon = L.divIcon({
+        className: 'custom-route-endpoint-icon',
+        html: '<div style="background:#16a34a;color:#fff;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);white-space:nowrap;">البداية</div>',
+        iconSize: [52, 24],
+        iconAnchor: [26, 12],
+      });
+      L.marker([Number(startPt.latitude), Number(startPt.longitude)], { icon: startIcon, zIndexOffset: 650 })
+        .bindPopup(`<div dir="rtl"><strong>بداية المسار</strong><div>${formatTime(startPt.recordedAt)}</div></div>`)
+        .addTo(routeLayer);
+
+      if (allOrderedPoints.length > 1) {
+        const endIcon = L.divIcon({
+          className: 'custom-route-endpoint-icon',
+          html: '<div style="background:#dc2626;color:#fff;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);white-space:nowrap;">النهاية</div>',
+          iconSize: [52, 24],
+          iconAnchor: [26, 12],
+        });
+        L.marker([Number(endPt.latitude), Number(endPt.longitude)], { icon: endIcon, zIndexOffset: 650 })
+          .bindPopup(`<div dir="rtl"><strong>نهاية المسار</strong><div>${formatTime(endPt.recordedAt)}</div></div>`)
+          .addTo(routeLayer);
+      }
+    }
+
+    if (allCoords.length > 0) {
+      map.fitBounds(L.latLngBounds(allCoords), { padding: [40, 40], maxZoom: 16 });
     }
 
     // 2. Stop Points
-    const stops = selectedRoute.stops || [];
+    const stops = routeDays.flatMap((day) => day.stops || []);
     stops.forEach((stop) => {
       if (!Number.isFinite(stop.latitude) || !Number.isFinite(stop.longitude)) return;
       const lat = Number(stop.latitude);
@@ -558,25 +648,12 @@ export default function SupervisorRadarMap({
         className: 'radar-stop-tooltip',
       });
       stopMarker.addTo(stopsLayer);
-
-      // Heatmap circles: Focused & subtle (max 35m, fillOpacity: 0.04 per GIS standards so streets remain clear!)
-      if (showHeatmap) {
-        const radius = Math.min(35, Math.max(14, 10 + duration * 0.6));
-        const heatColor = duration >= 30 ? '#ef4444' : duration >= 10 ? '#f59e0b' : '#10b981';
-        L.circle([lat, lng], {
-          radius,
-          color: heatColor,
-          fillColor: heatColor,
-          fillOpacity: 0.04,
-          weight: 1,
-        }).addTo(heatmapLayer);
-      }
     });
 
     // 3. Visited Machines
-    const visitedMachines = (selectedRoute.visitedMachines || []).filter(
-      (m) => Number.isFinite(m.latitude) && Number.isFinite(m.longitude)
-    );
+    const visitedMachines = routeDays
+      .flatMap((day) => day.visitedMachines || [])
+      .filter((m) => Number.isFinite(m.latitude) && Number.isFinite(m.longitude));
     visitedMachines.forEach((machine) => {
       const lat = Number(machine.latitude);
       const lng = Number(machine.longitude);
@@ -598,7 +675,7 @@ export default function SupervisorRadarMap({
       `);
       machineMarker.addTo(stopsLayer);
     });
-  }, [selectedRoute, showHeatmap]);
+  }, [routeDays, selectedRoute]);
 
   const replayPoints = useMemo(() => cleanedPolylinePoints, [cleanedPolylinePoints]);
 

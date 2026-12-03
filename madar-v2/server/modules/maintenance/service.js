@@ -273,12 +273,24 @@ export function listMachines({ area, search, page = 1, limit = 100, locationStat
 }
 
 /** Return the active machine catalog with pending correction coordinates for the local Admin map. */
-export function getMachineMap({ area, search, locationStatus = 'all' } = {}, database = db) {
+export function getMachineMap({ area, search, locationStatus = 'all', clientCode, clientId } = {}, database = db) {
   if (!['all', 'located', 'unlocated', 'pending_correction'].includes(locationStatus)) {
     throw new HttpError(400, 'locationStatus must be all, located, unlocated, or pending_correction.');
   }
   const where = ['machine.active = 1', 'machine.deleted_at IS NULL'];
   const parameters = [];
+  const clientFilterClause = (conds, params) => {
+    if (clientId !== undefined && clientId !== '') {
+      const cid = positiveId(Number(clientId), 'clientId');
+      conds.push(`EXISTS (SELECT 1 FROM client_machines cm JOIN clients c ON c.id = cm.client_id WHERE cm.machine_id = machine.id AND cm.active = 1 AND c.deleted_at IS NULL AND c.id = ?)`);
+      params.push(cid);
+    } else if (clientCode !== undefined && clientCode !== '') {
+      const code = requireText(clientCode, 'clientCode', { maxLength: 64 });
+      conds.push(`EXISTS (SELECT 1 FROM client_machines cm JOIN clients c ON c.id = cm.client_id WHERE cm.machine_id = machine.id AND cm.active = 1 AND c.deleted_at IS NULL AND c.code = ?)`);
+      params.push(code);
+    }
+  };
+  clientFilterClause(where, parameters);
   if (area !== undefined && area !== '') {
     const selectedAreas = normalizeMaintenanceAreaNames(area, 'area');
     if (!selectedAreas.length) throw new HttpError(400, 'area must not be blank.');
@@ -350,6 +362,7 @@ export function getMachineMap({ area, search, locationStatus = 'all' } = {}, dat
   }));
   const countWhere = ['machine.active = 1', 'machine.deleted_at IS NULL'];
   const countParameters = [];
+  clientFilterClause(countWhere, countParameters);
   if (area !== undefined && area !== '') {
     const selectedAreas = normalizeMaintenanceAreaNames(area, 'area');
     countWhere.push(`machine.area COLLATE NOCASE IN (${selectedAreas.map(() => '?').join(',')})`);
@@ -375,7 +388,337 @@ export function getMachineMap({ area, search, locationStatus = 'all' } = {}, dat
     FROM machines machine
     WHERE ${countWhere.join(' AND ')}
   `).get(...countParameters);
-  return { machines, areas: listAreas(database), counts: Object.fromEntries(Object.entries(allCounts).map(([key, value]) => [key, Number(value) || 0])), locationStatus };
+  const govRows = database.prepare(`
+    SELECT COALESCE(NULLIF(TRIM(machine.area), ''), 'غير محدد') AS governorate,
+      COUNT(*) AS total,
+      SUM(CASE WHEN machine.is_location_locked = 1 AND machine.latitude IS NOT NULL AND machine.longitude IS NOT NULL THEN 1 ELSE 0 END) AS located,
+      SUM(CASE WHEN machine.is_location_locked != 1 OR machine.latitude IS NULL OR machine.longitude IS NULL THEN 1 ELSE 0 END) AS unlocated
+    FROM machines machine
+    WHERE ${countWhere.join(' AND ')}
+    GROUP BY governorate
+    ORDER BY total DESC, governorate COLLATE NOCASE
+  `).all(...countParameters);
+
+  let publicSites = [];
+  try {
+    const siteWhere = [];
+    const siteParams = [];
+    if (area !== undefined && area !== '') {
+      const selectedAreas = normalizeMaintenanceAreaNames(area, 'area');
+      siteWhere.push(`COALESCE(site.governorate, '') COLLATE NOCASE IN (${selectedAreas.map(() => '?').join(',')})`);
+      siteParams.push(...selectedAreas);
+    }
+    if (search !== undefined && search !== '') {
+      const term = `%${requireText(search, 'search', { maxLength: 160 })}%`;
+      siteWhere.push(`(site.name_ar LIKE ? OR COALESCE(site.name_en, '') LIKE ? COLLATE NOCASE OR COALESCE(site.external_id, '') LIKE ? COLLATE NOCASE OR COALESCE(site.address, '') LIKE ?)`);
+      siteParams.push(term, term, term, term);
+    }
+    const siteRows = database.prepare(`
+      SELECT site.*
+      FROM cib_public_sites site
+      ${siteWhere.length ? `WHERE ${siteWhere.join(' AND ')}` : ''}
+      ORDER BY site.governorate COLLATE NOCASE, site.name_ar COLLATE NOCASE, site.id
+    `).all(...siteParams);
+    const linkRows = database.prepare(`
+      SELECT link.site_id, link.machine_id, link.match_method,
+        m.code AS machine_code, m.name_ar AS machine_name_ar, m.area AS machine_area,
+        m.latitude AS machine_latitude, m.longitude AS machine_longitude, m.is_location_locked
+      FROM cib_site_machine_links link
+      JOIN machines m ON m.id = link.machine_id AND m.deleted_at IS NULL
+    `).all();
+    const linksBySite = new Map();
+    for (const link of linkRows) {
+      const sid = Number(link.site_id);
+      if (!linksBySite.has(sid)) linksBySite.set(sid, []);
+      linksBySite.get(sid).push({
+        machineId: Number(link.machine_id),
+        machineCode: link.machine_code,
+        machineName: link.machine_name_ar,
+        machineArea: link.machine_area,
+        matchMethod: link.match_method,
+        latitude: link.machine_latitude === null ? null : Number(link.machine_latitude),
+        longitude: link.machine_longitude === null ? null : Number(link.machine_longitude),
+        isLocationLocked: Number(link.is_location_locked) === 1,
+      });
+    }
+    publicSites = siteRows.map((site) => {
+      const linkedMachines = (linksBySite.get(Number(site.id)) ?? []).map((lm) => ({
+        ...lm,
+        distanceMeters: lm.latitude !== null && lm.longitude !== null
+          ? Math.round(haversineMeters(Number(site.latitude), Number(site.longitude), lm.latitude, lm.longitude))
+          : null,
+      }));
+      return {
+        ...site,
+        id: Number(site.id),
+        latitude: Number(site.latitude),
+        longitude: Number(site.longitude),
+        linkedMachines,
+      };
+    });
+  } catch {
+    publicSites = [];
+  }
+
+  const publicCountByGov = new Map();
+  for (const site of publicSites) {
+    const gov = String(site.governorate || 'غير محدد').trim() || 'غير محدد';
+    publicCountByGov.set(gov, (publicCountByGov.get(gov) ?? 0) + 1);
+  }
+  const governorateCoverage = govRows.map((row) => ({
+    governorate: row.governorate,
+    total: Number(row.total) || 0,
+    located: Number(row.located) || 0,
+    unlocated: Number(row.unlocated) || 0,
+    publicSitesCount: publicCountByGov.get(row.governorate) ?? 0,
+  }));
+
+  return {
+    machines,
+    publicSites,
+    areas: listAreas(database),
+    counts: Object.fromEntries(Object.entries(allCounts).map(([key, value]) => [key, Number(value) || 0])),
+    governorateCoverage,
+    locationStatus,
+  };
+}
+
+export function getMachineLatestPhotos(machineId, database = db) {
+  const id = positiveId(Number(machineId), 'machineId');
+  const machine = database.prepare('SELECT id, code, name_ar, area FROM machines WHERE id = ? AND deleted_at IS NULL').get(id);
+  if (!machine) throw new HttpError(404, 'الماكينة غير موجودة.');
+
+  const card = database.prepare(`
+    SELECT card.id AS card_id, card.order_id, card.before_photos_json, card.after_photos_json,
+      card.updated_at, card.created_at, order_record.order_code, order_record.status AS order_status
+    FROM maintenance_cards card
+    JOIN maintenance_orders order_record ON order_record.id = card.order_id
+    WHERE card.machine_id = ? AND card.deleted_at IS NULL AND order_record.deleted_at IS NULL
+    ORDER BY
+      CASE WHEN (card.before_photos_json != '[]' OR card.after_photos_json != '[]') THEN 0 ELSE 1 END,
+      datetime(COALESCE(card.updated_at, card.created_at)) DESC,
+      card.id DESC
+    LIMIT 1
+  `).get(id);
+
+  if (!card) {
+    return { machineId: id, hasPhotos: false, beforeThumbnailUrls: [], afterThumbnailUrls: [], beforePhotoUrls: [], afterPhotoUrls: [] };
+  }
+  const beforePhotos = parsePhotoJson(card.before_photos_json);
+  const afterPhotos = parsePhotoJson(card.after_photos_json);
+  const hasPhotos = beforePhotos.length > 0 || afterPhotos.length > 0;
+  return {
+    machineId: id,
+    cardId: Number(card.card_id),
+    orderId: Number(card.order_id),
+    orderCode: card.order_code,
+    orderStatus: card.order_status,
+    capturedAt: card.updated_at || card.created_at,
+    hasPhotos,
+    beforeThumbnailUrls: beforePhotos.map((p) => `/api/maintenance/orders/${card.order_id}/cards/${card.card_id}/photos/before/${encodeURIComponent(p.split('/').at(-1))}/thumbnail`),
+    afterThumbnailUrls: afterPhotos.map((p) => `/api/maintenance/orders/${card.order_id}/cards/${card.card_id}/photos/after/${encodeURIComponent(p.split('/').at(-1))}/thumbnail`),
+    beforePhotoUrls: beforePhotos.map((p) => `/api/maintenance/orders/${card.order_id}/cards/${card.card_id}/photos/before/${encodeURIComponent(p.split('/').at(-1))}`),
+    afterPhotoUrls: afterPhotos.map((p) => `/api/maintenance/orders/${card.order_id}/cards/${card.card_id}/photos/after/${encodeURIComponent(p.split('/').at(-1))}`),
+  };
+}
+
+function parseCibImportRows(fileBuffer) {
+  const workbook = XLSX.read(fileBuffer, { type: 'buffer' });
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) throw new HttpError(400, 'الملف لا يحتوي على أي ورقة بيانات.');
+  const rawRows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { defval: '' });
+  const pick = (row, keys) => {
+    for (const k of keys) {
+      const found = Object.keys(row).find((col) => col.trim().toLowerCase() === k.toLowerCase());
+      if (found !== undefined && String(row[found]).trim() !== '') return String(row[found]).trim();
+    }
+    return '';
+  };
+  return rawRows.map((row, index) => {
+    const nameAr = pick(row, ['name_ar', 'name', 'الاسم', 'اسم الموقع', 'الفرع']);
+    const nameEn = pick(row, ['name_en', 'english_name', 'الاسم بالإنجليزي']);
+    const externalId = pick(row, ['external_id', 'id', 'atm_id', 'branch_id', 'المعرف', 'كود الموقع']);
+    const machineCode = pick(row, ['machine_code', 'code', 'كود الماكينة']);
+    const siteTypeRaw = pick(row, ['site_type', 'type', 'النوع']).toLowerCase();
+    const siteType = ['branch', 'فرع'].includes(siteTypeRaw) ? 'branch' : 'atm';
+    const governorate = pick(row, ['governorate', 'gov', 'area', 'المحافظة', 'المنطقة']);
+    const address = pick(row, ['address', 'العنوان']);
+    const verifiedAt = pick(row, ['verified_at', 'تاريخ التحقق']) || new Date().toISOString().slice(0, 10);
+    const lat = Number(pick(row, ['latitude', 'lat', 'خط العرض']));
+    const lng = Number(pick(row, ['longitude', 'lng', 'lon', 'خط الطول']));
+    const valid = Boolean(nameAr) && Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+    return {
+      rowNumber: index + 2,
+      externalId: externalId || null,
+      machineCode: machineCode || null,
+      siteType,
+      nameAr,
+      nameEn: nameEn || null,
+      governorate: governorate || null,
+      address: address || null,
+      latitude: lat,
+      longitude: lng,
+      verifiedAt,
+      valid,
+      error: valid ? null : 'بيانات الاسم أو الإحداثيات غير صالحة.',
+    };
+  });
+}
+
+export function previewCibSitesImport(fileBuffer, { source = 'cib_official' } = {}, database = db) {
+  const parsed = parseCibImportRows(fileBuffer);
+  const machines = database.prepare(`
+    SELECT id, code, name_ar, name_en, area, latitude, longitude, is_location_locked
+    FROM machines WHERE active = 1 AND deleted_at IS NULL
+  `).all();
+  const byCode = new Map(machines.map((m) => [String(m.code).trim().toLowerCase(), m]));
+
+  const preview = parsed.map((row) => {
+    if (!row.valid) return { ...row, matchStatus: 'invalid', autoLinkedMachine: null, suggestedMatches: [] };
+    const codeKey = (row.machineCode || row.externalId || '').trim().toLowerCase();
+    const confirmed = codeKey ? byCode.get(codeKey) : null;
+    if (confirmed) {
+      const distanceMeters = confirmed.latitude !== null && confirmed.longitude !== null
+        ? Math.round(haversineMeters(row.latitude, row.longitude, Number(confirmed.latitude), Number(confirmed.longitude)))
+        : null;
+      return {
+        ...row,
+        matchStatus: 'confirmed_id',
+        autoLinkedMachine: {
+          id: Number(confirmed.id),
+          code: confirmed.code,
+          name_ar: confirmed.name_ar,
+          isLocationLocked: Number(confirmed.is_location_locked) === 1,
+          distanceMeters,
+        },
+        suggestedMatches: [],
+      };
+    }
+
+    const rowNorm = row.nameAr.normalize('NFKC').toLowerCase();
+    const suggestedMatches = machines
+      .filter((m) => m.latitude !== null && m.longitude !== null)
+      .map((m) => {
+        const dist = Math.round(haversineMeters(row.latitude, row.longitude, Number(m.latitude), Number(m.longitude)));
+        const nameMatch = String(m.name_ar ?? '').normalize('NFKC').toLowerCase().includes(rowNorm.slice(0, 6))
+          || rowNorm.includes(String(m.name_ar ?? '').normalize('NFKC').toLowerCase().slice(0, 6));
+        return { id: Number(m.id), code: m.code, name_ar: m.name_ar, distanceMeters: dist, nameMatch };
+      })
+      .filter((m) => m.distanceMeters <= 500 || (m.nameMatch && m.distanceMeters <= 2000))
+      .sort((a, b) => a.distanceMeters - b.distanceMeters)
+      .slice(0, 3);
+
+    return {
+      ...row,
+      matchStatus: suggestedMatches.length ? 'suggested' : 'unmatched',
+      autoLinkedMachine: null,
+      suggestedMatches,
+    };
+  });
+
+  return {
+    source,
+    totalRows: preview.length,
+    validRows: preview.filter((r) => r.valid).length,
+    invalidRows: preview.filter((r) => !r.valid).length,
+    confirmedCount: preview.filter((r) => r.matchStatus === 'confirmed_id').length,
+    suggestedCount: preview.filter((r) => r.matchStatus === 'suggested').length,
+    preview,
+  };
+}
+
+export function commitCibSitesImport(rows, { source = 'cib_official', actorId = null } = {}, database = db) {
+  if (!Array.isArray(rows) || !rows.length) throw new HttpError(400, 'لا توجد صفوف صالحة للاستيراد.');
+  const safeSource = requireText(source, 'source', { maxLength: 80 });
+  const machines = database.prepare('SELECT id, code FROM machines WHERE active = 1 AND deleted_at IS NULL').all();
+  const byCode = new Map(machines.map((m) => [String(m.code).trim().toLowerCase(), Number(m.id)]));
+
+  return database.transaction(() => {
+    let insertedOrUpdated = 0;
+    let linkedCount = 0;
+    for (const row of rows) {
+      if (!row || !row.nameAr || !Number.isFinite(Number(row.latitude)) || !Number.isFinite(Number(row.longitude))) continue;
+      const lat = Number(row.latitude);
+      const lng = Number(row.longitude);
+      const externalId = row.externalId ? String(row.externalId).trim() : null;
+      const siteType = row.siteType === 'branch' ? 'branch' : 'atm';
+      const verifiedAt = row.verifiedAt ? String(row.verifiedAt).trim() : new Date().toISOString().slice(0, 10);
+
+      let existing = externalId
+        ? database.prepare('SELECT id FROM cib_public_sites WHERE source = ? AND external_id = ?').get(safeSource, externalId)
+        : null;
+      if (!existing) {
+        existing = database.prepare('SELECT id FROM cib_public_sites WHERE name_ar = ? AND latitude = ? AND longitude = ?')
+          .get(String(row.nameAr).trim(), lat, lng);
+      }
+
+      let siteId;
+      if (existing) {
+        siteId = Number(existing.id);
+        database.prepare(`
+          UPDATE cib_public_sites
+          SET external_id = COALESCE(?, external_id), site_type = ?, name_ar = ?, name_en = ?,
+            governorate = ?, address = ?, latitude = ?, longitude = ?, verified_at = ?, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(externalId, siteType, String(row.nameAr).trim(), row.nameEn ?? null, row.governorate ?? null, row.address ?? null, lat, lng, verifiedAt, siteId);
+      } else {
+        const res = database.prepare(`
+          INSERT INTO cib_public_sites (external_id, source, site_type, name_ar, name_en, governorate, address, latitude, longitude, verified_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(externalId, safeSource, siteType, String(row.nameAr).trim(), row.nameEn ?? null, row.governorate ?? null, row.address ?? null, lat, lng, verifiedAt);
+        siteId = Number(res.lastInsertRowid);
+      }
+      insertedOrUpdated += 1;
+
+      const codeKey = String(row.machineCode || externalId || '').trim().toLowerCase();
+      const matchedMachineId = codeKey ? byCode.get(codeKey) : null;
+      if (matchedMachineId) {
+        database.prepare(`
+          INSERT INTO cib_site_machine_links (site_id, machine_id, match_method, created_by)
+          VALUES (?, ?, 'external_id', ?)
+          ON CONFLICT(site_id, machine_id) DO NOTHING
+        `).run(siteId, matchedMachineId, actorId);
+        linkedCount += 1;
+      }
+    }
+    recordAudit({
+      database,
+      actorId,
+      action: 'import_cib_public_sites',
+      entityType: 'cib_public_site',
+      entityId: safeSource,
+      newValues: { source: safeSource, imported_count: insertedOrUpdated, linked_count: linkedCount },
+    });
+    return { ok: true, importedCount: insertedOrUpdated, linkedCount };
+  }).immediate();
+}
+
+export function linkCibSiteToMachine(siteId, machineId, matchMethod = 'manual', actorId = null, database = db) {
+  const sid = positiveId(Number(siteId), 'siteId');
+  const mid = positiveId(Number(machineId), 'machineId');
+  if (!['external_id', 'suggested_accepted', 'manual'].includes(matchMethod)) {
+    throw new HttpError(400, 'Invalid matchMethod.');
+  }
+  const site = database.prepare('SELECT id FROM cib_public_sites WHERE id = ?').get(sid);
+  if (!site) throw new HttpError(404, 'موقع CIB العام غير موجود.');
+  const machine = database.prepare('SELECT id FROM machines WHERE id = ? AND deleted_at IS NULL').get(mid);
+  if (!machine) throw new HttpError(404, 'الماكينة غير موجودة.');
+
+  database.prepare(`
+    INSERT INTO cib_site_machine_links (site_id, machine_id, match_method, created_by)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(site_id, machine_id) DO UPDATE SET match_method = excluded.match_method
+  `).run(sid, mid, matchMethod, actorId);
+
+  recordAudit({
+    database,
+    actorId,
+    action: 'link_cib_site_machine',
+    entityType: 'cib_site_machine_link',
+    entityId: `${sid}:${mid}`,
+    newValues: { site_id: sid, machine_id: mid, match_method: matchMethod },
+  });
+  return { ok: true, siteId: sid, machineId: mid, matchMethod };
 }
 
 export function listAreas(database = db) {
@@ -3031,16 +3374,16 @@ function readTestMockPurgeContext(orderId, database) {
     client.code AS client_code, client.storage_code AS client_storage_code
     FROM maintenance_orders order_record JOIN clients client ON client.id = order_record.client_id
     WHERE order_record.id = ?`).get(positiveId(orderId, 'orderId'));
-  if (!anchor) throw new HttpError(404, 'Test maintenance order was not found.');
+  if (!anchor) throw new HttpError(404, 'لم يتم العثور على أمر الصيانة التجريبي.');
   const anchorCard = database.prepare(`SELECT card.id, card.order_id, card.machine_id,
     card.before_photos_json, card.after_photos_json, machine.code AS machine_code,
     machine.name_ar AS machine_name_ar, machine.area AS machine_area
     FROM maintenance_cards card JOIN machines machine ON machine.id = card.machine_id
     WHERE card.order_id = ?`).all(anchor.id);
-  if (anchorCard.length !== 1) throw new HttpError(409, 'The test order is no longer a single-machine fixture.');
+  if (anchorCard.length !== 1) throw new HttpError(409, 'أمر التدريب لم يعد يقتصر على ماكينة واحدة فقط.');
   const card = anchorCard[0];
   if (!/^TEST-ATM-[A-Z0-9-]{1,64}$/iu.test(card.machine_code)) {
-    throw new HttpError(409, 'The test order contains a non-test machine.');
+    throw new HttpError(409, 'أمر التدريب يحتوي على ماكينة غير تجريبية؛ تم إيقاف الحذف.');
   }
   const linkedOrders = database.prepare(`SELECT DISTINCT order_record.id, order_record.order_code,
     order_record.client_id, order_record.notes, order_record.deleted_at,
@@ -3059,7 +3402,7 @@ function readTestMockPurgeContext(orderId, database) {
     if (order.client_code !== 'C-TEST' || !/^MN-TEST-/u.test(order.order_code)
       || order.notes !== 'Test order for mobile representative workflow'
       || cards.length !== 1 || cards[0].machine_id !== card.machine_id) {
-      throw new HttpError(409, 'The training machine is linked to non-test data.');
+      throw new HttpError(409, 'ماكينة التدريب مرتبطة ببيانات غير تجريبية؛ تم إيقاف الحذف.');
     }
     return { order, card: cards[0] };
   });
@@ -3085,7 +3428,7 @@ function readTestMockPurgeContext(orderId, database) {
     [`SELECT 1 FROM rep_visits WHERE order_id IN (${placeholders}) AND status = 'receiving' LIMIT 1`, orderIds],
   ];
   if (crossReferences.some(([sql, parameters]) => database.prepare(sql).get(...parameters))) {
-    throw new HttpError(409, 'The test machine has other references, an active upload, or financial history; permanent deletion was stopped.');
+    throw new HttpError(409, 'ماكينة التدريب مرتبطة بسجلات أخرى أو رفع جارٍ أو حركات مالية؛ تم إيقاف الحذف النهائي.');
   }
   return { order: anchor, card, contexts };
 }
@@ -3323,7 +3666,7 @@ export async function purgeTestMockMaintenanceMachine(machineId, actorId = null,
     JOIN maintenance_orders order_record ON order_record.id = card.order_id
     WHERE card.machine_id = ? AND order_record.order_code LIKE 'MN-TEST-%'
     ORDER BY order_record.deleted_at IS NULL DESC, order_record.id LIMIT 1`).get(id);
-  if (!linked) throw new HttpError(404, 'No training order is linked to this machine.');
+  if (!linked) throw new HttpError(404, 'لا يوجد أمر تدريب مرتبط بهذه الماكينة.');
   return purgeTestMockMaintenanceOrder(linked.order_id, actorId, database);
 }
 
@@ -5691,7 +6034,7 @@ export function archiveMaintenanceOrder(orderId, input, actorId = null, database
     const order = findMaintenanceOrder(id, database);
     if (order.status !== 'review') throw new HttpError(409, 'Only maintenance orders in review can be archived.');
     const pendingPhotos = database.prepare(`SELECT 1 FROM maintenance_cards card
-      WHERE card.order_id = ? AND card.deleted_at IS NULL AND card.status != 'excluded'
+      WHERE card.order_id = ? AND card.deleted_at IS NULL AND card.status != 'excluded' AND card.archived_at IS NULL
         AND (EXISTS (SELECT 1 FROM maintenance_card_photo_reviews review WHERE review.card_id = card.id AND review.status = 'pending')
           OR EXISTS (SELECT 1 FROM rep_visits visit LEFT JOIN rep_visit_reviews review ON review.visit_id = visit.id
             WHERE visit.card_id = card.id AND (visit.status = 'receiving' OR (visit.status = 'completed' AND review.status = 'pending'))))
@@ -5760,6 +6103,155 @@ export function archiveMaintenanceOrder(orderId, input, actorId = null, database
   }).immediate();
 
   return { order: getMaintenanceOrder(id, database), refundCents };
+}
+
+function cairoArchiveTimestamp(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const map = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const hour = map.hour === '24' ? '00' : map.hour;
+  return `${map.year}-${map.month}-${map.day} ${hour}:${map.minute}:${map.second}`;
+}
+
+export function archiveMaintenanceCard(orderId, cardId, actorId = null, database = db) {
+  const id = positiveId(orderId, 'orderId');
+  const targetCardId = positiveId(cardId, 'cardId');
+  const archivedAt = cairoArchiveTimestamp();
+
+  const archivedCard = database.transaction(() => {
+    const order = findMaintenanceOrder(id, database);
+    if (order.status === 'archived') {
+      throw new HttpError(409, 'أمر الصيانة مؤرشف بالفعل بالكامل.');
+    }
+    const card = database.prepare(`
+      SELECT card.*, machine.code AS machine_code, machine.name_ar AS machine_name_ar
+      FROM maintenance_cards card
+      JOIN machines machine ON machine.id = card.machine_id
+      WHERE card.id = ? AND card.order_id = ? AND card.deleted_at IS NULL
+    `).get(targetCardId, id);
+    if (!card) {
+      throw new HttpError(404, 'بطاقة الصيانة غير موجودة في هذا الأمر.');
+    }
+    if (card.archived_at) {
+      throw new HttpError(409, 'هذه البطاقة مؤرشفة بالفعل.');
+    }
+    if (card.status === 'excluded') {
+      throw new HttpError(409, 'لا يمكن أرشفة بطاقة مستبعدة.');
+    }
+    const pendingPhotos = database.prepare(`
+      SELECT 1 FROM maintenance_cards card
+      WHERE card.id = ?
+        AND (EXISTS (SELECT 1 FROM maintenance_card_photo_reviews review WHERE review.card_id = card.id AND review.status = 'pending')
+          OR EXISTS (SELECT 1 FROM rep_visits visit LEFT JOIN rep_visit_reviews review ON review.visit_id = visit.id
+            WHERE visit.card_id = card.id AND (visit.status = 'receiving' OR (visit.status = 'completed' AND review.status = 'pending'))))
+      LIMIT 1
+    `).get(targetCardId);
+    if (pendingPhotos) {
+      throw new HttpError(409, 'يجب إنهاء رفع الصور واعتماد الصور المعلقة لهذه البطاقة قبل أرشفتها.');
+    }
+
+    const oldValues = {
+      order_id: id,
+      machine_id: card.machine_id,
+      status: card.status,
+      archived_at: card.archived_at ?? null,
+      archived_by: card.archived_by ?? null,
+    };
+    database.prepare(`
+      UPDATE maintenance_cards
+      SET archived_at = ?, archived_by = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND order_id = ? AND deleted_at IS NULL
+    `).run(archivedAt, actorId, targetCardId, id);
+    database.prepare('DELETE FROM rep_machine_work_leases WHERE card_id = ?').run(targetCardId);
+    recordAudit({
+      database,
+      actorId,
+      action: 'archive_card',
+      entityType: 'maintenance_card',
+      entityId: targetCardId,
+      oldValues,
+      newValues: {
+        order_id: id,
+        machine_id: card.machine_id,
+        machine_code: card.machine_code,
+        status: card.status,
+        archived_at: archivedAt,
+        archived_by: actorId,
+      },
+    });
+    return {
+      id: targetCardId,
+      order_id: id,
+      machine_id: card.machine_id,
+      machine_code: card.machine_code,
+      machine_name_ar: card.machine_name_ar,
+      archived_at: archivedAt,
+      archived_by: actorId,
+    };
+  }).immediate();
+
+  return { card: archivedCard, order: getMaintenanceOrder(id, database) };
+}
+
+export function listArchivedMaintenanceCards(database = db) {
+  const rows = database.prepare(`
+    SELECT card.id, card.order_id, card.machine_id, card.status, card.notes,
+      card.before_photos_json, card.after_photos_json,
+      card.archived_at, card.archived_by, card.updated_at,
+      order_record.order_code, order_record.status AS order_status, order_record.area AS order_area,
+      client.id AS client_id, client.code AS client_code, client.name AS client_name,
+      machine.code AS machine_code, machine.name_ar AS machine_name_ar, machine.area AS machine_area,
+      archiver.full_name AS archived_by_name
+    FROM maintenance_cards card
+    JOIN maintenance_orders order_record ON order_record.id = card.order_id
+    JOIN clients client ON client.id = order_record.client_id
+    JOIN machines machine ON machine.id = card.machine_id
+    LEFT JOIN users archiver ON archiver.id = card.archived_by
+    WHERE card.archived_at IS NOT NULL
+      AND card.deleted_at IS NULL
+      AND order_record.deleted_at IS NULL
+      AND order_record.status != 'archived'
+    ORDER BY card.archived_at DESC, card.id DESC
+  `).all();
+
+  return rows.map((row) => {
+    const beforePhotos = parsePhotoJson(row.before_photos_json);
+    const afterPhotos = parsePhotoJson(row.after_photos_json);
+    return {
+      id: Number(row.id),
+      order_id: Number(row.order_id),
+      order_code: row.order_code,
+      order_status: row.order_status,
+      machine_id: Number(row.machine_id),
+      machine_code: row.machine_code,
+      machine_name_ar: row.machine_name_ar,
+      machine_area: row.machine_area || row.order_area,
+      client_id: Number(row.client_id),
+      client_code: row.client_code,
+      client_name: row.client_name,
+      status: row.status,
+      notes: row.notes,
+      archived_at: row.archived_at,
+      archived_by: row.archived_by ? Number(row.archived_by) : null,
+      archived_by_name: row.archived_by_name ?? null,
+      before_photo_urls: beforePhotos.map((storedPath) =>
+        `/api/maintenance/orders/${row.order_id}/cards/${row.id}/photos/before/${encodeURIComponent(storedPath.split('/').at(-1))}`),
+      after_photo_urls: afterPhotos.map((storedPath) =>
+        `/api/maintenance/orders/${row.order_id}/cards/${row.id}/photos/after/${encodeURIComponent(storedPath.split('/').at(-1))}`),
+      before_thumbnail_urls: beforePhotos.map((storedPath) =>
+        `/api/maintenance/orders/${row.order_id}/cards/${row.id}/photos/before/${encodeURIComponent(storedPath.split('/').at(-1))}/thumbnail`),
+      after_thumbnail_urls: afterPhotos.map((storedPath) =>
+        `/api/maintenance/orders/${row.order_id}/cards/${row.id}/photos/after/${encodeURIComponent(storedPath.split('/').at(-1))}/thumbnail`),
+    };
+  });
 }
 
 export function unarchiveMaintenanceOrder(orderId, actorId = null, database = db) {

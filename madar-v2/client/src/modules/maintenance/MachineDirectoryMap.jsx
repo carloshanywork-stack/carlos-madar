@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api } from '../../lib/api.js';
+import { errorMessage } from '../../lib/format.js';
 import Alert from '../../components/ui/Alert.jsx';
+import Button from '../../components/ui/Button.jsx';
+import Modal from '../../components/ui/Modal.jsx';
 import { listOfflineMapPacks } from '../rep/offline-store.js';
 import OfflineRouteMap from '../rep/OfflineRouteMap.jsx';
 import './machine-directory-map.css';
 
 const FALLBACK_BOUNDS = { west: 24.5, south: 21.5, east: 37.2, north: 31.8 };
+const EGYPT_CENTER = { latitude: 26.8206, longitude: 30.8025 };
 
 async function fetchLocalServerTile(pack, tile) {
   const endpoint = pack?.serverPackId
@@ -21,18 +27,37 @@ async function fetchLocalServerTile(pack, tile) {
 
 export default function MachineDirectoryMap({
   machines = [],
+  publicSites = [],
   counts = {},
+  governorateCoverage = [],
   locationStatus = 'all',
   selectedMachineId = null,
   onSelectMachine = null,
+  onRefreshMap = null,
 }) {
   const [packs, setPacks] = useState([]);
   const [packId, setPackId] = useState('');
   const [loading, setLoading] = useState(true);
+  const [showPublicSites, setShowPublicSites] = useState(true);
+  const [showCoveragePanel, setShowCoveragePanel] = useState(false);
+  const [showUnlocatedPanel, setShowUnlocatedPanel] = useState(false);
+  const [unlocatedSearch, setUnlocatedSearch] = useState('');
+
   const [selectedPoint, setSelectedPoint] = useState(null);
+  const [latestPhotos, setLatestPhotos] = useState(null);
+  const [photosLoading, setPhotosLoading] = useState(false);
   const [routeData, setRouteData] = useState(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeError, setRouteError] = useState(null);
+
+  // CIB directory import state
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFile, setImportFile] = useState(null);
+  const [importPreview, setImportPreview] = useState(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState('');
+  const [linkMachineId, setLinkMachineId] = useState('');
+  const [linkBusy, setLinkBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -84,6 +109,7 @@ export default function MachineDirectoryMap({
   }, []);
 
   const selectedPack = packs.find((pack) => pack.packId === packId);
+
   const mapMachines = useMemo(() => {
     const points = [];
     for (const machine of machines) {
@@ -120,95 +146,248 @@ export default function MachineDirectoryMap({
         });
       }
     }
+    if (showPublicSites) {
+      for (const site of publicSites) {
+        if (!Number.isFinite(site.latitude) || !Number.isFinite(site.longitude)) continue;
+        points.push({
+          id: `cib-site-${site.id}`,
+          siteId: site.id,
+          cardId: `cib-site-${site.id}`,
+          machineCode: site.external_id || `CIB-${site.id}`,
+          code: site.external_id || `CIB-${site.id}`,
+          arabicName: site.name_ar,
+          name_ar: site.name_ar,
+          regionName: site.governorate || '',
+          area: site.governorate || '',
+          address: site.address || '',
+          latitude: site.latitude,
+          longitude: site.longitude,
+          isPublicSite: true,
+          siteType: site.site_type,
+          source: site.source,
+          verifiedAt: site.verified_at,
+          linkedMachines: site.linkedMachines || [],
+        });
+      }
+    }
     return points;
-  }, [machines]);
+  }, [machines, publicSites, showPublicSites]);
 
-  // Synchronize selection if selectedMachineId is supplied from parent table
+  const unlocatedMachines = useMemo(() => {
+    const q = unlocatedSearch.trim().toLowerCase();
+    return machines.filter((m) => {
+      const missing = !m.is_location_locked || !Number.isFinite(m.latitude) || !Number.isFinite(m.longitude);
+      if (!missing) return false;
+      if (!q) return true;
+      return String(m.code ?? '').toLowerCase().includes(q)
+        || String(m.name_ar ?? '').toLowerCase().includes(q)
+        || String(m.area ?? '').toLowerCase().includes(q);
+    });
+  }, [machines, unlocatedSearch]);
+
   useEffect(() => {
     if (selectedMachineId) {
-      const match = mapMachines.find((m) => m.id === selectedMachineId && !m.isCorrectionPin);
+      const match = mapMachines.find((m) => !m.isPublicSite && m.id === selectedMachineId && !m.isCorrectionPin);
       if (match) setSelectedPoint(match);
     }
   }, [selectedMachineId, mapMachines]);
 
-  // Fetch actual recorded GPS route on machine selection
+  // Fetch latest maintenance photos on demand when a MADAR machine is selected
   useEffect(() => {
-    const targetMachineId = selectedPoint?.id;
-    if (!targetMachineId) {
-      setRouteData(null);
-      setRouteLoading(false);
-      setRouteError(null);
-      return;
+    if (!selectedPoint || selectedPoint.isPublicSite || selectedPoint.isCorrectionPin) {
+      setLatestPhotos(null);
+      setPhotosLoading(false);
+      return undefined;
     }
-
     const controller = new AbortController();
-    setRouteLoading(true);
-    setRouteError(null);
-
-    fetch(`/api/maintenance/machines/${targetMachineId}/route`, {
+    setPhotosLoading(true);
+    fetch(`/api/maintenance/machines/${selectedPoint.id}/latest-photos`, {
       credentials: 'include',
       signal: controller.signal,
     })
-      .then(async (response) => {
-        if (!response.ok) {
-          if (response.status === 404) return null;
-          const errData = await response.json().catch(() => ({}));
-          throw new Error(errData.error || `تعذر جلب مسار المندوب (${response.status})`);
-        }
-        return response.json();
-      })
-      .then((data) => {
-        setRouteData(data);
-      })
-      .catch((err) => {
-        if (controller.signal.aborted) return;
-        console.warn('Failed to fetch machine route:', err);
-        setRouteError(err.message || 'تعذر تحميل مسار المندوب');
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setRouteLoading(false);
-        }
-      });
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => setLatestPhotos(data))
+      .catch(() => { if (!controller.signal.aborted) setLatestPhotos(null); })
+      .finally(() => { if (!controller.signal.aborted) setPhotosLoading(false); });
+    return () => controller.abort();
+  }, [selectedPoint?.id, selectedPoint?.isPublicSite, selectedPoint?.isCorrectionPin]);
 
-    return () => {
-      controller.abort();
-    };
-  }, [selectedPoint?.id]);
+  async function loadOptionalRepRoute() {
+    if (!selectedPoint || selectedPoint.isPublicSite) return;
+    setRouteLoading(true);
+    setRouteError(null);
+    try {
+      const response = await fetch(`/api/maintenance/machines/${selectedPoint.id}/route`, { credentials: 'include' });
+      if (!response.ok) {
+        if (response.status === 404) { setRouteData(null); return; }
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || `تعذر جلب مسار المندوب (${response.status})`);
+      }
+      setRouteData(await response.json());
+    } catch (err) {
+      setRouteError(err.message || 'تعذر تحميل مسار المندوب');
+    } finally {
+      setRouteLoading(false);
+    }
+  }
 
   function handlePointSelect(point) {
     setSelectedPoint(point);
-    if (onSelectMachine) {
+    setRouteData(null);
+    setRouteError(null);
+    setLinkMachineId('');
+    if (onSelectMachine && !point?.isPublicSite) {
       onSelectMachine(point ? { id: point.id, code: point.code || point.machineCode } : null);
     }
   }
 
   function handleClearSelection() {
     setSelectedPoint(null);
+    setLatestPhotos(null);
     setRouteData(null);
     setRouteError(null);
-    if (onSelectMachine) {
-      onSelectMachine(null);
+    if (onSelectMachine) onSelectMachine(null);
+  }
+
+  async function handlePreviewCibImport(event) {
+    event.preventDefault();
+    if (!importFile) { setImportError('اختر ملف CSV أو Excel أولاً.'); return; }
+    setImportBusy(true);
+    setImportError('');
+    try {
+      const formData = new FormData();
+      formData.append('file', importFile);
+      formData.append('source', 'cib_official');
+      const res = await fetch('/api/maintenance/cib-sites/import-preview', {
+        method: 'POST',
+        credentials: 'include',
+        body: formData,
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || 'تعذر معاينة الملف.');
+      setImportPreview(body);
+    } catch (err) {
+      setImportError(err.message || 'تعذر قراءة الملف.');
+    } finally {
+      setImportBusy(false);
+    }
+  }
+
+  async function handleCommitCibImport() {
+    if (!importPreview?.preview?.length) return;
+    setImportBusy(true);
+    setImportError('');
+    try {
+      await api.post('/api/maintenance/cib-sites/import', {
+        source: importPreview.source || 'cib_official',
+        rows: importPreview.preview.filter((r) => r.valid),
+      });
+      setImportOpen(false);
+      setImportPreview(null);
+      setImportFile(null);
+      if (onRefreshMap) await onRefreshMap();
+    } catch (err) {
+      setImportError(errorMessage(err));
+    } finally {
+      setImportBusy(false);
+    }
+  }
+
+  async function handleLinkSiteToMachine() {
+    if (!selectedPoint?.siteId || !linkMachineId) return;
+    setLinkBusy(true);
+    try {
+      await api.post(`/api/maintenance/cib-sites/${selectedPoint.siteId}/link`, {
+        machineId: Number(linkMachineId),
+        matchMethod: 'manual',
+      });
+      setLinkMachineId('');
+      if (onRefreshMap) await onRefreshMap();
+    } catch (err) {
+      setRouteError(errorMessage(err));
+    } finally {
+      setLinkBusy(false);
     }
   }
 
   return (
     <section className="madar-panel madar-section madar-machine-map-section" aria-label="خريطة دليل الماكينات">
-      <div className="madar-machine-map-heading">
-        <div><strong>خريطة الماكينات</strong><small>تُعرض بلاطات MBTiles المحفوظة محلياً فقط؛ لا تُرسل المواقع إلى مزوّد خرائط.</small></div>
-        {selectedPack && <label className="madar-machine-map-pack">حزمة الخريطة
-          <select value={packId} onChange={(event) => setPackId(event.target.value)}>
-            {packs.map((pack) => <option key={pack.packId} value={pack.packId}>{pack.name}</option>)}
-          </select>
-        </label>}
+      <div className="madar-machine-map-heading" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <div>
+          <strong>خريطة الماكينات ومواقع CIB العامة</strong>
+          <small>تُعرض بلاطات الخرائط المحلية فقط؛ مصدر التحقق الرسمي: cibeg.com/arabic/Pages/branchesandatms.aspx</small>
+        </div>
+        <div className="madar-inline-wrap" style={{ gap: 8 }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.85rem' }}>
+            <input type="checkbox" checked={showPublicSites} onChange={(e) => setShowPublicSites(e.target.checked)} />
+            مواقع CIB العامة في مصر ({publicSites.length})
+          </label>
+          <Button size="small" variant="secondary" onClick={() => setShowCoveragePanel((v) => !v)}>
+            تغطية المحافظات ({governorateCoverage.length})
+          </Button>
+          <Button size="small" variant="secondary" onClick={() => setShowUnlocatedPanel((v) => !v)}>
+            ماكينات تحتاج إحداثيات ({unlocatedMachines.length})
+          </Button>
+          <Button size="small" variant="secondary" onClick={() => { setImportError(''); setImportPreview(null); setImportOpen(true); }}>
+            استيراد مواقع CIB (CSV/Excel)
+          </Button>
+          {selectedPack && (
+            <label className="madar-machine-map-pack">حزمة الخريطة
+              <select value={packId} onChange={(event) => setPackId(event.target.value)}>
+                {packs.map((pack) => <option key={pack.packId} value={pack.packId}>{pack.name}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
       </div>
+
+      {showCoveragePanel && governorateCoverage.length > 0 && (
+        <div className="madar-table-wrap" style={{ marginBottom: 12, maxHeight: 220, overflowY: 'auto' }}>
+          <table className="madar-table">
+            <thead><tr><th>المحافظة / المنطقة</th><th>إجمالي الماكينات</th><th>موقع مثبت</th><th>تحتاج إحداثيات</th><th>مواقع CIB العامة</th></tr></thead>
+            <tbody>{governorateCoverage.map((row) => (
+              <tr key={row.governorate}>
+                <td><strong>{row.governorate}</strong></td>
+                <td>{row.total}</td>
+                <td>{row.located}</td>
+                <td>{row.unlocated}</td>
+                <td>{row.publicSitesCount}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+
+      {showUnlocatedPanel && (
+        <div style={{ marginBottom: 12, padding: 10, border: '1px solid var(--madar-border)', borderRadius: 8 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <strong>ماكينات تحتاج إحداثيات ({unlocatedMachines.length})</strong>
+            <input
+              type="search"
+              value={unlocatedSearch}
+              onChange={(e) => setUnlocatedSearch(e.target.value)}
+              placeholder="بحث بالكود أو الاسم أو المنطقة..."
+              style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--madar-border)', minWidth: 220 }}
+            />
+          </div>
+          <div style={{ maxHeight: 180, overflowY: 'auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 6 }}>
+            {unlocatedMachines.slice(0, 60).map((m) => (
+              <div key={m.id} style={{ fontSize: '0.82rem', padding: '4px 8px', background: 'var(--madar-surface-alt)', borderRadius: 6 }}>
+                <span className="madar-code">{m.code}</span> · {m.name_ar} <small>({m.area})</small>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {loading ? <p className="madar-muted">جارٍ فحص حزم الخرائط المحلية…</p> : selectedPack ? <>
         <div className="madar-machine-map-legend">
-          <span><i className="machine-pin" />موقع الماكينة</span>
-          <span><i className="correction-pin" />موقع وارد في بلاغ تصحيح</span>
-          <small>الإجمالي {counts.total ?? machines.length} · مواقع مثبتة {counts.located ?? '—'} · غير مثبتة {counts.unlocated ?? '—'} · بلاغات معلقة {counts.pending_correction ?? '—'} · نقاط بهذه التصفية {mapMachines.length}{locationStatus !== 'all' ? ` (${locationStatus})` : ''}</small>
+          <span><i className="machine-pin" style={{ background: '#168267' }} />ماكينات مدار ({counts.located ?? '—'} مثبت)</span>
+          <span><i className="machine-pin" style={{ background: '#d97706' }} />مواقع CIB العامة ({publicSites.length})</span>
+          <span><i className="correction-pin" />بلاغ تصحيح ({counts.pending_correction ?? 0})</span>
+          <small>الإجمالي {counts.total ?? machines.length} · تحتاج إحداثيات {counts.unlocated ?? '—'}{locationStatus !== 'all' ? ` (${locationStatus})` : ''}</small>
         </div>
-        {!mapMachines.length && <p className="madar-machine-map-unlocated">لا توجد نقاط بإحداثيات في هذه التصفية؛ الماكينات غير المحددة ستظهر بعد تسجيل GPS، بينما تظل متاحة في جدول الدليل.</p>}
+        {!mapMachines.length && <p className="madar-machine-map-unlocated">لا توجد نقاط بإحداثيات في هذه التصفية.</p>}
         <OfflineRouteMap
           pack={selectedPack}
           machines={mapMachines}
@@ -216,10 +395,55 @@ export default function MachineDirectoryMap({
           routeData={routeData}
           routeLoading={routeLoading}
           gps={null}
+          enableClustering
+          initialCenter={EGYPT_CENTER}
+          initialZoom={6}
           onMachineSelect={handlePointSelect}
           tileLoader={selectedPack.serverSource ? fetchLocalServerTile : undefined}
         />
-        {selectedPoint && (
+
+        {selectedPoint && selectedPoint.isPublicSite && (
+          <div className="madar-machine-map-route-panel" role="status">
+            <div className="madar-machine-map-route-header">
+              <div className="madar-machine-map-route-title">
+                <span className="madar-pin-badge unverified">{selectedPoint.siteType === 'branch' ? 'فرع CIB + ATM' : 'ATM CIB مستقلة'}</span>
+                <strong><span dir="ltr">{selectedPoint.machineCode}</span> — {selectedPoint.arabicName}</strong>
+                <small>({selectedPoint.area || 'غير محدد'})</small>
+              </div>
+              <button type="button" className="madar-machine-map-reset-btn" onClick={handleClearSelection}>إلغاء التحديد ✕</button>
+            </div>
+            <div className="madar-machine-map-route-coords">
+              <span>العنوان: {selectedPoint.address || 'غير متاح'}</span> ·{' '}
+              <span>الإحداثيات: <code>{Number(selectedPoint.latitude).toFixed(6)}, {Number(selectedPoint.longitude).toFixed(6)}</code></span> ·{' '}
+              <span>المصدر: {selectedPoint.source} · تاريخ التحقق: {selectedPoint.verifiedAt || '—'}</span>
+            </div>
+            <div style={{ marginTop: 8 }}>
+              <strong>ماكينات مدار المرتبطة ({selectedPoint.linkedMachines?.length ?? 0}):</strong>
+              {selectedPoint.linkedMachines?.length ? (
+                <ul style={{ margin: '4px 0', paddingInlineStart: 18, fontSize: '0.85rem' }}>
+                  {selectedPoint.linkedMachines.map((lm) => (
+                    <li key={lm.machineId}>
+                      <span className="madar-code">{lm.machineCode}</span> — {lm.machineName} ({lm.matchMethod})
+                      {lm.distanceMeters !== null && ` · فرق الإحداثيات عن الدليل: ${lm.distanceMeters} متر`}
+                      {lm.isLocationLocked && ' · موقع مدار المثبت محفوظ'}
+                    </li>
+                  ))}
+                </ul>
+              ) : <span className="madar-muted" style={{ marginInlineStart: 6 }}>غير مربوط بماكينة مدار بعد.</span>}
+              <div className="madar-inline-wrap" style={{ gap: 8, marginTop: 8 }}>
+                <select value={linkMachineId} onChange={(e) => setLinkMachineId(e.target.value)} style={{ maxWidth: 280 }}>
+                  <option value="">-- اختر ماكينة مدار للربط --</option>
+                  {machines.map((m) => <option key={m.id} value={m.id}>{m.code} - {m.name_ar}</option>)}
+                </select>
+                <Button size="small" disabled={!linkMachineId || linkBusy} onClick={handleLinkSiteToMachine}>
+                  {linkBusy ? 'جارٍ الربط...' : 'ربط بماكينة مدار'}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {selectedPoint && !selectedPoint.isPublicSite && (
           <div className="madar-machine-map-route-panel" role="status">
             <div className="madar-machine-map-route-header">
               <div className="madar-machine-map-route-title">
@@ -229,78 +453,109 @@ export default function MachineDirectoryMap({
                 <strong><span dir="ltr">{selectedPoint.machineCode}</span> — {selectedPoint.arabicName}</strong>
                 <small>({selectedPoint.regionName || selectedPoint.area})</small>
               </div>
-              <button
-                type="button"
-                className="madar-machine-map-reset-btn"
-                onClick={handleClearSelection}
-                title="إلغاء التحديد وتوسيع الخريطة"
-              >
-                إلغاء التحديد ✕
-              </button>
+              <div className="madar-inline-wrap" style={{ gap: 6 }}>
+                <a
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${selectedPoint.latitude},${selectedPoint.longitude}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="madar-button madar-button-secondary madar-button-small"
+                >
+                  فتح الاتجاهات ↗
+                </a>
+                <Button size="small" variant="secondary" disabled={routeLoading} onClick={loadOptionalRepRoute}>
+                  {routeLoading ? 'جارٍ الجلب...' : 'استرجاع مسار المندوب'}
+                </Button>
+                <button type="button" className="madar-machine-map-reset-btn" onClick={handleClearSelection}>إلغاء التحديد ✕</button>
+              </div>
             </div>
 
             <div className="madar-machine-map-route-coords">
+              <span>العنوان / المنطقة: {selectedPoint.area_name || selectedPoint.area || '—'}</span> ·{' '}
               <span>الإحداثيات: <code>{Number(selectedPoint.latitude).toFixed(6)}, {Number(selectedPoint.longitude).toFixed(6)}</code></span>
-              {selectedPoint.isCorrectionPin && (
-                <span className="madar-muted"> — الإحداثيات دليل للمراجعة فقط، ولم تغيّر موقع سجل الماكينة.</span>
+            </div>
+
+            <div style={{ marginTop: 10 }}>
+              <strong>صور أحدث بطاقة صيانة:</strong>
+              {photosLoading ? (
+                <small className="madar-muted" style={{ marginInlineStart: 8 }}>جارٍ تحميل الصور المصغرة…</small>
+              ) : latestPhotos?.hasPhotos ? (
+                <div style={{ marginTop: 6 }}>
+                  <div style={{ fontSize: '0.82rem', marginBottom: 6 }}>
+                    أمر الصيانة: <Link className="madar-table-link madar-code" to={`/maintenance/${latestPhotos.orderId}`}>{latestPhotos.orderCode}</Link>{' '}
+                    · التاريخ: {latestPhotos.capturedAt ? new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeZone: 'Africa/Cairo' }).format(new Date(latestPhotos.capturedAt)) : '—'}
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    {latestPhotos.beforeThumbnailUrls.map((thumb, idx) => (
+                      <a key={`b-${idx}`} href={latestPhotos.beforePhotoUrls[idx]} target="_blank" rel="noreferrer" title="قبل الصيانة">
+                        <img src={thumb} alt={`قبل ${idx + 1}`} style={{ width: 68, height: 68, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--madar-border)' }} />
+                      </a>
+                    ))}
+                    {latestPhotos.afterThumbnailUrls.map((thumb, idx) => (
+                      <a key={`a-${idx}`} href={latestPhotos.afterPhotoUrls[idx]} target="_blank" rel="noreferrer" title="بعد الصيانة">
+                        <img src={thumb} alt={`بعد ${idx + 1}`} style={{ width: 68, height: 68, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--madar-border)' }} />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <small className="madar-muted" style={{ marginInlineStart: 8 }}>لا توجد صور صيانة مسجلة لهذه الماكينة حتى الآن.</small>
               )}
             </div>
 
-            {routeLoading && (
-              <div className="madar-machine-route-loading">
-                <span className="madar-spinner-icon" /> جارٍ استرجاع مسار تتبع المندوب المسجل ميدانياً…
-              </div>
-            )}
-
-            {routeError && (
-              <div className="madar-machine-route-error">
-                <small>{routeError}</small>
-              </div>
-            )}
-
+            {routeError && <div className="madar-machine-route-error"><small>{routeError}</small></div>}
             {!routeLoading && routeData?.summary?.hasRoute && (
-              <div className="madar-machine-route-summary">
-                <div className="madar-machine-route-summary-badge">
-                  <i className="route-line-icon" /> المسار الميداني المسجل
-                </div>
+              <div className="madar-machine-route-summary" style={{ marginTop: 8 }}>
                 <div className="madar-machine-route-stats">
                   <div><strong>المندوب:</strong> {routeData.visit?.representative_name || routeData.route?.rep_name || 'مندوب الصيانة'}</div>
-                  {routeData.visit?.captured_at && (
-                    <div><strong>توقيت الزيارة:</strong> {new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Cairo' }).format(new Date(routeData.visit.captured_at))}</div>
-                  )}
-                  {routeData.visit?.order_code && (
-                    <div><strong>أمر الصيانة:</strong> {routeData.visit.order_code}</div>
-                  )}
                   <div><strong>إجمالي المسافة:</strong> {routeData.summary.totalDistanceKm} كم</div>
-                  <div><strong>متوسط السرعة:</strong> {routeData.summary.averageSpeedKmh} كم/س</div>
-                  <div><strong>نقاط الـ GPS:</strong> {routeData.summary.pointCount} نقطة مسجلة</div>
-                  <div><strong>القطاعات:</strong> {routeData.summary.segmentCount}</div>
-                  {routeData.visit?.geofence_verified !== undefined && (
-                    <div>
-                      <strong>التحقق الجغرافي:</strong>{' '}
-                      <span className={routeData.visit.geofence_verified ? 'text-success' : 'text-warning'}>
-                        {routeData.visit.geofence_verified ? 'تم التحقق داخل 50م' : 'وصول غير مؤكد'}
-                      </span>
-                    </div>
-                  )}
+                  <div><strong>نقاط الـ GPS:</strong> {routeData.summary.pointCount}</div>
                 </div>
-              </div>
-            )}
-
-            {!routeLoading && !routeError && !routeData?.summary?.hasRoute && (
-              <div className="madar-machine-route-empty">
-                <small>
-                  {selectedPoint.latest_visit
-                    ? `آخر زيارة مسجلة: ${new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Cairo' }).format(new Date(selectedPoint.latest_visit.captured_at))} (${selectedPoint.latest_visit.order_code}) — ولكن لم تُحفظ نقاط تتبع GPS لهذه الزيارة.`
-                    : 'لا تتوفر زيارة ميدانية بنقاط تتبع GPS مسجلة لهذه الماكينة حتى الآن. الموقع الجغرافي محدد في الدليل وسيرسم المسار فور إتمام الزيارة.'}
-                </small>
               </div>
             )}
           </div>
         )}
       </> : <Alert tone="info">
-        لا توجد حزمة MBTiles محلية جاهزة على هذا الجهاز. نزّل حزمة عبر لوحة خرائط المندوب أو أضف ملف الخريطة المحلي أولاً؛ سيظل دليل الماكينات والفلاتر متاحاً دون الخريطة.
+        لا توجد حزمة MBTiles محلية جاهزة على هذا الجهاز؛ سيظل دليل الماكينات والفلاتر متاحاً دون الخريطة.
       </Alert>}
+
+      <Modal open={importOpen} onClose={() => setImportOpen(false)} title="استيراد مواقع CIB العامة في مصر (CSV / Excel)">
+        <div className="madar-stack">
+          {importError && <Alert tone="error">{importError}</Alert>}
+          <p style={{ fontSize: '0.85rem', color: 'var(--madar-muted)' }}>
+            المصدر الرسمي للتحقق: <code>https://www.cibeg.com/arabic/Pages/branchesandatms.aspx</code>. لن تُعدَّل إحداثيات ماكينات مدار المثبتة عند الاستيراد.
+          </p>
+          <form onSubmit={handlePreviewCibImport} className="madar-inline-wrap" style={{ gap: 8 }}>
+            <input type="file" accept=".csv,.xlsx,.xls" onChange={(e) => setImportFile(e.target.files?.[0] ?? null)} />
+            <Button type="submit" disabled={importBusy}>{importBusy ? 'جارٍ الفحص...' : 'معاينة قبل الحفظ'}</Button>
+          </form>
+          {importPreview && (
+            <div className="madar-stack">
+              <div style={{ fontSize: '0.85rem' }}>
+                إجمالي الصفوف: <strong>{importPreview.totalRows}</strong> · صالحة: <strong>{importPreview.validRows}</strong> · تطابق مؤكد بالكود: <strong>{importPreview.confirmedCount}</strong> · مقترحة بالقرب والاسم: <strong>{importPreview.suggestedCount}</strong>
+              </div>
+              <div className="madar-table-wrap" style={{ maxHeight: 220, overflowY: 'auto' }}>
+                <table className="madar-table">
+                  <thead><tr><th>الاسم</th><th>النوع</th><th>المحافظة</th><th>التطابق</th></tr></thead>
+                  <tbody>{importPreview.preview.slice(0, 50).map((row) => (
+                    <tr key={row.rowNumber}>
+                      <td>{row.nameAr || '—'}</td>
+                      <td>{row.siteType}</td>
+                      <td>{row.governorate || '—'}</td>
+                      <td>{row.matchStatus === 'confirmed_id' ? `مؤكد: ${row.autoLinkedMachine?.code}` : row.matchStatus === 'suggested' ? `مقترح: ${row.suggestedMatches[0]?.code}` : row.matchStatus}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <Button variant="secondary" onClick={() => setImportPreview(null)}>إلغاء المعاينة</Button>
+                <Button variant="primary" disabled={importBusy || !importPreview.validRows} onClick={handleCommitCibImport}>
+                  تأكيد وحفظ المواقع ({importPreview.validRows})
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </Modal>
     </section>
   );
 }

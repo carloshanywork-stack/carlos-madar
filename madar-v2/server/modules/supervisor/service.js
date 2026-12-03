@@ -252,29 +252,25 @@ function detectStopsFromPoints(points) {
   return stops;
 }
 
-export function getSupervisorRepRoute(repIdInput, dateInput, database = defaultDatabase) {
-  const repId = positiveId(Number(repIdInput), 'repId');
-  const day = dateInput ?? dayRange(undefined, database).day;
+function buildRepDayRoute(repId, day, database) {
   const { start, end } = dayRange(day, database);
-  const rep = database.prepare(`SELECT id, username, full_name FROM users
-    WHERE id = ? AND role = 'rep' AND deleted_at IS NULL`).get(repId);
-  if (!rep) throw new HttpError(404, 'Representative was not found.');
-
   const points = database.prepare(`SELECT id, latitude, longitude, accuracy, speed, recorded_at,
       is_stop, stop_duration_minutes, stop_name, stop_arrived_at, stop_departed_at
     FROM rep_tracking_breadcrumbs
-    WHERE user_id = ? AND work_date = ?
+    WHERE user_id = ?
       AND datetime(recorded_at) >= datetime(?) AND datetime(recorded_at) < datetime(?)
       AND (accuracy IS NULL OR accuracy <= 15)
-    ORDER BY datetime(recorded_at), id`).all(repId, day, start, end);
+    ORDER BY datetime(recorded_at), id`).all(repId, start, end);
   const stopRows = database.prepare(`SELECT stop_arrived_at AS arrived_at,
       stop_departed_at AS departed_at, MAX(stop_duration_minutes) AS duration_minutes,
       stop_name, AVG(latitude) AS latitude, AVG(longitude) AS longitude
     FROM rep_tracking_breadcrumbs
-    WHERE user_id = ? AND work_date = ? AND is_stop = 1 AND stop_arrived_at IS NOT NULL
+    WHERE user_id = ?
+      AND datetime(recorded_at) >= datetime(?) AND datetime(recorded_at) < datetime(?)
+      AND is_stop = 1 AND stop_arrived_at IS NOT NULL
       AND (accuracy IS NULL OR accuracy <= 15)
     GROUP BY stop_arrived_at, stop_departed_at, stop_name
-    ORDER BY datetime(stop_arrived_at)`).all(repId, day);
+    ORDER BY datetime(stop_arrived_at)`).all(repId, start, end);
   const visitedRows = database.prepare(`SELECT visit.visit_uuid, visit.machine_code, machine.name_ar AS machine_name,
       visit.region_name, visit.captured_at, review.status AS review_status,
       visit.location_json, machine.latitude AS machine_latitude, machine.longitude AS machine_longitude
@@ -304,8 +300,6 @@ export function getSupervisorRepRoute(repIdInput, dateInput, database = defaultD
   });
 
   return {
-    success: true,
-    representative: { id: Number(rep.id), username: rep.username, fullName: rep.full_name },
     date: day,
     polyline: points.map((point) => ({
       latitude: Number(point.latitude),
@@ -331,6 +325,60 @@ export function getSupervisorRepRoute(repIdInput, dateInput, database = defaultD
         name,
       };
     }),
+  };
+}
+
+export function getSupervisorRepRoute(repIdInput, dateInput, database = defaultDatabase) {
+  const repId = positiveId(Number(repIdInput), 'repId');
+  const day = dateInput ?? dayRange(undefined, database).day;
+  const rep = database.prepare(`SELECT id, username, full_name FROM users
+    WHERE id = ? AND role = 'rep' AND deleted_at IS NULL`).get(repId);
+  if (!rep) throw new HttpError(404, 'Representative was not found.');
+
+  const dayRoute = buildRepDayRoute(repId, day, database);
+  return {
+    success: true,
+    representative: { id: Number(rep.id), username: rep.username, fullName: rep.full_name },
+    ...dayRoute,
+  };
+}
+
+function enumerateDateRange(fromDay, toDay) {
+  const startMs = Date.parse(`${fromDay}T00:00:00.000Z`);
+  const endMs = Date.parse(`${toDay}T00:00:00.000Z`);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) {
+    throw new HttpError(400, 'تاريخ البداية يجب أن يكون قبل أو مساويًا لتاريخ النهاية.');
+  }
+  const dayCount = Math.floor((endMs - startMs) / 86_400_000) + 1;
+  if (dayCount > 31) {
+    throw new HttpError(400, 'الحد الأقصى لنطاق المسار هو 31 يومًا.');
+  }
+  const dates = [];
+  for (let i = 0; i < dayCount; i += 1) {
+    dates.push(new Date(startMs + i * 86_400_000).toISOString().slice(0, 10));
+  }
+  return dates;
+}
+
+export function getSupervisorRepRouteRange(repIdInput, { from, to } = {}, database = defaultDatabase) {
+  const repId = positiveId(Number(repIdInput), 'repId');
+  const today = dayRange(undefined, database).day;
+  const fromDay = from ?? to ?? today;
+  const toDay = to ?? from ?? today;
+  dayRange(fromDay, database);
+  dayRange(toDay, database);
+  const dates = enumerateDateRange(fromDay, toDay);
+  const rep = database.prepare(`SELECT id, username, full_name FROM users
+    WHERE id = ? AND role = 'rep' AND deleted_at IS NULL`).get(repId);
+  if (!rep) throw new HttpError(404, 'Representative was not found.');
+
+  const days = dates.map((day) => buildRepDayRoute(repId, day, database));
+  return {
+    success: true,
+    representative: { id: Number(rep.id), username: rep.username, fullName: rep.full_name },
+    from: fromDay,
+    to: toDay,
+    days,
   };
 }
 

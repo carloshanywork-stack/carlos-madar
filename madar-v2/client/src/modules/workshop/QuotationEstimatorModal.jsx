@@ -1,16 +1,35 @@
-import { useState, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../lib/api.js';
 import { egpToCents, errorMessage, formatMoney } from '../../lib/format.js';
+import { useApi } from '../../lib/useApi.js';
 import Button from '../../components/ui/Button.jsx';
 import Modal from '../../components/ui/Modal.jsx';
 import { Input, Select } from '../../components/ui/Field.jsx';
 
 export default function QuotationEstimatorModal({ open, onClose, onCreated, clients = [], cutPlan = null, onClearCutPlan, canViewFinance = false }) {
-  const [productType, setProductType] = useState('channel_letters');
+  const { data: materialsData } = useApi('/api/warehouse/materials', { enabled: open });
+  const catalogMaterials = materialsData?.materials ?? materialsData ?? [];
+
+  const [productType, setProductType] = useState('dimension_pricing');
   const [clientId, setClientId] = useState('');
   const [title, setTitle] = useState('');
-  const [targetMargin, setTargetMargin] = useState('25');
+  const [pricingMode, setPricingMode] = useState('markup'); // 'cost_only' | 'markup' | 'margin' | 'manual'
+  const [ratePercent, setRatePercent] = useState('25');
+  const [manualPriceEgp, setManualPriceEgp] = useState('');
   const [taxRateBps, setTaxRateBps] = useState('0');
+
+  // Dimension pricing specs (mm + piece count + multi-material + separated costs)
+  const [widthMm, setWidthMm] = useState('1000');
+  const [heightMm, setHeightMm] = useState('500');
+  const [pieceCount, setPieceCount] = useState('1');
+  const [selectedMaterials, setSelectedMaterials] = useState([{ materialId: '', quantityOverride: '' }]);
+  const [finishingCostEgp, setFinishingCostEgp] = useState('');
+  const [laborHours, setLaborHours] = useState('0');
+  const [laborHourlyRateEgp, setLaborHourlyRateEgp] = useState('100');
+  const [machineCostEgp, setMachineCostEgp] = useState('0');
+  const [transportCostEgp, setTransportCostEgp] = useState('0');
+  const [installCostEgp, setInstallCostEgp] = useState('0');
+  const [overheadCostEgp, setOverheadCostEgp] = useState('0');
 
   // Lettering specs
   const [letterHeightCm, setLetterHeightCm] = useState('40');
@@ -29,85 +48,102 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
   const [claddingWidth, setCladdingWidth] = useState('6');
   const [claddingHeight, setCladdingHeight] = useState('3');
 
+  const [preview, setPreview] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const previewSeqRef = useRef(0);
 
-  // Live Estimate Calculation
-  const calculation = useMemo(() => {
-    const marginRatio = Math.min(0.95, Math.max(0, (Number(targetMargin) || 25) / 100));
+  const buildPayload = useCallback((overridePricingMode = null) => {
+    const mode = overridePricingMode || pricingMode;
+    const numericRate = Math.max(0, Number(ratePercent === '' ? 0 : ratePercent) || 0) / 100;
 
-    let matCost = 0;
-    let machCost = 0;
-    let laborCost = 0;
-    let transCost = 400;
-    let installCost = 500;
-    let overheadCost = 300;
-
-    if (productType === 'channel_letters') {
-      const h = Number(letterHeightCm) || 40;
-      const n = Number(letterCount) || 1;
-      const faceArea = n * 0.65 * Math.pow(h / 100, 2);
-      const perimeter = n * (3.5 * h) / 100;
-      const sheets = Math.max(1, Math.ceil(faceArea / (2.977 * 0.70)));
-      const modules = Math.max(n * 8, Math.ceil((perimeter * 100) / 6));
-
-      const acrylicTotal = sheets * (Number(acrylicSheetCost) || 1250);
-      const forexTotal = sheets * (Number(forexSheetCost) || 450);
-      const ledTotal = modules * (Number(ledModuleCost) || 12);
-      const suppliesTotal = Math.max(1, Math.ceil((modules * 1.5) / 300)) * 400;
-      const returnsTotal = Math.round(perimeter * 35);
-      const adhesives = n * 20;
-
-      matCost = acrylicTotal + forexTotal + ledTotal + suppliesTotal + returnsTotal + adhesives;
-      machCost = Math.max(1, Math.round(((perimeter * 0.08) + 0.5) * 10) / 10) * 200;
-      laborCost = Math.max(2, Math.round(((n * 1.5) + (modules * 0.02)) * 10) / 10) * 100;
-      installCost = n * 50;
+    let specifications = {};
+    if (productType === 'dimension_pricing') {
+      specifications = {
+        widthMm: widthMm === '' ? 0 : Number(widthMm),
+        heightMm: heightMm === '' ? 0 : Number(heightMm),
+        pieceCount: pieceCount === '' ? 1 : Number(pieceCount),
+        materials: selectedMaterials
+          .filter((item) => item.materialId)
+          .map((item) => ({
+            materialId: Number(item.materialId),
+            ...(item.quantityOverride !== '' ? { quantityOverride: Number(item.quantityOverride) } : {}),
+          })),
+        finishingCostCents: finishingCostEgp === '' ? 0 : egpToCents(finishingCostEgp),
+        laborHours: laborHours === '' ? 0 : Number(laborHours),
+        laborHourlyRateCents: laborHourlyRateEgp === '' ? 0 : egpToCents(laborHourlyRateEgp),
+        machineCostCents: machineCostEgp === '' ? 0 : egpToCents(machineCostEgp),
+        transportCostCents: transportCostEgp === '' ? 0 : egpToCents(transportCostEgp),
+        installCostCents: installCostEgp === '' ? 0 : egpToCents(installCostEgp),
+        overheadCostCents: overheadCostEgp === '' ? 0 : egpToCents(overheadCostEgp),
+      };
+    } else if (productType === 'channel_letters') {
+      specifications = {
+        letterHeightCm: Number(letterHeightCm),
+        letterCount: Number(letterCount),
+        depthCm: Number(depthCm),
+        acrylicSheetCostCents: egpToCents(acrylicSheetCost || 0),
+        forexSheetCostCents: egpToCents(forexSheetCost || 0),
+        ledModuleCostCents: egpToCents(ledModuleCost || 0),
+      };
     } else if (productType === 'banner_flex') {
-      const w = Number(bannerWidth) || 4;
-      const h = Number(bannerHeight) || 2;
-      const q = Number(bannerQty) || 1;
-      const area = w * h * q;
-      const perimeter = 2 * (w + h) * q;
-
-      matCost = (area * 150) + (perimeter * 80) + (perimeter * 10);
-      machCost = Math.max(0.5, Math.round(area / 10)) * 250;
-      laborCost = Math.max(1, Math.round(perimeter * 0.2)) * 100;
-      transCost = 300;
-      installCost = 400;
-      overheadCost = 200;
-    } else if (productType === 'cladding_facade') {
-      const w = Number(claddingWidth) || 6;
-      const h = Number(claddingHeight) || 3;
-      const area = w * h;
-
-      matCost = (area * 1.15 * 850) + (area * 350) + (area * 100);
-      machCost = Math.max(2, Math.round(area / 4)) * 200;
-      laborCost = Math.max(8, Math.round(area * 1.2)) * 120;
-      transCost = 600;
-      installCost = 1200;
-      overheadCost = 500;
+      specifications = {
+        widthM: Number(bannerWidth),
+        heightM: Number(bannerHeight),
+        quantity: Number(bannerQty),
+      };
+    } else {
+      specifications = {
+        widthM: Number(claddingWidth),
+        heightM: Number(claddingHeight),
+      };
     }
 
-    const totalCost = matCost + machCost + laborCost + transCost + installCost + overheadCost;
-    const netSale = totalCost > 0 ? Math.round(totalCost / (1 - marginRatio)) : 0;
-    const profit = netSale - totalCost;
-    const marginPct = netSale > 0 ? Math.round((profit / netSale) * 1000) / 10 : 0;
-    const markupPct = totalCost > 0 ? Math.round((profit / totalCost) * 1000) / 10 : 0;
-
     return {
-      matCost,
-      machCost,
-      laborCost,
-      transCost,
-      installCost,
-      overheadCost,
-      totalCost,
-      netSale,
-      profit,
-      marginPct,
-      markupPct,
+      productType,
+      specifications,
+      pricingMode: mode,
+      targetMargin: mode === 'cost_only' ? 0 : numericRate,
+      salesTaxRateBps: Number(taxRateBps) || 0,
+      ...(mode === 'manual' && manualPriceEgp !== '' ? { manualNetSalePriceCents: egpToCents(manualPriceEgp) } : {}),
+      ...(cutPlan ? { cutPlan } : {}),
     };
-  }, [productType, letterHeightCm, letterCount, depthCm, acrylicSheetCost, forexSheetCost, ledModuleCost, bannerWidth, bannerHeight, bannerQty, claddingWidth, claddingHeight, targetMargin]);
+  }, [
+    acrylicSheetCost, bannerHeight, bannerQty, bannerWidth, claddingHeight, claddingWidth,
+    cutPlan, depthCm, finishingCostEgp, forexSheetCost, heightMm, installCostEgp,
+    laborHourlyRateEgp, laborHours, ledModuleCost, letterCount, letterHeightCm,
+    machineCostEgp, manualPriceEgp, overheadCostEgp, pieceCount, pricingMode,
+    productType, ratePercent, selectedMaterials, taxRateBps, transportCostEgp, widthMm,
+  ]);
+
+  const runServerPreview = useCallback(async (overrideMode = null) => {
+    const seq = ++previewSeqRef.current;
+    setPreviewLoading(true);
+    setError('');
+    try {
+      const payload = buildPayload(overrideMode);
+      const result = await api.post('/api/workshop/quotations/estimate-preview', payload);
+      if (seq === previewSeqRef.current) setPreview(result);
+    } catch (caught) {
+      if (seq === previewSeqRef.current) setError(errorMessage(caught));
+    } finally {
+      if (seq === previewSeqRef.current) setPreviewLoading(false);
+    }
+  }, [buildPayload]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const timer = window.setTimeout(() => {
+      void runServerPreview();
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [open, runServerPreview]);
+
+  const usedMaterialIds = useMemo(
+    () => new Set(selectedMaterials.map((item) => String(item.materialId)).filter(Boolean)),
+    [selectedMaterials],
+  );
 
   async function handleSaveQuotation(event) {
     event.preventDefault();
@@ -115,35 +151,13 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
     if (!title.trim()) { setError('اكتب عنواناً أو وصفاً مختصراً لعرض السعر.'); return; }
     setSaving(true);
     setError('');
-
     try {
-      const specs = productType === 'channel_letters' ? {
-        letterHeightCm: Number(letterHeightCm),
-        letterCount: Number(letterCount),
-        depthCm: Number(depthCm),
-        acrylicSheetCostCents: egpToCents(acrylicSheetCost),
-        forexSheetCostCents: egpToCents(forexSheetCost),
-        ledModuleCostCents: egpToCents(ledModuleCost),
-      } : productType === 'banner_flex' ? {
-        widthM: Number(bannerWidth),
-        heightM: Number(bannerHeight),
-        quantity: Number(bannerQty),
-      } : {
-        widthM: Number(claddingWidth),
-        heightM: Number(claddingHeight),
-      };
-
+      const payload = buildPayload();
       const created = await api.post('/api/workshop/quotations', {
         clientId: Number(clientId),
         title: title.trim(),
-        productType,
-        specifications: specs,
-        targetMargin: (Number(targetMargin) || 25) / 100,
-        salesTaxRateBps: Number(taxRateBps) || 0,
-        manualNetSalePriceCents: egpToCents(calculation.netSale),
-        ...(cutPlan ? { cutPlan } : {}),
+        ...payload,
       });
-
       if (onCreated) onCreated(created);
       onClose();
     } catch (caught) {
@@ -161,8 +175,7 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
         {cutPlan && (
           <div className="madar-alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
             <span>
-              خطة قص مرفقة: ستُجمَّد مدخلاتها ونتيجتها (الإصدار، المقاسات، الدوران، المصادر، التكلفة، البواقي والهالك)
-              مع هذا العرض، ويُرفض الاعتماد إذا تغيّر السعر أو الرصيد بعد المعاينة.
+              خطة قص مرفقة: ستُجمَّد مدخلاتها ونتيجتها مع هذا العرض ولن تُحتسب خامتها مرتين.
             </span>
             {onClearCutPlan && (
               <Button size="small" variant="ghost" onClick={onClearCutPlan}>إزالة الخطة</Button>
@@ -178,11 +191,13 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
             ))}
           </Select>
 
-          <Select label="نوع المنتج / القالب" value={productType} onChange={(e) => setProductType(e.target.value)}>
-            <option value="channel_letters">حروف مجسمة أكريليك مضيئة 3D (الطيار)</option>
+          <Select label="وضع التسعير / القالب" value={productType} onChange={(e) => setProductType(e.target.value)}>
+            <option value="dimension_pricing">تسعير بالمقاس وخامات المخزن (مم)</option>
+            <option value="channel_letters">حروف مجسمة أكريليك مضيئة 3D</option>
             <option value="banner_flex">بانر وفلكس مع شاسيه حديد</option>
             <option value="cladding_facade">واجهة تجليد كلادينج ألومنيوم</option>
           </Select>
+
           <Select label="ضريبة القيمة المضافة" value={taxRateBps} onChange={(e) => setTaxRateBps(e.target.value)}>
             <option value="0">بدون ضريبة</option>
             <option value="1400">14% (تُضاف على الصافي)</option>
@@ -192,14 +207,82 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
         <Input
           label="عنوان المقايسة"
           required
-          placeholder="مثال: يافطة حروف مضيئة صيدلية النور 10 حروف"
+          placeholder="مثال: لوحة خشب وحديد بالمقاس أو يافطة حروف"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
         />
 
-        {/* Dynamic Spec Inputs */}
         <div style={{ background: 'var(--madar-surface-subtle, #f8fafc)', padding: 14, borderRadius: 8 }}>
-          <h4 style={{ margin: '0 0 10px 0', fontSize: '0.9rem' }}>المحددات الهندسية ومواصفات التشغيل</h4>
+          <h4 style={{ margin: '0 0 10px 0', fontSize: '0.9rem' }}>المحددات الهندسية وخامات المخزن</h4>
+
+          {productType === 'dimension_pricing' && (
+            <div className="madar-stack" style={{ gap: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+                <Input label="الطول (ملّيمتر)" type="number" min="0" value={widthMm} onChange={(e) => setWidthMm(e.target.value)} />
+                <Input label="العرض (ملّيمتر)" type="number" min="0" value={heightMm} onChange={(e) => setHeightMm(e.target.value)} />
+                <Input label="عدد القطع" type="number" min="1" value={pieceCount} onChange={(e) => setPieceCount(e.target.value)} />
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <strong style={{ fontSize: '0.85rem' }}>خامات كتالوج المخزن</strong>
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="secondary"
+                    onClick={() => setSelectedMaterials((prev) => [...prev, { materialId: '', quantityOverride: '' }])}
+                  >+ إضافة خامة</Button>
+                </div>
+                {selectedMaterials.map((row, idx) => (
+                  <div key={idx} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr auto', gap: 8, marginBottom: 6, alignItems: 'end' }}>
+                    <Select
+                      label={idx === 0 ? 'الخامة' : undefined}
+                      value={row.materialId}
+                      onChange={(e) => setSelectedMaterials((prev) => prev.map((item, i) => i === idx ? { ...item, materialId: e.target.value } : item))}
+                    >
+                      <option value="">-- اختر خامة --</option>
+                      {catalogMaterials.map((m) => (
+                        <option
+                          key={m.id}
+                          value={m.id}
+                          disabled={usedMaterialIds.has(String(m.id)) && String(row.materialId) !== String(m.id)}
+                        >
+                          {m.code} - {m.name} ({m.unit} · {formatMoney(m.unit_cost_cents ?? 0)})
+                        </option>
+                      ))}
+                    </Select>
+                    <Input
+                      label={idx === 0 ? 'كمية صريحة (اختياري)' : undefined}
+                      type="number"
+                      step="any"
+                      min="0"
+                      placeholder="تلقائي بالمقاس"
+                      value={row.quantityOverride}
+                      onChange={(e) => setSelectedMaterials((prev) => prev.map((item, i) => i === idx ? { ...item, quantityOverride: e.target.value } : item))}
+                    />
+                    {selectedMaterials.length > 1 && (
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="ghost"
+                        onClick={() => setSelectedMaterials((prev) => prev.filter((_, i) => i !== idx))}
+                      >حذف</Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                <Input label="التشطيب (ج.م)" type="number" step="0.01" min="0" placeholder="اختياري (فارغ)" value={finishingCostEgp} onChange={(e) => setFinishingCostEgp(e.target.value)} />
+                <Input label="ساعات العمالة" type="number" step="0.5" min="0" value={laborHours} onChange={(e) => setLaborHours(e.target.value)} />
+                <Input label="أجر ساعة العمالة (ج.م)" type="number" step="1" min="0" value={laborHourlyRateEgp} onChange={(e) => setLaborHourlyRateEgp(e.target.value)} />
+                <Input label="التشغيل والماكينات (ج.م)" type="number" step="0.01" min="0" value={machineCostEgp} onChange={(e) => setMachineCostEgp(e.target.value)} />
+                <Input label="النقل (ج.م)" type="number" step="0.01" min="0" value={transportCostEgp} onChange={(e) => setTransportCostEgp(e.target.value)} />
+                <Input label="التركيب (ج.م)" type="number" step="0.01" min="0" value={installCostEgp} onChange={(e) => setInstallCostEgp(e.target.value)} />
+                <Input label="مصاريف إضافية (ج.م)" type="number" step="0.01" min="0" value={overheadCostEgp} onChange={(e) => setOverheadCostEgp(e.target.value)} />
+              </div>
+            </div>
+          )}
 
           {productType === 'channel_letters' && (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
@@ -228,60 +311,102 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
           )}
         </div>
 
-        {/* Financial Profitability Gauge */}
+        {/* Pricing Strategy */}
         <div style={{ background: '#0f172a', color: '#f8fafc', padding: 16, borderRadius: 8 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <span style={{ fontSize: '0.9rem', color: '#94a3b8' }}>هامش الربح المستهدف (Target Margin %)</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <input
-                type="range"
-                min="5"
-                max="60"
-                step="1"
-                value={targetMargin}
-                onChange={(e) => setTargetMargin(e.target.value)}
-                style={{ width: 140 }}
-              />
-              <strong style={{ fontSize: '1.1rem', color: '#38bdf8' }}>{targetMargin}%</strong>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              <Button type="button" size="small" variant={pricingMode === 'cost_only' ? 'primary' : 'secondary'} onClick={() => { setPricingMode('cost_only'); void runServerPreview('cost_only'); }}>
+                حساب التكلفة فقط
+              </Button>
+              <Button type="button" size="small" variant={pricingMode === 'markup' ? 'primary' : 'secondary'} onClick={() => setPricingMode('markup')}>
+                سعر مقترح (إضافة % على التكلفة)
+              </Button>
+              <Button type="button" size="small" variant={pricingMode === 'margin' ? 'primary' : 'secondary'} onClick={() => setPricingMode('margin')}>
+                سعر مقترح (هامش % من البيع)
+              </Button>
+              <Button type="button" size="small" variant={pricingMode === 'manual' ? 'primary' : 'secondary'} onClick={() => setPricingMode('manual')}>
+                سعر يدوي
+              </Button>
             </div>
+            {(pricingMode === 'markup' || pricingMode === 'margin') && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <label style={{ fontSize: '0.85rem' }}>النسبة %</label>
+                <input
+                  type="number"
+                  min="0"
+                  max={pricingMode === 'margin' ? '99' : '500'}
+                  step="0.5"
+                  value={ratePercent}
+                  onChange={(e) => setRatePercent(e.target.value)}
+                  style={{ width: 80, padding: '4px 8px', borderRadius: 4, border: '1px solid #334155', background: '#1e293b', color: '#fff' }}
+                />
+              </div>
+            )}
+            {pricingMode === 'manual' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <label style={{ fontSize: '0.85rem' }}>السعر اليدوي (ج.م)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={manualPriceEgp}
+                  onChange={(e) => setManualPriceEgp(e.target.value)}
+                  placeholder="أدخل السعر"
+                  style={{ width: 120, padding: '4px 8px', borderRadius: 4, border: '1px solid #334155', background: '#1e293b', color: '#fff' }}
+                />
+              </div>
+            )}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, textAlign: 'center' }}>
-            <div style={{ background: '#1e293b', padding: 8, borderRadius: 6 }}>
-              <small style={{ color: '#94a3b8', fontSize: '0.75rem' }}>إجمالي التكلفة</small>
-              <div style={{ fontSize: '1.05rem', fontWeight: 700, marginTop: 4 }}>{calculation.totalCost.toLocaleString()} ج.م</div>
-            </div>
-            <div style={{ background: '#1e293b', padding: 8, borderRadius: 6 }}>
-              <small style={{ color: '#94a3b8', fontSize: '0.75rem' }}>صافي سعر البيع</small>
-              <div style={{ fontSize: '1.15rem', fontWeight: 700, color: '#4ade80', marginTop: 4 }}>{calculation.netSale.toLocaleString()} ج.م</div>
-            </div>
-            <div style={{ background: '#1e293b', padding: 8, borderRadius: 6 }}>
-              <small style={{ color: '#94a3b8', fontSize: '0.75rem' }}>الربح المتوقع</small>
-              <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#38bdf8', marginTop: 4 }}>{calculation.profit.toLocaleString()} ج.م</div>
-            </div>
-            <div style={{ background: '#1e293b', padding: 8, borderRadius: 6 }}>
-              <small style={{ color: '#94a3b8', fontSize: '0.75rem' }}>الزيادة على التكلفة (Markup)</small>
-              <div style={{ fontSize: '1.05rem', fontWeight: 700, marginTop: 4 }}>{calculation.markupPct}%</div>
-            </div>
-          </div>
-
-          {Number(taxRateBps) > 0 && (
-            <div style={{ marginTop: 8, fontSize: '0.8rem', color: '#cbd5e1' }}>
-              الصافي {calculation.netSale.toLocaleString()} ج.م + ضريبة {(Number(taxRateBps) / 100)}% ={' '}
-              <strong>{Math.round(calculation.netSale * (1 + Number(taxRateBps) / 10000)).toLocaleString()} ج.م</strong>{' '}
-              (تُثبَّت عند الاعتماد وتُرحَّل بعد اعتماد حساب الضريبة)
+          {preview?.breakdown?.materials?.length > 0 && (
+            <div style={{ marginBottom: 10, fontSize: '0.8rem', background: '#1e293b', padding: 8, borderRadius: 6 }}>
+              <strong style={{ display: 'block', marginBottom: 4, color: '#94a3b8' }}>تفصيل الخامات:</strong>
+              {preview.breakdown.materials.map((m, idx) => (
+                <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
+                  <span>{m.name} ({m.quantity} {m.unit})</span>
+                  <span>{formatMoney(m.costCents)}</span>
+                </div>
+              ))}
             </div>
           )}
 
-          {Number(targetMargin) < 20 && (
+          {canViewFinance && preview && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, textAlign: 'center', marginBottom: 10 }}>
+              <div style={{ background: '#1e293b', padding: 8, borderRadius: 6 }}>
+                <small style={{ color: '#94a3b8', fontSize: '0.75rem' }}>إجمالي التكلفة</small>
+                <div style={{ fontSize: '1.05rem', fontWeight: 700, marginTop: 4 }}>{formatMoney(preview.totalCostCents)}</div>
+              </div>
+              <div style={{ background: '#1e293b', padding: 8, borderRadius: 6 }}>
+                <small style={{ color: '#94a3b8', fontSize: '0.75rem' }}>صافي سعر البيع</small>
+                <div style={{ fontSize: '1.15rem', fontWeight: 700, color: '#4ade80', marginTop: 4 }}>{formatMoney(preview.netSalePriceCents)}</div>
+              </div>
+              <div style={{ background: '#1e293b', padding: 8, borderRadius: 6 }}>
+                <small style={{ color: '#94a3b8', fontSize: '0.75rem' }}>الربح المتوقع</small>
+                <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#38bdf8', marginTop: 4 }}>{formatMoney(preview.expectedProfitCents)}</div>
+              </div>
+              <div style={{ background: '#1e293b', padding: 8, borderRadius: 6 }}>
+                <small style={{ color: '#94a3b8', fontSize: '0.75rem' }}>الهامش / الإضافة</small>
+                <div style={{ fontSize: '0.95rem', fontWeight: 700, marginTop: 4 }}>{preview.marginPercent}% / {preview.markupPercent}%</div>
+              </div>
+            </div>
+          )}
+
+          {preview && Number(taxRateBps) > 0 && (
+            <div style={{ marginTop: 6, fontSize: '0.8rem', color: '#cbd5e1' }}>
+              الإجمالي شامل الضريبة: <strong>{formatMoney(preview.grossTotalCents)}</strong> (ضريبة {formatMoney(preview.salesTaxCents)})
+            </div>
+          )}
+
+          {preview?.needsApproval && (
             <div style={{ marginTop: 10, padding: '6px 10px', background: '#7f1d1d', color: '#fca5a5', borderRadius: 4, fontSize: '0.8rem' }}>
               ⚠️ تنبيه: هامش الربح أقل من 20%. سيتطلب عرض السعر اعتماداً خاصاً من الإدارة قبل إصداره.
             </div>
           )}
+          {previewLoading && <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: 6 }}>جارٍ التحديث من الخادم…</div>}
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>إلغاء</Button>
+          <Button variant="secondary" type="button" onClick={onClose} disabled={saving}>إلغاء</Button>
           <Button variant="primary" type="submit" disabled={saving}>
             {saving ? 'جارٍ الحفظ…' : 'حفظ عرض السعر وتجميد اللقطة'}
           </Button>

@@ -14,7 +14,8 @@ import {
   requireText,
 } from '../http.js';
 
-const PRODUCT_TYPES = ['channel_letters', 'banner_flex', 'cladding_facade', 'custom_signage'];
+const PRODUCT_TYPES = ['channel_letters', 'banner_flex', 'cladding_facade', 'custom_signage', 'dimension_pricing'];
+const PRICING_MODES = ['cost_only', 'markup', 'margin', 'manual'];
 const QUOTATION_STATUSES = ['draft', 'pending_approval', 'approved', 'rejected', 'converted_to_order'];
 const QUOTATION_ISSUE_SETTING = 'quotation_issue_documents';
 const MAX_SALES_TAX_RATE_BPS = 10000;
@@ -65,16 +66,33 @@ function nextQuotationCode(database) {
   return `QUO-${String(largest + 1).padStart(4, '0')}`;
 }
 
-export function calculateSignageJobEstimate(productType, specs = {}, targetMargin = 0.25) {
+function normalizeMaterialUnitKind(unit) {
+  const normalized = String(unit ?? '').trim().toLowerCase();
+  if (['m2', 'sqm', 'م2', 'م²', 'متر مربع'].includes(normalized)) return 'area';
+  if (['m', 'linear_m', 'lm', 'م', 'متر', 'متر طولي'].includes(normalized)) return 'linear';
+  if (['sheet', 'sheets', 'لوح', 'ألواح', 'الواح'].includes(normalized)) return 'sheet';
+  return 'piece';
+}
+
+export function calculateSignageJobEstimate(productType, specs = {}, targetMargin = 0.25, options = {}) {
   if (!PRODUCT_TYPES.includes(productType)) {
     throw new HttpError(400, `productType must be one of: ${PRODUCT_TYPES.join(', ')}.`);
   }
-  const margin = Number(targetMargin);
-  if (!Number.isFinite(margin) || margin < 0 || margin >= 1.0) {
-    throw new HttpError(400, 'targetMargin must be a number between 0 and 0.99 (less than 100%).');
+  const pricingMode = options.pricingMode ?? specs.pricingMode ?? 'margin';
+  if (!PRICING_MODES.includes(pricingMode)) {
+    throw new HttpError(400, `pricingMode must be one of: ${PRICING_MODES.join(', ')}.`);
+  }
+  const margin = Number(targetMargin ?? 0);
+  if (!Number.isFinite(margin) || margin < 0) {
+    throw new HttpError(400, 'النسبة يجب أن تكون رقمًا أكبر من أو يساوي صفر.');
+  }
+  if (pricingMode === 'margin' && margin >= 1.0) {
+    throw new HttpError(400, 'هامش الربح من البيع يجب أن يكون أقل من 100%.');
   }
 
+  const database = options.database ?? db;
   let materialCostCents = 0;
+  let finishingCostCents = 0;
   let machineCostCents = 0;
   let laborCostCents = 0;
   let outsourcedCostCents = 0;
@@ -86,6 +104,7 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
     materials: [],
     machineHours: 0,
     laborHours: 0,
+    finishingCostCents: 0,
     notes: [],
   };
 
@@ -205,9 +224,118 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
     transportCostCents = Number(specs.transportCostCents ?? 60000);
     installCostCents = Number(specs.installCostCents ?? 120000);
     overheadCostCents = Number(specs.overheadCostCents ?? 50000);
+  } else if (productType === 'dimension_pricing') {
+    const widthMm = specs.widthMm !== undefined && specs.widthMm !== '' && specs.widthMm !== null ? Number(specs.widthMm) : 0;
+    const heightMm = specs.heightMm !== undefined && specs.heightMm !== '' && specs.heightMm !== null ? Number(specs.heightMm) : 0;
+    const pieceCount = specs.pieceCount !== undefined && specs.pieceCount !== '' && specs.pieceCount !== null
+      ? Math.max(1, Number(specs.pieceCount))
+      : 1;
+    if (!Number.isFinite(widthMm) || widthMm < 0 || !Number.isFinite(heightMm) || heightMm < 0 || !Number.isFinite(pieceCount) || pieceCount <= 0) {
+      throw new HttpError(400, 'أبعاد المقاس وعدد القطع يجب أن تكون أرقامًا صالحة.');
+    }
+
+    const activeCutPlan = options.cutPlan ?? specs.cutPlan ?? null;
+    const cutPlanMaterialId = activeCutPlan?.materialId ? Number(activeCutPlan.materialId) : null;
+    const seenMaterialIds = new Set();
+
+    if (activeCutPlan && cutPlanMaterialId) {
+      const cutCostCents = nonNegativeInteger(
+        Math.round(Number(activeCutPlan.totalMaterialCostCents ?? activeCutPlan.materialCostCents ?? 0)),
+        'cutPlan.materialCostCents',
+      );
+      const cutSheets = Number(activeCutPlan.sheetsRequired ?? activeCutPlan.totalSheets ?? 1);
+      const cutMat = database.prepare('SELECT id, code, name, unit, unit_cost_cents FROM materials WHERE id = ?').get(cutPlanMaterialId);
+      materialCostCents += cutCostCents;
+      seenMaterialIds.add(cutPlanMaterialId);
+      breakdown.materials.push({
+        materialId: cutPlanMaterialId,
+        code: cutMat?.code ?? null,
+        name: cutMat?.name ?? activeCutPlan.materialName ?? 'خامة ألواح (معاينة القص)',
+        quantity: cutSheets,
+        unit: cutMat?.unit ?? 'لوح',
+        unitCostCents: cutSheets > 0 ? Math.round(cutCostCents / cutSheets) : cutCostCents,
+        costCents: cutCostCents,
+        fromCutPlan: true,
+      });
+    }
+
+    const rawMaterials = Array.isArray(specs.materials) ? specs.materials : [];
+    for (const item of rawMaterials) {
+      const matId = Number(item?.materialId ?? item?.id);
+      if (!Number.isSafeInteger(matId) || matId <= 0) continue;
+      if (seenMaterialIds.has(matId)) continue; // Prevent double-counting the same material or cut-plan material
+      seenMaterialIds.add(matId);
+
+      const mat = database.prepare(`
+        SELECT * FROM materials WHERE id = ? AND deleted_at IS NULL
+      `).get(matId);
+      if (!mat) throw new HttpError(404, `الخامة رقم ${matId} غير موجودة في كتالوج المخزن.`);
+
+      let sheetWidthMm = Number(mat.width_mm ?? 0);
+      let sheetHeightMm = Number(mat.height_mm ?? 0);
+      if ((!sheetWidthMm || !sheetHeightMm) && mat.dimensions_json) {
+        try {
+          const dims = JSON.parse(mat.dimensions_json);
+          sheetWidthMm = Number(dims?.widthMm ?? 0);
+          sheetHeightMm = Number(dims?.heightMm ?? 0);
+        } catch { /* ignore invalid dimensions_json */ }
+      }
+
+      const unitKind = normalizeMaterialUnitKind(mat.unit);
+      const explicitQty = item?.quantityOverride !== undefined && item?.quantityOverride !== '' && item?.quantityOverride !== null
+        ? Number(item.quantityOverride)
+        : null;
+      if (explicitQty !== null && (!Number.isFinite(explicitQty) || explicitQty < 0)) {
+        throw new HttpError(400, `الكمية الصريحة للخامة ${mat.name} غير صالحة.`);
+      }
+
+      let quantity = 0;
+      if (explicitQty !== null) {
+        quantity = Math.round(explicitQty * 1000) / 1000;
+      } else if (unitKind === 'area') {
+        quantity = Math.round(((widthMm / 1000) * (heightMm / 1000) * pieceCount) * 1000) / 1000;
+      } else if (unitKind === 'linear') {
+        quantity = Math.round(((widthMm / 1000) * pieceCount) * 1000) / 1000;
+      } else if (unitKind === 'sheet') {
+        if (sheetWidthMm > 0 && sheetHeightMm > 0 && widthMm > 0 && heightMm > 0) {
+          quantity = Math.max(1, Math.ceil((widthMm * heightMm * pieceCount) / (sheetWidthMm * sheetHeightMm)));
+        } else {
+          quantity = pieceCount;
+        }
+      } else {
+        quantity = pieceCount;
+      }
+
+      const unitCostCents = Number(mat.unit_cost_cents ?? 0);
+      const lineCostCents = Math.round(quantity * unitCostCents);
+      materialCostCents += lineCostCents;
+      breakdown.materials.push({
+        materialId: Number(mat.id),
+        code: mat.code,
+        name: mat.name,
+        quantity,
+        unit: mat.unit,
+        unitCostCents,
+        costCents: lineCostCents,
+      });
+    }
+
+    finishingCostCents = Math.max(0, Math.round(Number(specs.finishingCostCents ?? 0)));
+    const laborHours = Math.max(0, Number(specs.laborHours ?? 0));
+    const laborHourlyRateCents = Math.max(0, Math.round(Number(specs.laborHourlyRateCents ?? 10000)));
+    laborCostCents = Math.round(laborHours * laborHourlyRateCents);
+    breakdown.laborHours = laborHours;
+    breakdown.finishingCostCents = finishingCostCents;
+
+    machineCostCents = Math.max(0, Math.round(Number(specs.machineCostCents ?? 0)));
+    outsourcedCostCents = Math.max(0, Math.round(Number(specs.outsourcedCostCents ?? 0)));
+    transportCostCents = Math.max(0, Math.round(Number(specs.transportCostCents ?? 0)));
+    installCostCents = Math.max(0, Math.round(Number(specs.installCostCents ?? 0)));
+    overheadCostCents = Math.max(0, Math.round(Number(specs.overheadCostCents ?? 0)));
   } else {
     // custom_signage: direct inputs
     materialCostCents = Number(specs.materialCostCents ?? 0);
+    finishingCostCents = Number(specs.finishingCostCents ?? 0);
     machineCostCents = Number(specs.machineCostCents ?? 0);
     laborCostCents = Number(specs.laborCostCents ?? 0);
     outsourcedCostCents = Number(specs.outsourcedCostCents ?? 0);
@@ -216,14 +344,29 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
     overheadCostCents = Number(specs.overheadCostCents ?? 0);
   }
 
-  const totalCostCents = materialCostCents + machineCostCents + laborCostCents + outsourcedCostCents + transportCostCents + installCostCents + overheadCostCents;
+  const totalCostCents = materialCostCents + finishingCostCents + machineCostCents + laborCostCents
+    + outsourcedCostCents + transportCostCents + installCostCents + overheadCostCents;
 
-  // Pricing: Net Sale Price = Cost / (1 - targetMargin)
-  const netSalePriceCents = totalCostCents > 0
-    ? Math.round(totalCostCents / (1 - margin))
-    : 0;
+  let netSalePriceCents = totalCostCents;
+  if (pricingMode === 'cost_only') {
+    netSalePriceCents = totalCostCents;
+  } else if (pricingMode === 'markup') {
+    netSalePriceCents = Math.round(totalCostCents * (1 + margin));
+  } else if (pricingMode === 'manual') {
+    const manualCents = options.manualNetSalePriceCents ?? specs.manualNetSalePriceCents;
+    netSalePriceCents = manualCents !== undefined && manualCents !== null
+      ? nonNegativeInteger(manualCents, 'manualNetSalePriceCents')
+      : totalCostCents;
+  } else {
+    netSalePriceCents = totalCostCents > 0 ? Math.round(totalCostCents / (1 - margin)) : 0;
+  }
+
+  const rateBps = salesTaxRateBps(options.salesTaxRateBps ?? 0);
+  const salesTaxCents = taxForNet(netSalePriceCents, rateBps);
+  const grossTotalCents = netSalePriceCents + salesTaxCents;
 
   const expectedProfitCents = netSalePriceCents - totalCostCents;
+  const actualMargin = netSalePriceCents > 0 ? (expectedProfitCents / netSalePriceCents) : 0;
   const marginPercent = netSalePriceCents > 0
     ? Math.round((expectedProfitCents / netSalePriceCents) * 1000) / 10
     : 0;
@@ -233,8 +376,10 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
 
   return {
     productType,
+    pricingMode,
     targetMargin: margin,
     materialCostCents,
+    finishingCostCents,
     machineCostCents,
     laborCostCents,
     outsourcedCostCents,
@@ -243,9 +388,13 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
     overheadCostCents,
     totalCostCents,
     netSalePriceCents,
+    salesTaxRateBps: rateBps,
+    salesTaxCents,
+    grossTotalCents,
     expectedProfitCents,
     marginPercent,
     markupPercent,
+    needsApproval: actualMargin < 0.20,
     breakdown,
   };
 }
@@ -479,14 +628,21 @@ export function getQuotation(quotationId, database = db) {
 
 export function createQuotation(input, actorId = null, database = db) {
   const body = requireObject(input);
-  allowOnlyKeys(body, ['clientId', 'title', 'productType', 'specifications', 'targetMargin', 'manualNetSalePriceCents', 'salesTaxRateBps', 'cutPlan', 'cutPlanOverrideReason']);
+  allowOnlyKeys(body, ['clientId', 'title', 'productType', 'specifications', 'targetMargin', 'pricingMode', 'manualNetSalePriceCents', 'salesTaxRateBps', 'cutPlan', 'cutPlanOverrideReason']);
   const clientId = positiveId(body.clientId, 'clientId');
   const title = requireText(body.title, 'title', { maxLength: 300 });
   const productType = body.productType ?? 'channel_letters';
   const specifications = body.specifications ? requireObject(body.specifications, 'specifications') : {};
   const targetMargin = body.targetMargin !== undefined ? Number(body.targetMargin) : 0.25;
+  const pricingMode = body.pricingMode ?? (body.manualNetSalePriceCents !== undefined ? 'manual' : 'margin');
 
-  const estimate = calculateSignageJobEstimate(productType, specifications, targetMargin);
+  const estimate = calculateSignageJobEstimate(productType, specifications, targetMargin, {
+    database,
+    cutPlan: body.cutPlan,
+    pricingMode,
+    manualNetSalePriceCents: body.manualNetSalePriceCents,
+    salesTaxRateBps: body.salesTaxRateBps,
+  });
   const netSalePriceCents = body.manualNetSalePriceCents !== undefined
     ? nonNegativeInteger(body.manualNetSalePriceCents, 'manualNetSalePriceCents')
     : estimate.netSalePriceCents;
@@ -498,6 +654,28 @@ export function createQuotation(input, actorId = null, database = db) {
   const actualMargin = netSalePriceCents > 0 ? (actualProfitCents / netSalePriceCents) : 0;
   // If margin < 0.20, quote enters pending_approval gate
   const initialStatus = actualMargin < 0.20 ? 'pending_approval' : 'draft';
+
+  const dbProductType = productType === 'dimension_pricing' ? 'custom_signage' : productType;
+  const dbTargetMargin = Math.min(0.99, Math.max(0, Number.isFinite(targetMargin) ? targetMargin : 0));
+
+  const frozenSpecifications = {
+    ...specifications,
+    __estimateSnapshot: {
+      productType,
+      pricingMode: estimate.pricingMode,
+      targetMargin: estimate.targetMargin,
+      materialCostCents: estimate.materialCostCents,
+      finishingCostCents: estimate.finishingCostCents,
+      machineCostCents: estimate.machineCostCents,
+      laborCostCents: estimate.laborCostCents,
+      outsourcedCostCents: estimate.outsourcedCostCents,
+      transportCostCents: estimate.transportCostCents,
+      installCostCents: estimate.installCostCents,
+      overheadCostCents: estimate.overheadCostCents,
+      totalCostCents: estimate.totalCostCents,
+      breakdown: estimate.breakdown,
+    },
+  };
 
   return database.transaction(() => {
     if (!database.prepare('SELECT 1 FROM clients WHERE id = ? AND deleted_at IS NULL').get(clientId)) {
@@ -514,9 +692,9 @@ export function createQuotation(input, actorId = null, database = db) {
       quotationCode,
       clientId,
       title,
-      productType,
-      JSON.stringify(specifications),
-      targetMargin,
+      dbProductType,
+      JSON.stringify(frozenSpecifications),
+      dbTargetMargin,
       estimate.totalCostCents,
       netSalePriceCents,
       salesTaxCents,

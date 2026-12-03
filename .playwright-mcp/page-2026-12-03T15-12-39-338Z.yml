@@ -1,0 +1,105 @@
+- generic [ref=f1e4]:
+  - complementary [ref=f1e5]:
+    - generic [ref=f1e6]:
+      - img "شعار مدار" [ref=f1e8]
+      - generic [ref=f1e9]:
+        - generic [ref=f1e10]: MADAR
+        - generic [ref=f1e11]: نظام إدارة التشغيل والصيانة
+    - generic [ref=f1e12]: مساحات العمل
+    - navigation "التنقل الرئيسي" [ref=f1e13]:
+      - link "لوحة المتابعة" [ref=f1e14] [cursor=pointer]:
+        - /url: /
+      - link "العملاء" [ref=f1e22] [cursor=pointer]:
+        - /url: /clients
+      - link "الصيانة الميدانية" [ref=f1e29] [cursor=pointer]:
+        - /url: /maintenance
+      - link "رادار المشرف" [ref=f1e35] [cursor=pointer]:
+        - /url: /supervisor
+      - link "متابعة الموظفين" [ref=f1e42] [cursor=pointer]:
+        - /url: /attendance
+      - link "أمر التشغيل" [ref=f1e47] [cursor=pointer]:
+        - /url: /workshop
+      - link "شغلي في الورشة" [ref=f1e53] [cursor=pointer]:
+        - /url: /my-workshop
+      - link "المخزون والمواد" [ref=f1e59] [cursor=pointer]:
+        - /url: /warehouse
+      - link "الفواتير" [ref=f1e65] [cursor=pointer]:
+        - /url: /finance
+      - link "الخزينة والمحاسبة" [ref=f1e71] [cursor=pointer]:
+        - /url: /accounting
+      - link "دعم تطبيق المندوبين" [ref=f1e77] [cursor=pointer]:
+        - /url: /rep-support
+      - link "الأرشيف والتقارير" [ref=f1e83] [cursor=pointer]:
+        - /url: /archive
+      - link "إعدادات النظام" [ref=f1e89] [cursor=pointer]:
+        - /url: /settings
+    - generic [ref=f1e95]:
+      - generic [ref=f1e96]:
+        - generic [ref=f1e97]: النظام يعمل
+        - generic [ref=f1e99]: MADAR v2.0.0-release
+      - generic [ref=f1e100]: منظومة محلية لإدارة العمليات
+  - generic [ref=f1e101]:
+    - banner [ref=f1e102]:
+      - generic [ref=f1e103]:
+        - button "فتح القائمة" [ref=f1e104] [cursor=pointer]
+        - generic [ref=f1e108]:
+          - heading "الصيانة الميدانية" [level=1] [ref=f1e109]
+          - generic [ref=f1e110]: أوامر الصيانة وبطاقات فحص الآلات
+      - generic [ref=f1e111]:
+        - generic "حالة النظام" [ref=f1e112]:
+          - generic [ref=f1e113]: الخادم غير متاح
+          - generic [ref=f1e115]: تشغيل محلي
+        - button "الإشعارات" [ref=f1e121] [cursor=pointer]
+        - generic "admin" [ref=f1e126]:
+          - generic [aria-hidden] [ref=f1e127]: S
+          - generic [ref=f1e128]:
+            - strong [ref=f1e129]: System Administrator
+            - generic [ref=f1e130]: المدير العام
+        - generic [ref=f1e131]:
+          - button "التبديل إلى المظهر الداكن" [ref=f1e132] [cursor=pointer]
+          - button "خروج" [ref=f1e136] [cursor=pointer]
+    - main [ref=f1e142]:
+      - generic [ref=f1e143]:
+        - generic [ref=f1e144]:
+          - generic [ref=f1e145]: الخدمة الميدانية · الصيانة
+          - heading "أوامر الصيانة" [level=1] [ref=f1e146]
+          - paragraph [ref=f1e147]: من إنشاء أمر الخدمة حتى فحص الآلات، التوثيق بالصور، والمراجعة والأرشفة.
+        - generic [ref=f1e149]:
+          - button "🧪 إنشاء أمر صيانة تجريبي" [active] [ref=f1e150] [cursor=pointer]
+          - button "إنشاء أمر صيانة" [ref=f1e152] [cursor=pointer]
+      - tablist "مساحات الصيانة" [ref=f1e158]:
+        - tab "أوامر الصيانة (Orders)" [selected] [ref=f1e159] [cursor=pointer]
+        - tab "قاعدة الماكينات (Machines Directory)" [ref=f1e160] [cursor=pointer]
+        - tab "أسباب الأعطال (Maintenance Reasons)" [ref=f1e161] [cursor=pointer]
+        - tab "صيانات المناطق (Area Maintenance)" [ref=f1e162] [cursor=pointer]
+      - generic [ref=f1e163]:
+        - tablist "حالة أوامر الصيانة" [ref=f1e164]:
+          - tab "قيد التنفيذ 0" [selected] [ref=f1e182] [cursor=pointer]:
+            - text: قيد التنفيذ
+            - generic [ref=f1e183]: "0"
+          - tab "بانتظار المراجعة" [ref=f1e166] [cursor=pointer]
+          - tab "الأرشيف" [ref=f1e167] [cursor=pointer]
+        - textbox "بحث أوامر الصيانة" [ref=f1e173]:
+          - /placeholder: بحث برقم الأمر، العميل، أو المنطقة...
+      - generic [ref=f1e185]:
+        - paragraph [ref=f1e191]: لا توجد أوامر في هذه المرحلة
+        - paragraph [ref=f1e192]: يمكنك إنشاء أمر صيانة جديد لبدء الزيارة الميدانية.
+        - button "إنشاء أمر صيانة" [ref=f1e194] [cursor=pointer]
+      - dialog "إنشاء أمر صيانة تجريبي" [ref=f1e200]:
+        - generic [ref=f1e201]:
+          - generic [ref=f1e202]:
+            - heading "إنشاء أمر صيانة تجريبي" [level=2] [ref=f1e203]
+            - paragraph [ref=f1e204]: ينشئ ماكينة اختبار وبطاقة زيارة مسندة للمندوب المحدد.
+          - button "إغلاق" [ref=f1e205] [cursor=pointer]
+        - generic [ref=f1e211]:
+          - generic [ref=f1e212]:
+            - generic [ref=f1e213]: المندوب الميداني *
+            - combobox "المندوب الميداني *" [ref=f1e214]:
+              - option "اختر المندوب"
+              - option "مندوب اختبار رادار" [selected]
+          - generic [ref=f1e215]:
+            - button "إنشاء أمر الاختبار" [ref=f1e216] [cursor=pointer]
+            - button "إلغاء" [ref=f1e218] [cursor=pointer]
+    - contentinfo [ref=f1e179]:
+      - generic [ref=f1e180]: MADAR V2
+      - generic [ref=f1e181]: نظام محلي لإدارة التشغيل والصيانة

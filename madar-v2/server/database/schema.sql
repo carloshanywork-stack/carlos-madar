@@ -119,9 +119,42 @@ CREATE TABLE IF NOT EXISTS maintenance_cards (
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'excluded')),
   notes TEXT,
   reason_ids_json TEXT NOT NULL DEFAULT '[]',
+  archived_at TEXT,
+  archived_by INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   deleted_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS cib_public_sites (
+  id INTEGER PRIMARY KEY,
+  external_id TEXT,
+  source TEXT NOT NULL DEFAULT 'cib_official',
+  site_type TEXT NOT NULL DEFAULT 'atm' CHECK (site_type IN ('atm', 'branch')),
+  name_ar TEXT NOT NULL,
+  name_en TEXT,
+  governorate TEXT,
+  address TEXT,
+  latitude REAL NOT NULL,
+  longitude REAL NOT NULL,
+  verified_at TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cib_public_sites_external
+  ON cib_public_sites(source, external_id) WHERE external_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cib_public_sites_coords
+  ON cib_public_sites(name_ar, latitude, longitude);
+
+CREATE TABLE IF NOT EXISTS cib_site_machine_links (
+  id INTEGER PRIMARY KEY,
+  site_id INTEGER NOT NULL REFERENCES cib_public_sites(id) ON DELETE CASCADE,
+  machine_id INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+  match_method TEXT NOT NULL DEFAULT 'manual' CHECK (match_method IN ('external_id', 'suggested_accepted', 'manual')),
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(site_id, machine_id)
 );
 
 CREATE TABLE IF NOT EXISTS rep_visits (

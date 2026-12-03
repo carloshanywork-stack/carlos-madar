@@ -146,6 +146,7 @@ export default function MaintenanceOrderDetail() {
   const cardNoteSaveTimersRef = useRef(new Map());
   const cardSavePromisesRef = useRef(new Map());
   const cardSavePayloadsRef = useRef(new Map());
+  const purgeInFlightRef = useRef(false);
   const orderRef = useRef(order);
   orderRef.current = order;
   const { notice, showToast, clearToast } = useToast();
@@ -502,20 +503,28 @@ export default function MaintenanceOrderDetail() {
   }
 
   async function handlePurgeTestMockOrder() {
-    if (!window.confirm(`حذف ماكينة التدريب والأمر ${order.order_code} نهائيًا؟\n\nسيُحذف أيضًا كل أمر اختبار آخر مرتبط بنفس ماكينة التدريب، بما فيه الأوامر المخفية سابقًا، مع الزيارات والصور وبيانات الموقع الخاصة بها. لا يمكن التراجع عن الحذف. لن يُحذف أي أمر عادي أو حركة مالية.`)) return;
+    if (purgeInFlightRef.current) return;
+    const hasPendingCardEdits = Boolean(
+      Object.keys(cardDraftsRef.current).length
+      || cardSavePayloadsRef.current.size
+      || cardSavePromisesRef.current.size,
+    );
+    const discardWarning = hasPendingCardEdits
+      ? '\n\nتنبيه: توجد تعديلات معلّقة أو غير محفوظة على البطاقة وستُهمل ولن تُحفظ عند الحذف.'
+      : '\n\nسيتم إهمال أي تعديلات معلّقة غير محفوظة على البطاقة.';
+    if (!window.confirm(`حذف ماكينة التدريب والأمر ${order.order_code} نهائيًا؟\n\nسيُحذف أيضًا كل أمر اختبار آخر مرتبط بنفس ماكينة التدريب، بما فيه الأوامر المخفية سابقًا، مع الزيارات والصور وبيانات الموقع الخاصة بها. لا يمكن التراجع عن الحذف. لن يُحذف أي أمر عادي أو حركة مالية.${discardWarning}`)) return;
+    purgeInFlightRef.current = true;
     setSaving(true);
     try {
-      const failedCardIds = await flushPendingCardSaves();
-      if (failedCardIds.size) {
-        showToast('تعذر حفظ بعض تعديلات البطاقة؛ لم تُحذف ماكينة التدريب.', 'error');
-        return;
-      }
+      clearCardNoteSaveTimers();
       const result = await api.delete(`/api/maintenance/orders/${id}/test-mock`);
+      clearAllCardDrafts();
       showToast(result.cleanupPending ? 'حُذفت بيانات التدريب؛ سيكتمل تنظيف الملفات عند تشغيل الخادم التالي.' : 'حُذفت ماكينة التدريب وجميع بياناتها المرتبطة.');
       navigate('/maintenance');
     } catch (caught) {
       showToast(errorMessage(caught), 'error');
     } finally {
+      purgeInFlightRef.current = false;
       setSaving(false);
     }
   }
@@ -670,6 +679,20 @@ export default function MaintenanceOrderDetail() {
       setExpandedCardIds((current) => new Set([...current, card.id]));
       await reload();
       showToast(`أُضيف كارت فحص يدوي للماكينة ${machine.code}.`);
+    } catch (caught) {
+      showToast(errorMessage(caught), 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleArchiveCard(card) {
+    if (!window.confirm(`أرشفة بطاقة الماكينة "${card.machine_name_ar || card.machine_code}" (${card.machine_code}) وحدها؟\n\nسيتم استبعادها من الانتظار وعرضها في الأرشيف بتاريخ اليوم بتوقيت القاهرة، مع بقاء باقي البطاقات وحركات الخزنة سليمة.`)) return;
+    setSaving(true);
+    try {
+      await api.post(`/api/maintenance/orders/${id}/cards/${card.id}/archive`);
+      await reload();
+      showToast(`تمت أرشفة بطاقة الماكينة ${card.machine_code} بنجاح.`);
     } catch (caught) {
       showToast(errorMessage(caught), 'error');
     } finally {
@@ -1218,6 +1241,19 @@ export default function MaintenanceOrderDetail() {
             </div>
             {order.status !== 'archived' && (
               <div style={{ marginTop: '1rem', paddingTop: '0.75rem', borderTop: '1px solid var(--madar-border)', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                {card.archived_at ? (
+                  <span className="madar-badge madar-badge-info" style={{ fontSize: '12px' }}>
+                    مؤرشفة في {card.archived_at.slice(0, 10)}
+                  </span>
+                ) : card.status !== 'excluded' && (
+                  <Button
+                    variant="secondary"
+                    icon="archive"
+                    disabled={saving}
+                    onClick={() => handleArchiveCard(card)}
+                    title="أرشفة هذه البطاقة فقط مع بقاء باقي البطاقات وحركات الخزنة سليمة"
+                  >أرشفة البطاقة</Button>
+                )}
                 <Button
                   variant="secondary"
                   disabled={saving}

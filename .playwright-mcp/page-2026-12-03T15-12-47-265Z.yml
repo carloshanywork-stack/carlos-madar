@@ -1,0 +1,66 @@
+- generic [ref=f2e4]:
+  - complementary [ref=f2e5]:
+    - generic [ref=f2e6]:
+      - img "شعار مدار" [ref=f2e8]
+      - generic [ref=f2e9]:
+        - generic [ref=f2e10]: MADAR
+        - generic [ref=f2e11]: نظام إدارة التشغيل والصيانة
+    - generic [ref=f2e12]: مساحات العمل
+    - navigation "التنقل الرئيسي" [ref=f2e13]:
+      - link "لوحة المتابعة" [ref=f2e14] [cursor=pointer]:
+        - /url: /
+      - link "العملاء" [ref=f2e22] [cursor=pointer]:
+        - /url: /clients
+      - link "الصيانة الميدانية" [ref=f2e29] [cursor=pointer]:
+        - /url: /maintenance
+      - link "رادار المشرف" [ref=f2e35] [cursor=pointer]:
+        - /url: /supervisor
+      - link "متابعة الموظفين" [ref=f2e42] [cursor=pointer]:
+        - /url: /attendance
+      - link "أمر التشغيل" [ref=f2e47] [cursor=pointer]:
+        - /url: /workshop
+      - link "شغلي في الورشة" [ref=f2e53] [cursor=pointer]:
+        - /url: /my-workshop
+      - link "المخزون والمواد" [ref=f2e59] [cursor=pointer]:
+        - /url: /warehouse
+      - link "الفواتير" [ref=f2e65] [cursor=pointer]:
+        - /url: /finance
+      - link "الخزينة والمحاسبة" [ref=f2e71] [cursor=pointer]:
+        - /url: /accounting
+      - link "دعم تطبيق المندوبين" [ref=f2e77] [cursor=pointer]:
+        - /url: /rep-support
+      - link "الأرشيف والتقارير" [ref=f2e83] [cursor=pointer]:
+        - /url: /archive
+      - link "إعدادات النظام" [ref=f2e89] [cursor=pointer]:
+        - /url: /settings
+    - generic [ref=f2e95]:
+      - generic [ref=f2e96]:
+        - generic [ref=f2e97]: النظام يعمل
+        - generic [ref=f2e99]: MADAR v2.0.0-release
+      - generic [ref=f2e100]: منظومة محلية لإدارة العمليات
+  - generic [ref=f2e101]:
+    - banner [ref=f2e102]:
+      - generic [ref=f2e103]:
+        - button "فتح القائمة" [ref=f2e104] [cursor=pointer]
+        - generic [ref=f2e108]:
+          - heading "الصيانة الميدانية" [level=1] [ref=f2e109]
+          - generic [ref=f2e110]: أوامر الصيانة وبطاقات فحص الآلات
+      - generic [ref=f2e111]:
+        - generic "حالة النظام" [ref=f2e112]:
+          - generic [ref=f2e113]: جارٍ الاتصال
+          - generic [ref=f2e115]: تشغيل محلي
+        - button "الإشعارات، 1 غير مقروءة" [ref=f2e121] [cursor=pointer]:
+          - generic [aria-hidden] [ref=f2e126]: "1"
+        - generic "admin" [ref=f2e127]:
+          - generic [aria-hidden] [ref=f2e128]: S
+          - generic [ref=f2e129]:
+            - strong [ref=f2e130]: System Administrator
+            - generic [ref=f2e131]: المدير العام
+        - generic [ref=f2e132]:
+          - button "التبديل إلى المظهر الداكن" [ref=f2e133] [cursor=pointer]
+          - button "خروج" [ref=f2e137] [cursor=pointer]
+    - main [ref=f2e143]:
+      - paragraph [ref=f2e147]: جارٍ تحميل الصفحة
+    - contentinfo [ref=f2e148]:
+      - generic [ref=f2e149]: MADAR V2
+      - generic [ref=f2e150]: نظام محلي لإدارة التشغيل والصيانة

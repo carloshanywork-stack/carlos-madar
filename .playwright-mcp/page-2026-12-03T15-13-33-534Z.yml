@@ -1,0 +1,195 @@
+- generic [ref=f3e4]:
+  - complementary [ref=f3e5]:
+    - generic [ref=f3e6]:
+      - img "شعار مدار" [ref=f3e8]
+      - generic [ref=f3e9]:
+        - generic [ref=f3e10]: MADAR
+        - generic [ref=f3e11]: نظام إدارة التشغيل والصيانة
+    - generic [ref=f3e12]: مساحات العمل
+    - navigation "التنقل الرئيسي" [ref=f3e13]:
+      - link "لوحة المتابعة" [ref=f3e14] [cursor=pointer]:
+        - /url: /
+      - link "العملاء" [ref=f3e22] [cursor=pointer]:
+        - /url: /clients
+      - link "الصيانة الميدانية" [ref=f3e29] [cursor=pointer]:
+        - /url: /maintenance
+      - link "رادار المشرف" [ref=f3e35] [cursor=pointer]:
+        - /url: /supervisor
+      - link "متابعة الموظفين" [ref=f3e42] [cursor=pointer]:
+        - /url: /attendance
+      - link "أمر التشغيل" [ref=f3e47] [cursor=pointer]:
+        - /url: /workshop
+      - link "شغلي في الورشة" [ref=f3e53] [cursor=pointer]:
+        - /url: /my-workshop
+      - link "المخزون والمواد" [ref=f3e59] [cursor=pointer]:
+        - /url: /warehouse
+      - link "الفواتير" [ref=f3e65] [cursor=pointer]:
+        - /url: /finance
+      - link "الخزينة والمحاسبة" [ref=f3e71] [cursor=pointer]:
+        - /url: /accounting
+      - link "دعم تطبيق المندوبين" [ref=f3e77] [cursor=pointer]:
+        - /url: /rep-support
+      - link "الأرشيف والتقارير" [ref=f3e83] [cursor=pointer]:
+        - /url: /archive
+      - link "إعدادات النظام" [ref=f3e89] [cursor=pointer]:
+        - /url: /settings
+    - generic [ref=f3e95]:
+      - generic [ref=f3e96]:
+        - generic [ref=f3e97]: النظام يعمل
+        - generic [ref=f3e99]: MADAR v2.0.0-release
+      - generic [ref=f3e100]: منظومة محلية لإدارة العمليات
+  - generic [ref=f3e101]:
+    - banner [ref=f3e102]:
+      - generic [ref=f3e103]:
+        - button "فتح القائمة" [ref=f3e104] [cursor=pointer]
+        - generic [ref=f3e108]:
+          - heading "رادار المشرف والتتبع الميداني" [level=1] [ref=f3e109]
+          - generic [ref=f3e110]: مراقبة خطوط سير المناديب والأقمار الصناعية بالدقة الحية
+      - generic [ref=f3e111]:
+        - generic "حالة النظام" [ref=f3e112]:
+          - generic [ref=f3e113]: الخادم متصل
+          - generic [ref=f3e115]: تشغيل محلي
+        - button "الإشعارات، 1 غير مقروءة" [ref=f3e121] [cursor=pointer]:
+          - generic [aria-hidden] [ref=f3e126]: "1"
+        - generic "admin" [ref=f3e127]:
+          - generic [aria-hidden] [ref=f3e128]: S
+          - generic [ref=f3e129]:
+            - strong [ref=f3e130]: System Administrator
+            - generic [ref=f3e131]: المدير العام
+        - generic [ref=f3e132]:
+          - button "التبديل إلى المظهر الداكن" [ref=f3e133] [cursor=pointer]
+          - button "خروج" [ref=f3e137] [cursor=pointer]
+    - main [ref=f3e143]:
+      - generic [ref=f3e151]:
+        - generic [ref=f3e152]:
+          - generic [ref=f3e153]:
+            - generic [ref=f3e154]: FIELD OPERATIONS · SUPERVISOR
+            - heading "رادار الإشراف الميداني" [level=1] [ref=f3e155]
+            - paragraph [ref=f3e156]: متابعة مسارات المندوبين على الخريطة ومراجعة واعتماد صور الزيارات.
+          - generic [ref=f3e158]:
+            - link "تنزيل Excel المعتمد ↓" [ref=f3e159] [cursor=pointer]:
+              - /url: /api/supervisor/reports/approved-visits.xlsx
+            - button "تحديث الرادار ↻" [ref=f3e160] [cursor=pointer]
+        - tablist "أقسام الإشراف" [ref=f3e162]:
+          - tab "🗺️ الخريطة ومسارات المندوبين" [selected] [ref=f3e163] [cursor=pointer]
+          - tab "📋 المراجعات والتصحيحات (0)" [ref=f3e164] [cursor=pointer]
+        - generic [ref=f3e165]:
+          - generic [ref=f3e166]:
+            - generic [ref=f3e167]:
+              - text: المندوب
+              - combobox "المندوب" [ref=f3e168]:
+                - option "كل المندوبين · نظرة عامة"
+                - option "مندوب اختبار رادار" [selected]
+            - generic [ref=f3e169]:
+              - button "النهارده" [ref=f3e170] [cursor=pointer]
+              - button "آخر 7 أيام" [active] [ref=f3e172] [cursor=pointer]
+              - button "من–إلى" [ref=f3e174] [cursor=pointer]
+            - button "كل المندوبين" [ref=f3e209] [cursor=pointer]
+            - generic [ref=f3e176]: 4 نقطة GPS مسجلة
+          - status [ref=f3e264]:
+            - generic [ref=f3e269]: "أيام بدون نقاط GPS: 2026-11-27، 2026-11-28، 2026-11-29، 2026-11-30، 2026-12-02"
+          - generic [ref=f3e177]:
+            - generic:
+              - generic [ref=f3e178]:
+                - button "🗺️ خريطة مصر من سيرفر MADAR" [ref=f3e179] [cursor=pointer]:
+                  - generic [ref=f3e180]: 🗺️
+                  - generic [ref=f3e181]: خريطة مصر من سيرفر MADAR
+                - button "🌍 قمر صناعي (Esri)" [ref=f3e182] [cursor=pointer]:
+                  - generic [ref=f3e183]: 🌍
+                  - generic [ref=f3e184]: قمر صناعي (Esri)
+                - button "🌐 خريطة الشوارع (OSM)" [ref=f3e185] [cursor=pointer]:
+                  - generic [ref=f3e186]: 🌐
+                  - generic [ref=f3e187]: خريطة الشوارع (OSM)
+                - button "🏢 خريطة مضيئة (Carto)" [ref=f3e188] [cursor=pointer]:
+                  - generic [ref=f3e189]: 🏢
+                  - generic [ref=f3e190]: خريطة مضيئة (Carto)
+              - generic [ref=f3e191]:
+                - button "🎯 إظهار كل المناديب" [ref=f3e192] [cursor=pointer]
+                - button "⛶ ملء الشاشة" [ref=f3e193] [cursor=pointer]
+            - generic [ref=f3e210]:
+              - generic [ref=f3e211]:
+                - generic [ref=f3e212]: 📍
+                - generic [ref=f3e213]:
+                  - strong [ref=f3e214]: "مندوب اختبار رادار واقف في:"
+                  - generic [ref=f3e215]: شارع كامل صدقي، الفجاله، القاهرة
+                  - code [ref=f3e216]: 30.060000, 31.250000
+              - generic [ref=f3e217]:
+                - link "🗺️ خرائط Google ↗" [ref=f3e218] [cursor=pointer]:
+                  - /url: https://www.google.com/maps?q=30.060000,31.250000
+                - link "🚶 رؤية الشارع 360° ↗" [ref=f3e219] [cursor=pointer]:
+                  - /url: https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=30.060000,31.250000
+                - button "📋 نسخ" [ref=f3e220] [cursor=pointer]
+                - button "🔍 أقصى تكبير (19)" [ref=f3e221] [cursor=pointer]
+            - generic [ref=f3e270]:
+              - button "▶ تشغيل اليوم" [ref=f3e271] [cursor=pointer]
+              - slider "شريط تتبع اليوم" [ref=f3e272] [cursor=pointer]: "0"
+              - generic [ref=f3e273]:
+                - generic [ref=f3e274]: ⏱️ ١‏/١٢‏/٢٠٢٦، ١٢:٠٠ م
+                - generic [ref=f3e275]: 🚗 18 كم/س
+                - generic [ref=f3e276]: 25%
+              - button "1x" [ref=f3e277] [cursor=pointer]
+            - generic [ref=f3e194]:
+              - generic:
+                - generic:
+                  - img:
+                    - generic:
+                      - generic [ref=f3e278] [cursor=pointer]
+                      - generic [ref=f3e279] [cursor=pointer]
+                      - generic [ref=f3e280] [cursor=pointer]
+                      - generic [ref=f3e281] [cursor=pointer]
+                      - generic [ref=f3e282] [cursor=pointer]
+                      - generic [ref=f3e283] [cursor=pointer]
+                      - generic [ref=f3e284] [cursor=pointer]
+                - generic:
+                  - button "البداية" [ref=f3e285] [cursor=pointer]
+                  - button "النهاية" [ref=f3e287] [cursor=pointer]
+                  - button "🚗 ١‏/١٢‏/٢٠٢٦، ١٢:٠٠ م · 18 كم/س" [ref=f3e289] [cursor=pointer]:
+                    - generic:
+                      - generic: 🚗
+                      - generic: ١‏/١٢‏/٢٠٢٦، ١٢:٠٠ م · 18 كم/س
+                  - button "م مندوب اختبار راد خارج الوردية / أوفلاين" [ref=f3e290] [cursor=pointer]:
+                    - generic [ref=f3e294]:
+                      - generic [ref=f3e295]: م
+                      - generic [ref=f3e296]:
+                        - generic [ref=f3e297]: مندوب اختبار راد
+                        - generic [ref=f3e298]: خارج الوردية / أوفلاين
+                - generic [ref=f3e299]:
+                  - generic [ref=f3e302]:
+                    - generic [ref=f3e303]:
+                      - generic [ref=f3e304]: م
+                      - generic [ref=f3e305]:
+                        - strong [ref=f3e306]: مندوب اختبار رادار
+                        - generic [ref=f3e307]: خارج الوردية / أوفلاين
+                    - generic [ref=f3e308]:
+                      - generic [ref=f3e309]:
+                        - generic [ref=f3e310]: "📍 الموقع الحالي:"
+                        - generic [ref=f3e311]: شارع كامل صدقي، الفجاله، القاهرة
+                      - generic [ref=f3e312]:
+                        - generic [ref=f3e313]: "آخر إشارة GPS:"
+                        - generic [ref=f3e314]: ٣‏/١٢‏/٢٠٢٦، ١١:٠٠ ص (منذ 6 ساعة)
+                      - generic [ref=f3e315]:
+                        - generic [ref=f3e316]: "السرعة اللحظية:"
+                        - generic [ref=f3e317]: 0 كم/س
+                      - generic [ref=f3e318]:
+                        - generic [ref=f3e319]: "دقة الـ GPS:"
+                        - generic [ref=f3e320]: ±8 متر (دقة عالية)
+                      - generic [ref=f3e321]:
+                        - generic [ref=f3e322]: "الإحداثيات الدقيقة:"
+                        - code [ref=f3e323]: 30.060000, 31.250000
+                    - generic [ref=f3e324]:
+                      - link "🗺️ فتح الموقع على Google Maps ↗" [ref=f3e325] [cursor=pointer]:
+                        - /url: https://www.google.com/maps?q=30.060000,31.250000
+                      - link "🚶 رؤية الشارع ثلاثية الأبعاد (Street View) ↗" [ref=f3e326] [cursor=pointer]:
+                        - /url: https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=30.060000,31.250000
+                      - generic [ref=f3e327]:
+                        - button "📋 نسخ الإحداثيات" [ref=f3e328] [cursor=pointer]
+                        - button "🔍 تكبير الشارع (Zoom 19)" [ref=f3e329] [cursor=pointer]
+                  - button "Close popup" [ref=f3e331] [cursor=pointer]: ×
+              - generic:
+                - generic [ref=f3e205]:
+                  - button "Zoom in" [ref=f3e206] [cursor=pointer]: +
+                  - button "Zoom out" [ref=f3e207] [cursor=pointer]: −
+                - generic: © OpenStreetMap contributors · MADAR
+    - contentinfo [ref=f3e148]:
+      - generic [ref=f3e149]: MADAR V2
+      - generic [ref=f3e150]: نظام محلي لإدارة التشغيل والصيانة

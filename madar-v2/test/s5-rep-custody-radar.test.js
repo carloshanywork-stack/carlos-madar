@@ -201,3 +201,48 @@ test('map settings expose only key availability and radar retains recent, stale,
   assert.equal(readFileSync(new URL('../client/src/modules/supervisor/SupervisorRadarMap.jsx', import.meta.url), 'utf8')
     .includes('https://www.google.com/maps?q='), true);
 });
+
+test('supervisor rep route supports ?date= and inclusive ?from=&to= up to 31 days with Cairo midnight boundaries', async () => {
+  // 2026-12-01T21:59:59Z is 2026-12-01 23:59:59 in Africa/Cairo (UTC+2)
+  // 2026-12-01T22:00:00Z is 2026-12-02 00:00:00 in Africa/Cairo (UTC+2)
+  db.prepare(`INSERT INTO rep_location_breadcrumbs (user_id, work_date, latitude, longitude, accuracy, speed, recorded_at)
+    VALUES (?, '2026-12-01', 30.0444, 31.2357, 8, 25, '2026-12-01T21:59:59.000Z'),
+           (?, '2026-12-02', 30.0500, 31.2400, 8, 30, '2026-12-01T22:00:00.000Z'),
+           (?, '2026-12-03', 30.0600, 31.2500, 8, 20, '2026-12-03T10:00:00.000Z')`)
+    .run(rep.id, rep.id, rep.id);
+
+  // Single day preserves original shape
+  const single = await request(`/api/supervisor/reps/${rep.id}/route?date=2026-12-01`, admin.cookie);
+  assert.equal(single.status, 200);
+  assert.equal(single.body.date, '2026-12-01');
+  assert.equal(single.body.polyline.length, 1);
+  assert.equal(single.body.polyline[0].recordedAt, '2026-12-01T21:59:59.000Z');
+
+  // 7-day inclusive range with empty days
+  const rangeRes = await fetch(`${baseUrl}/api/supervisor/reps/${rep.id}/route?from=2026-12-01&to=2026-12-07`, {
+    headers: { Cookie: admin.cookie },
+  });
+  assert.equal(rangeRes.status, 200);
+  const cc = rangeRes.headers.get('cache-control') ?? '';
+  assert.ok(cc.includes('private') && cc.includes('no-store'));
+  const rangeBody = await rangeRes.json();
+  assert.equal(rangeBody.from, '2026-12-01');
+  assert.equal(rangeBody.to, '2026-12-07');
+  assert.equal(rangeBody.days.length, 7);
+  assert.deepEqual(rangeBody.days.map((d) => d.date), [
+    '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07',
+  ]);
+  assert.equal(rangeBody.days[0].polyline.length, 1);
+  assert.equal(rangeBody.days[1].polyline.length, 1);
+  assert.equal(rangeBody.days[1].polyline[0].recordedAt, '2026-12-01T22:00:00.000Z');
+  assert.equal(rangeBody.days[2].polyline.length, 1);
+  assert.equal(rangeBody.days[3].polyline.length, 0);
+
+  // >31 days rejected
+  const tooLong = await request(`/api/supervisor/reps/${rep.id}/route?from=2026-11-01&to=2026-12-05`, admin.cookie);
+  assert.equal(tooLong.status, 400);
+
+  // Unauthorized role rejected
+  const repForbidden = await request(`/api/supervisor/reps/${rep.id}/route?from=2026-12-01&to=2026-12-07`, rep.cookie);
+  assert.equal(repForbidden.status, 403);
+});

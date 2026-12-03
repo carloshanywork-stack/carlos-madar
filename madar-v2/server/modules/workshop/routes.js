@@ -94,6 +94,12 @@ router.post('/quotations/estimate-preview', (req, res, next) => {
       req.body.productType,
       req.body.specifications,
       req.body.targetMargin,
+      {
+        pricingMode: req.body.pricingMode,
+        manualNetSalePriceCents: req.body.manualNetSalePriceCents,
+        cutPlan: req.body.cutPlan,
+        salesTaxRateBps: req.body.salesTaxRateBps,
+      },
     );
     res.json(roleAware(result, req));
   } catch (error) {

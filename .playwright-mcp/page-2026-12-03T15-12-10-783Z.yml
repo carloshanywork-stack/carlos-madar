@@ -1,0 +1,179 @@
+- generic [ref=e69]:
+  - complementary [ref=e70]:
+    - generic [ref=e71]:
+      - img "شعار مدار" [ref=e73]
+      - generic [ref=e74]:
+        - generic [ref=e75]: MADAR
+        - generic [ref=e76]: نظام إدارة التشغيل والصيانة
+    - generic [ref=e77]: مساحات العمل
+    - navigation "التنقل الرئيسي" [ref=e78]:
+      - link "لوحة المتابعة" [ref=e79] [cursor=pointer]:
+        - /url: /
+      - link "العملاء" [ref=e87] [cursor=pointer]:
+        - /url: /clients
+      - link "الصيانة الميدانية" [ref=e94] [cursor=pointer]:
+        - /url: /maintenance
+      - link "رادار المشرف" [ref=e100] [cursor=pointer]:
+        - /url: /supervisor
+      - link "متابعة الموظفين" [ref=e107] [cursor=pointer]:
+        - /url: /attendance
+      - link "أمر التشغيل" [ref=e112] [cursor=pointer]:
+        - /url: /workshop
+      - link "شغلي في الورشة" [ref=e118] [cursor=pointer]:
+        - /url: /my-workshop
+      - link "المخزون والمواد" [ref=e124] [cursor=pointer]:
+        - /url: /warehouse
+      - link "الفواتير" [ref=e130] [cursor=pointer]:
+        - /url: /finance
+      - link "الخزينة والمحاسبة" [ref=e136] [cursor=pointer]:
+        - /url: /accounting
+      - link "دعم تطبيق المندوبين" [ref=e142] [cursor=pointer]:
+        - /url: /rep-support
+      - link "الأرشيف والتقارير" [ref=e148] [cursor=pointer]:
+        - /url: /archive
+      - link "إعدادات النظام" [ref=e154] [cursor=pointer]:
+        - /url: /settings
+    - generic [ref=e160]:
+      - generic [ref=e161]:
+        - generic [ref=e162]: النظام يعمل
+        - generic [ref=e164]: MADAR v2.0.0-release
+      - generic [ref=e165]: منظومة محلية لإدارة العمليات
+  - generic [ref=e166]:
+    - banner [ref=e167]:
+      - generic [ref=e168]:
+        - button "فتح القائمة" [ref=e169] [cursor=pointer]
+        - generic [ref=e173]:
+          - heading "لوحة المتابعة" [level=1] [ref=e174]
+          - generic [ref=e175]: صورة تشغيلية سريعة لأعمال النظام اليوم
+      - generic [ref=e176]:
+        - generic "حالة النظام" [ref=e177]:
+          - generic [ref=e178]: الخادم غير متاح
+          - generic [ref=e180]: تشغيل محلي
+        - button "الإشعارات" [ref=e186] [cursor=pointer]
+        - generic "admin" [ref=e191]:
+          - generic [aria-hidden] [ref=e192]: S
+          - generic [ref=e193]:
+            - strong [ref=e194]: System Administrator
+            - generic [ref=e195]: المدير العام
+        - generic [ref=e196]:
+          - button "التبديل إلى المظهر الداكن" [ref=e197] [cursor=pointer]
+          - button "خروج" [ref=e201] [cursor=pointer]
+    - main [ref=e207]:
+      - generic [ref=e208]:
+        - generic [ref=e209]:
+          - generic [ref=e210]: نظرة عامة · MADAR V2
+          - heading "صباح التشغيل الجيد" [level=1] [ref=e211]
+          - paragraph [ref=e212]: تابع حركة الصيانة والورشة والمخزون والتكاليف الفعلية من مساحة عمل واحدة.
+        - button "تحديث البيانات" [ref=e214] [cursor=pointer]
+      - generic [ref=e220]:
+        - link [ref=e221] [cursor=pointer]:
+          - /url: /clients
+          - article [ref=e222]:
+            - generic [ref=e223]: العملاء النشطون
+            - generic [ref=e231]: "1"
+            - strong [ref=e233]: ملفات العملاء المسجلة
+        - link [ref=e234] [cursor=pointer]:
+          - /url: /maintenance
+          - article [ref=e235]:
+            - generic [ref=e236]: الصيانة الميدانية
+            - generic [ref=e243]: "0"
+            - strong [ref=e245]: 0 بانتظار المراجعة
+        - link [ref=e246] [cursor=pointer]:
+          - /url: /workshop
+          - article [ref=e247]:
+            - generic [ref=e248]: تشغيل الورشة
+            - generic [ref=e255]: "0"
+            - strong [ref=e257]: 0 جاهز للتسليم
+        - link [ref=e258] [cursor=pointer]:
+          - /url: /warehouse
+          - article [ref=e259]:
+            - generic [ref=e260]: المخزون والمواد
+            - generic [ref=e267]: "0"
+            - strong [ref=e269]: مواد عند حد إعادة الطلب
+      - generic [ref=e270]:
+        - generic [ref=e272]:
+          - heading "مهامي حسب الصلاحية" [level=2] [ref=e273]
+          - paragraph [ref=e274]: قائمة قراءة من سجلات العمل المفتوحة في دورك الحالي.
+        - generic [ref=e276]:
+          - paragraph [ref=e281]: لا توجد مهام مفتوحة
+          - paragraph [ref=e282]: تظهر هنا المهام التي تنتظر دورك.
+      - generic [ref=e283]:
+        - generic [ref=e284]:
+          - generic [ref=e285]:
+            - heading "مؤشرات ربحية الورشة وتكاليف الأوامر (Job Costing & Profitability)" [level=2] [ref=e286]
+            - paragraph [ref=e287]: متابعة صافي المبيعات، تكاليف الإنتاج الفعلية (COGS)، مجمل الأرباح، ونسب الهامش والمارك آب.
+          - link [ref=e289] [cursor=pointer]:
+            - /url: /workshop
+            - button "أوامر الورشة" [ref=e290]
+        - generic [ref=e296]:
+          - generic [ref=e297]:
+            - generic [ref=e298]:
+              - generic [ref=e299]: صافي المبيعات (Net Sales)
+              - generic [ref=e300]: ‏٠٫٠٠ ج.م.‏
+              - generic [ref=e301]: إجمالي قيمة الأوامر المفوترة والمعتمدة
+            - generic [ref=e302]:
+              - generic [ref=e303]: تكلفة الإنتاج الفعلية (COGS)
+              - generic [ref=e304]: ‏٠٫٠٠ ج.م.‏
+              - generic [ref=e305]: "خامات: ‏٠٫٠٠ ج.م.‏ · أجور: ‏٠٫٠٠ ج.م.‏"
+            - generic [ref=e306]:
+              - generic [ref=e307]: مجمل الأرباح (Gross Profit)
+              - generic [ref=e308]: ‏٠٫٠٠ ج.م.‏
+              - generic [ref=e309]: الفرق بين سعر البيع والتكلفة الفعلية
+            - generic [ref=e310]:
+              - generic [ref=e311]: نسبة هامش الربح (Margin %)
+              - generic [ref=e312]: 0%
+              - generic [ref=e313]: الربح ÷ المبيعات (المستهدف >= 20%)
+            - generic [ref=e314]:
+              - generic [ref=e315]: نسبة العلامة (Markup %)
+              - generic [ref=e316]: 0%
+              - generic [ref=e317]: الربح ÷ التكلفة الفعلية (On Cost)
+          - generic [ref=e318]:
+            - generic [ref=e319]:
+              - generic [ref=e320]: التقدير المحفوظ · 0 أمر
+              - strong [ref=e321]: ‏٠٫٠٠ ج.م.‏ ربح متوقع
+              - generic [ref=e322]: مبيعات ‏٠٫٠٠ ج.م.‏ · تكلفة ‏٠٫٠٠ ج.م.‏
+            - generic [ref=e323]:
+              - generic [ref=e324]: الفعلي المفوتر · 0 أمر
+              - strong [ref=e325]: ‏٠٫٠٠ ج.م.‏ ربح فعلي
+              - generic [ref=e326]: مبيعات صافية ‏٠٫٠٠ ج.م.‏ · تكلفة ‏٠٫٠٠ ج.م.‏
+          - generic [ref=e327]:
+            - textbox "بحث أوامر الربحية" [ref=e333]:
+              - /placeholder: ابحث برقم الأمر أو العميل أو المنتج...
+            - combobox "تصفية حسب مرحلة الأمر" [ref=e334]:
+              - option "كل مراحل التشغيل" [selected]
+              - option "قيد التشغيل"
+              - option "جاهز للتسليم"
+              - option "تم التسليم ومؤرشف"
+            - combobox "تصفية حسب صحة الهامش" [ref=e335]:
+              - option "كل الهوامش" [selected]
+              - option "هوامش صحية ومطابقة (≥ 20%)"
+              - option "هوامش منخفضة (< 20%)"
+              - option "أوامر خاسرة (< 0%)"
+          - generic [ref=e337]:
+            - paragraph [ref=e343]: لا توجد أوامر مطابقة لخيارات التصفية
+            - paragraph [ref=e344]: جرّب تعديل كلمات البحث أو تصفية مراحل التشغيل أو الهامش.
+      - generic [ref=e345]:
+        - generic [ref=e346]:
+          - generic [ref=e347]:
+            - generic [ref=e348]:
+              - heading "أحدث أعمال الصيانة الميدانية" [level=2] [ref=e349]
+              - paragraph [ref=e350]: متابعة التشغيل دون بيانات مالية
+            - link "عرض الكل" [ref=e351] [cursor=pointer]:
+              - /url: /maintenance
+          - generic [ref=e356]:
+            - paragraph [ref=e362]: لا توجد أعمال صيانة حديثة
+            - paragraph [ref=e363]: ستظهر هنا الأوامر الجارية والمراجعة.
+        - generic [ref=e364]:
+          - generic [ref=e365]:
+            - generic [ref=e366]:
+              - heading "أحدث أوامر تشغيل الورشة" [level=2] [ref=e367]
+              - paragraph [ref=e368]: الإنتاج الجاري والأوامر الجاهزة للتسليم
+            - link "عرض الكل" [ref=e369] [cursor=pointer]:
+              - /url: /workshop
+          - generic [ref=e374]:
+            - paragraph [ref=e380]: الورشة هادئة حالياً
+            - paragraph [ref=e381]: ابدأ أمراً جديداً لمتابعة مراحل الإنتاج هنا.
+      - generic [ref=e382]: بيانات اللوحة مباشرة من واجهات MADAR V2 المحلية.
+    - contentinfo [ref=e387]:
+      - generic [ref=e388]: MADAR V2
+      - generic [ref=e389]: نظام محلي لإدارة التشغيل والصيانة
