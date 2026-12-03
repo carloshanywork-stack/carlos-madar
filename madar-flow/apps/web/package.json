@@ -2,6 +2,7 @@
   "name": "@madar/web",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@12.11.2",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -1,13 +1,15 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createDatabase } from '@madar/db';
 import { EXECUTION_QUEUE, type ExecutionQueueData } from '@madar/shared';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
-import { buildApp } from './app.js';
+import { buildApp } from './build-app.js';
 import { loadConfig } from './config.js';
-import type { EventSubscriber, EventSubscriberFactory } from './deps.js';
+import type { AppDeps, EventSubscriber, EventSubscriberFactory } from './deps.js';
 import { startOutboxDispatcher } from './lib/outbox.js';
 
 const env = loadConfig();
+const runsOnVercel = process.env.VERCEL === '1';
 const database = createDatabase(env.DATABASE_URL);
 const cache = new Redis(env.VALKEY_URL, {
   maxRetriesPerRequest: null,
@@ -35,7 +37,7 @@ const eventSubscriberFactory: EventSubscriberFactory = () => {
   return wrapper;
 };
 
-const app = await buildApp({
+const dependencies: AppDeps = {
   db: database.db,
   pool: database.pool,
   cache,
@@ -46,20 +48,12 @@ const app = await buildApp({
     close: () => executionQueue.close(),
   },
   eventSubscriberFactory,
-});
+};
 
-const stopOutboxDispatcher = startOutboxDispatcher({
-  db: database.db,
-  pool: database.pool,
-  cache,
-  env,
-  executionQueue: {
-    add: (name, data, opts) =>
-      executionQueue.add(name, data as unknown as ExecutionQueueData, opts),
-    close: () => executionQueue.close(),
-  },
-  eventSubscriberFactory,
-});
+const app = await buildApp(dependencies);
+const stopOutboxDispatcher = runsOnVercel
+  ? undefined
+  : startOutboxDispatcher(dependencies);
 
 cache.on('error', (error: Error) => {
   app.log.error({ err: error }, 'Valkey connection error');
@@ -77,7 +71,7 @@ async function shutdown(signal: string): Promise<void> {
   app.log.info({ signal }, 'Shutting down');
 
   try {
-    stopOutboxDispatcher();
+    stopOutboxDispatcher?.();
     await app.close();
     await executionQueue.close();
     await queueConnection.quit();
@@ -90,7 +84,13 @@ async function shutdown(signal: string): Promise<void> {
   }
 }
 
-process.on('SIGTERM', () => void shutdown('SIGTERM'));
-process.on('SIGINT', () => void shutdown('SIGINT'));
+export default async function handler(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  await app.ready();
+  app.server.emit('request', request, response);
+}
 
-await app.listen({ host: env.HOST, port: env.PORT });
+if (!runsOnVercel || process.env.MADAR_FLOW_LOCAL_LISTEN === '1') {
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  await app.listen({ host: env.HOST, port: env.PORT });
+}

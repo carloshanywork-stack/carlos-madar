@@ -1,0 +1,29 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "flow-web": {
+      "root": "madar-flow/apps/web",
+      "framework": "vite",
+      "installCommand": "pnpm install --frozen-lockfile",
+      "buildCommand": "pnpm --filter @madar/web... run build",
+      "outputDirectory": "dist",
+      "routes": [
+        { "handle": "filesystem" },
+        { "src": "/.*", "dest": "/index.html" }
+      ]
+    },
+    "flow-api": {
+      "root": "madar-flow/apps/api",
+      "framework": "fastify",
+      "entrypoint": "src/index.ts",
+      "installCommand": "pnpm install --frozen-lockfile",
+      "buildCommand": "pnpm --filter @madar/api... run build",
+      "devCommand": "MADAR_FLOW_LOCAL_LISTEN=1 pnpm run dev"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/v1", "destination": { "service": "flow-api" } },
+    { "source": "/api/v1/(.*)", "destination": { "service": "flow-api" } },
+    { "source": "/(.*)", "destination": { "service": "flow-web" } }
+  ]
+}

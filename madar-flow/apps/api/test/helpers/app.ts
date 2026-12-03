@@ -1,6 +1,6 @@
 import { createDatabase } from '@madar/db';
 import type { Env } from '@madar/shared';
-import { buildApp } from '../../src/app.js';
+import { buildApp } from '../../src/build-app.js';
 import type { AppDeps, EventSubscriber, ExecutionQueue } from '../../src/deps.js';
 
 export const hasTestDatabase = Boolean(process.env.TEST_DATABASE_URL);

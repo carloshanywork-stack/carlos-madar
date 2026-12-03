@@ -7,8 +7,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': {
-        target: 'http://localhost:3001',
+      '/api/v1': {
+        target: process.env.MADAR_FLOW_DEV_API_ORIGIN || 'http://localhost:3001',
         changeOrigin: true,
       },
     },
