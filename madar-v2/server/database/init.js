@@ -3345,6 +3345,9 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateCostValuationAndOverheadRates(database);
     migrateMaterialsCatalogFields(database);
     migrateWarehouseSchemaFreeze(database);
+    // The reference-price seed inserts materials with face_orientation, so
+    // install that column before the catalog migration seeds the rows.
+    migrateWorkshopJobTemplates(database);
     migrateMaterialReferencePrices(database);
     migrateQuotationCutSnapshots(database);
     migrateWorkshopCostCloseoutMetrics(database);
@@ -3357,7 +3360,6 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateWorkshopExecutionEvidence(database);
     migrateWorkshopMaterialIssueOperations(database);
     migrateWorkshopOffcutEngineering(database);
-    migrateWorkshopJobTemplates(database);
     migratePayrollAdvanceSettlement(database);
     migrateRepCustodyOperations(database);
     migrateMaintenanceCardArchiving(database);
