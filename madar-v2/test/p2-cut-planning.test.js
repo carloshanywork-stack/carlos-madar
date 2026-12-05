@@ -140,6 +140,42 @@ test('worked fixture reproduces exact coordinates, remnants, cost, net, tax and 
   assert.equal(b.perPieceAverageCents, 70000);
 });
 
+test('rotation fits a piece that does not fit until turned and changes the sheet outcome', () => {
+  const input = workedInputs();
+  input.catalogSnapshot.materials[0].dimensions = { widthMm: 1100, heightMm: 750 };
+  input.stockSnapshot.sheets = [{ code: SHEET_CODE, availableQuantity: 1, dimensions: { widthMm: 1100, heightMm: 750 }, unitValueCents: 100000 }];
+  input.itemLines[0].part.widthMm = 700;
+  input.itemLines[0].part.heightMm = 1000;
+  input.catalogSnapshot.cutting.minRemnantWidthMm = 40;
+  input.catalogSnapshot.cutting.minRemnantLengthMm = 40;
+  input.catalogSnapshot.cutting.rotationAllowed = false;
+  const withoutRotation = calculateCutPlanning(input);
+  assert.equal(withoutRotation.cutPlan.placements.length, 0);
+  assert.equal(withoutRotation.shortages.length, 1);
+
+  input.catalogSnapshot.cutting.rotationAllowed = true;
+  const withRotation = calculateCutPlanning(input);
+  assert.equal(withRotation.cutPlan.placements.length, 1);
+  assert.equal(withRotation.cutPlan.placements[0].rotation, 'rotated');
+  assert.equal(withRotation.cutPlan.sources.length, 1);
+  assert.notDeepEqual(withRotation.cutPlan.sources[0].remnants, withoutRotation.cutPlan.sources[0]?.remnants ?? []);
+});
+
+test('fixed material or piece orientation blocks rotation even when the cutting option is enabled', () => {
+  const input = workedInputs();
+  input.stockSnapshot.sheets = [{ code: SHEET_CODE, availableQuantity: 1, dimensions: { widthMm: 1100, heightMm: 750 }, unitValueCents: 100000 }];
+  input.itemLines[0].part.widthMm = 700;
+  input.itemLines[0].part.heightMm = 1000;
+  input.catalogSnapshot.cutting.rotationAllowed = true;
+
+  input.catalogSnapshot.materials[0].faceOrientation = 'fixed';
+  assert.equal(calculateCutPlanning(input).cutPlan.placements.length, 0);
+
+  input.catalogSnapshot.materials[0].faceOrientation = 'none';
+  input.itemLines[0].part.faceOrientation = 'fixed';
+  assert.equal(calculateCutPlanning(input).cutPlan.placements.length, 0);
+});
+
 test('identical inputs are byte-equal; a changed input changes the fingerprint', () => {
   const inputs = workedInputs();
   const first = calculateCutPlanning(inputs);

@@ -74,8 +74,8 @@ function BusinessRoutes({ user }) {
         <Route path="/maintenance/:id" element={<MaintenanceOrderDetail />} />
         <Route path="/supervisor" element={canViewSupervisor ? <SupervisorRadarPage /> : <Navigate to="/" replace />} />
         <Route path="/attendance" element={canViewAttendance ? <StaffHubPage isAdmin={role === 'admin'} /> : <Navigate to="/" replace />} />
-        <Route path="/workshop" element={<WorkshopPage canMutate={canMutateWorkshop} canViewFinance={canViewFinance} />} />
-        <Route path="/workshop/procurement" element={<WorkshopPage canMutate={canMutateWorkshop} canViewFinance={canViewFinance} defaultStage="procurement" />} />
+        <Route path="/workshop" element={<WorkshopPage canMutate={canMutateWorkshop} canViewFinance={canViewFinance} canManageCatalog={canMutateWarehouse} />} />
+        <Route path="/workshop/procurement" element={<WorkshopPage canMutate={canMutateWorkshop} canViewFinance={canViewFinance} canManageCatalog={canMutateWarehouse} defaultStage="procurement" />} />
         <Route path="/workshop/:id" element={<WorkshopOrderDetail canMutate={canMutateWorkshop} canViewFinance={canViewFinance} />} />
         <Route path="/my-workshop" element={<TechnicianWorkspacePage />} />
         <Route path="/warehouse" element={<WarehousePage canMutate={canMutateWarehouse} canViewFinancialDetails={canViewFinance} />} />

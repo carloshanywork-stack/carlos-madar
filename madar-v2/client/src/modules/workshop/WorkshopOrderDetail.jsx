@@ -10,6 +10,7 @@ import Button from '../../components/ui/Button.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import Icon from '../../components/ui/Icon.jsx';
 import LoadingState from '../../components/ui/LoadingState.jsx';
+import Modal from '../../components/ui/Modal.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Toast from '../../components/ui/Toast.jsx';
 import { Input } from '../../components/ui/Field.jsx';
@@ -61,6 +62,9 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
   const [dragging, setDragging] = useState(false);
   const [deliveryMonth, setDeliveryMonth] = useState('');
   const [actualReturns, setActualReturns] = useState([]);
+  const [invoiceDetails, setInvoiceDetails] = useState(null);
+  const [invoiceLoading, setInvoiceLoading] = useState(false);
+  const [invoiceError, setInvoiceError] = useState('');
   const { notice, showToast, clearToast } = useToast();
 
   useEffect(() => {
@@ -154,6 +158,42 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
         ${traveler.blockers.length ? `<section><h2>عائق التجهيز</h2><ul>${traveler.blockers.map((item) => `<li>${escapeTravelerText(item)}</li>`).join('')}</ul></section>` : ''}<div class="actions"><button onclick="window.print()">طباعة / حفظ PDF</button></div></main></body></html>`);
       popup.document.close();
       popup.focus();
+    } catch (caught) {
+      popup.close();
+      showToast(errorMessage(caught), 'error');
+    }
+  }
+
+  async function loadLinkedInvoice() {
+    if (!canViewFinance || !order?.salesInvoice?.id) return null;
+    setInvoiceLoading(true);
+    setInvoiceError('');
+    try {
+      const invoice = await api.get(`/api/workshop/orders/${id}/invoice`);
+      setInvoiceDetails(invoice);
+      return invoice;
+    } catch (caught) {
+      setInvoiceError(errorMessage(caught));
+      showToast(errorMessage(caught), 'error');
+      return null;
+    } finally { setInvoiceLoading(false); }
+  }
+
+  async function printLinkedInvoice() {
+    if (!canViewFinance || !order?.salesInvoice?.id) return;
+    const popup = window.open('', '_blank');
+    if (!popup) { showToast('اسمح بفتح نافذة مستقلة لطباعة الفاتورة.', 'error'); return; }
+    popup.opener = null;
+    popup.document.write('<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>الفاتورة</title><body>جارٍ تحميل الفاتورة المرتبطة…</body></html>');
+    try {
+      const invoice = await api.get(`/api/workshop/orders/${id}/invoice`);
+      setInvoiceDetails(invoice);
+      const lines = (invoice.salesLines ?? []).map((line) => `<tr><td>${escapeTravelerText(line.description)}</td><td>${escapeTravelerText(line.quantity)}</td><td>${escapeTravelerText(line.unit)}</td><td>${escapeTravelerText(formatMoney(line.unit_price_cents))}</td><td>${escapeTravelerText(formatMoney(line.line_total_cents))}</td></tr>`).join('');
+      popup.document.open();
+      popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${escapeTravelerText(invoice.code)} · فاتورة</title><style>body{font-family:Arial,sans-serif;color:#17263c;margin:0;padding:28px}main{max-width:900px;margin:auto}header{border-bottom:2px solid #187b68;padding-bottom:14px}h1{margin:0 0 10px}table{width:100%;border-collapse:collapse;margin:20px 0}th,td{padding:8px;border:1px solid #dce4e8;text-align:right}th{background:#f3f7f5}.totals{display:grid;gap:8px;max-width:350px;margin-right:auto}.totals div{display:flex;justify-content:space-between}.grand{font-size:18px;border-top:2px solid #187b68;padding-top:8px}@media print{body{padding:0}}</style></head><body><main><header><h1>فاتورة بيع · MADAR</h1><div>رقم الفاتورة: <strong>${escapeTravelerText(invoice.code)}</strong></div><div>أمر التشغيل: <strong>${escapeTravelerText(invoice.workshop_order_code ?? order.order_code)}</strong></div><div>العميل: <strong>${escapeTravelerText(invoice.client_name ?? order.client?.name)}</strong></div><div>التاريخ: <strong>${escapeTravelerText(formatDate(invoice.created_at))}</strong></div></header><table><thead><tr><th>البيان</th><th>الكمية</th><th>الوحدة</th><th>سعر الوحدة</th><th>الإجمالي</th></tr></thead><tbody>${lines || '<tr><td colspan="5">لا توجد بنود مفصلة مسجلة.</td></tr>'}</tbody></table><div class="totals"><div><span>الصافي</span><strong>${escapeTravelerText(formatMoney(invoice.subtotal_cents))}</strong></div><div><span>الضريبة المسجلة</span><strong>${escapeTravelerText(formatMoney(invoice.tax_cents))}</strong></div><div class="grand"><span>الإجمالي</span><strong>${escapeTravelerText(formatMoney(invoice.total_cents))}</strong></div></div></main></body></html>`);
+      popup.document.close();
+      popup.focus();
+      popup.print();
     } catch (caught) {
       popup.close();
       showToast(errorMessage(caught), 'error');
@@ -336,6 +376,46 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
         </div>
       </section>
 
+      {order.status === 'delivered_archived' && <section className="madar-panel madar-section madar-archive-order-history">
+        <div className="madar-panel-header"><div><h2>السجل التاريخي لأمر التشغيل</h2><p>قراءة فقط من البيانات التي سُجلت وقت التنفيذ والتسليم.</p></div></div>
+        <div className="madar-panel-body madar-stack">
+          <div className="madar-archive-order-meta">
+            <span>رقم الأمر <strong className="madar-code">{order.order_code}</strong></span>
+            <span>العميل <strong>{order.client?.name ?? 'غير مسجل'}</strong></span>
+            <span>تاريخ التسليم <strong>{order.delivered_at ? formatDate(order.delivered_at) : 'غير مسجل في السجل التاريخي'}</strong></span>
+            <span>المسؤول عند الإنشاء <strong>{order.created_by_name || 'غير مسجل في السجل التاريخي'}</strong></span>
+            <span>موعد التسليم المحدد <strong>{order.target_delivery_date ? formatDate(order.target_delivery_date) : 'غير مسجل'}</strong></span>
+            <span>الموظفون المعيّنون <strong>{order.technicians?.map((employee) => employee.name).join('، ') || 'غير مسجل في الأمر القديم'}</strong></span>
+          </div>
+          <div>
+            <h3>منفذو مراحل العمل</h3>
+            {traceLoading ? <LoadingState label="جارٍ تحميل سجل المراحل" /> : trace?.production?.stageLogs?.length ? (
+              <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>المرحلة</th><th>الإجراء</th><th>نفّذها</th><th>التاريخ</th><th>المدة</th><th>الملاحظة</th></tr></thead><tbody>
+                {trace.production.stageLogs.map((log) => <tr key={log.id}><td>{log.stage_name || 'غير مسجل'}</td><td>{log.action || 'غير مسجل'}</td><td>{log.employee_name || 'غير مسجل'}</td><td>{log.created_at ? formatDate(log.created_at) : 'غير مسجل'}</td><td>{log.duration_minutes == null ? 'غير مسجل' : `${log.duration_minutes} دقيقة`}</td><td>{log.notes || '—'}</td></tr>)}
+              </tbody></table></div>
+            ) : <p className="madar-small madar-muted">لا يوجد سجل مراحل محفوظ لهذا الأمر؛ لم تُستنتج أسماء من سجلات أخرى.</p>}
+          </div>
+          <div>
+            <h3>الخامات المخصصة</h3>
+            {order.productionPreparation?.materials?.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th></tr></thead><tbody>
+              {order.productionPreparation.materials.map((material) => <tr key={material.materialId}><td>{material.materialCode} · {material.materialName}</td><td>{material.quantity}</td></tr>)}
+            </tbody></table></div> : <p className="madar-small madar-muted">لا توجد تخصيصات خامات مسجلة لهذا الأمر التاريخي.</p>}
+          </div>
+          <div>
+            <h3>الصرف والمرتجعات</h3>
+            {order.materialConsumption?.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>الحركة</th><th>الخامة</th><th>الكمية</th><th>المخزن</th><th>التاريخ</th><th>المرجع</th><th>ملف التشغيل المرتبط</th></tr></thead><tbody>
+              {order.materialConsumption.map((movement) => <tr key={movement.id}><td>{movement.kind === 'return' ? 'مرتجع' : movement.kind === 'issue' ? 'مصروف' : movement.kind || 'غير مسجل'}</td><td>{movement.material_name || 'غير مسجل'} · {movement.material_code ?? '—'}</td><td>{movement.quantity == null ? 'غير مسجل' : `${movement.quantity} ${movement.unit || ''}`}</td><td>{movement.warehouse === 'main' ? 'رئيسي' : movement.warehouse === 'secondary' ? 'ثانوي' : 'غير مسجل'}</td><td>{movement.created_at ? formatDate(movement.created_at) : 'غير مسجل'}</td><td>{movement.reference || 'غير مسجل'}</td><td>{movement.design_file_id ? <a href={`/api/workshop/designs/${movement.design_file_id}/download`}>{movement.design_file_name || `ملف ${movement.design_file_id}`}</a> : 'لا يوجد ربط محفوظ'}</td></tr>)}
+            </tbody></table></div> : <p className="madar-small madar-muted">لا توجد حركات صرف أو إرجاع مسجلة؛ لا يُفترض أن ذلك يعني صفرًا.</p>}
+          </div>
+          <div>
+            <h3>البواقي الناتجة</h3>
+            {order.offcuts?.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>الباقي</th><th>المقاس</th><th>الكمية</th><th>تاريخ التسجيل</th><th>المرجع</th></tr></thead><tbody>
+              {order.offcuts.map((offcut) => <tr key={offcut.id}><td>{offcut.name} · {offcut.material_code || 'صنف غير مرتبط'}</td><td>{offcut.dimensions || 'غير مسجل'}</td><td>{offcut.quantity == null ? 'غير مسجل' : `${offcut.quantity} ${offcut.unit || ''}`}</td><td>{offcut.created_at ? formatDate(offcut.created_at) : 'غير مسجل'}</td><td>{offcut.tag_code || `باقي #${offcut.id}`}</td></tr>)}
+            </tbody></table></div> : <p className="madar-small madar-muted">لا توجد بواقي مرتبطة مسجلة لهذا الأمر.</p>}
+          </div>
+        </div>
+      </section>}
+
       {/* Missing-Rate Surfacing Warning Banner */}
       {hasMissingRates && (
         <div className="madar-missing-rate-alert madar-section" role="alert">
@@ -495,10 +575,26 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
       )}
 
       {canViewFinance && order.salesInvoice && (
-        <div className="madar-alert madar-alert-success madar-section">
-          <Icon name="file" size={15} /> فاتورة البيع <strong className="madar-code">{order.salesInvoice.code}</strong> · الإجمالي {formatMoney(order.salesInvoice.total_cents)} · المحصّل {formatMoney(order.salesInvoice.paid_total_cents)} · المتبقي {formatMoney(order.salesInvoice.remaining_cents)} · <Badge status={order.salesInvoice.payment_status} />
+        <div className="madar-alert madar-alert-success madar-section madar-invoice-linked">
+          <div><Icon name="file" size={15} /> فاتورة البيع <strong className="madar-code">{order.salesInvoice.code}</strong> · الإجمالي {formatMoney(order.salesInvoice.total_cents)} · المحصّل {formatMoney(order.salesInvoice.paid_total_cents)} · المتبقي {formatMoney(order.salesInvoice.remaining_cents)} · <Badge status={order.salesInvoice.payment_status} /></div>
+          <div className="madar-inline-wrap">
+            <Button size="small" variant="secondary" disabled={invoiceLoading} onClick={() => void loadLinkedInvoice()}>{invoiceLoading ? 'جارٍ التحميل…' : 'عرض الفاتورة'}</Button>
+            <Button size="small" variant="primary" disabled={invoiceLoading} onClick={() => void printLinkedInvoice()}>طباعة الفاتورة</Button>
+          </div>
         </div>
       )}
+      {canViewFinance && order.status === 'delivered_archived' && !order.salesInvoice && (
+        <div className="madar-alert madar-alert-info madar-section">لا توجد فاتورة مرتبطة مسجلة لهذا الأمر التاريخي. فتح الأمر لا ينشئ فاتورة.</div>
+      )}
+      {invoiceError && canViewFinance && <div className="madar-section"><Alert tone="error">{invoiceError}</Alert></div>}
+      {canViewFinance && <Modal open={invoiceDetails !== null} onClose={() => setInvoiceDetails(null)} title="فاتورة البيع المرتبطة" description={invoiceDetails ? `${invoiceDetails.code} · ${invoiceDetails.workshop_order_code ?? order.order_code}` : ''} wide>
+        {invoiceDetails && <div className="madar-stack">
+          <div className="madar-inline-wrap"><span>العميل: <strong>{invoiceDetails.client_name ?? order.client?.name ?? 'غير مسجل'}</strong></span><span>التاريخ: <strong>{formatDate(invoiceDetails.created_at)}</strong></span><Badge status={invoiceDetails.payment_status} /></div>
+          {invoiceDetails.salesLines?.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>البند</th><th>الكمية</th><th>الوحدة</th><th>سعر الوحدة</th><th>الإجمالي</th></tr></thead><tbody>{invoiceDetails.salesLines.map((line) => <tr key={line.id}><td>{line.description}</td><td>{line.quantity}</td><td>{line.unit || '—'}</td><td>{formatMoney(line.unit_price_cents)}</td><td>{formatMoney(line.line_total_cents)}</td></tr>)}</tbody></table></div> : <EmptyState icon="file" title="لا توجد بنود مفصلة" description="الفاتورة التاريخية لا تحتوي على بنود مبيعات مفصلة مسجلة." />}
+          <div className="madar-invoice-totals"><span>الصافي <strong>{formatMoney(invoiceDetails.subtotal_cents)}</strong></span><span>الضريبة <strong>{formatMoney(invoiceDetails.tax_cents)}</strong></span><span>الإجمالي <strong>{formatMoney(invoiceDetails.total_cents)}</strong></span></div>
+          <Button variant="primary" icon="printer" onClick={() => void printLinkedInvoice()}>طباعة الفاتورة</Button>
+        </div>}
+      </Modal>}
 
       {/* Linked Procurement Section */}
       {(trace?.procurement?.requests?.length > 0 || trace?.procurement?.purchaseOrders?.length > 0) && (
@@ -617,17 +713,19 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
         <section className="madar-panel madar-section">
           <div className="madar-panel-header">
             <div>
-              <h2>حركة المواد والخامات المنصرفة</h2>
+              <h2>حركة المواد والخامات</h2>
               <p>مصدر الصرف ومخزون الورشة</p>
             </div>
           </div>
           <div className="madar-table-wrap">
             <table className="madar-table">
-              <thead><tr><th>المادة</th><th>المخزن</th><th>الرسم المرتبط بالصرف</th><th>المرجع</th><th>التاريخ</th></tr></thead>
+              <thead><tr><th>نوع الحركة</th><th>المادة</th><th>الكمية</th><th>المخزن</th><th>ملف التشغيل المرتبط</th><th>المرجع</th><th>التاريخ</th></tr></thead>
               <tbody>
                 {order.materialConsumption.map((movement) => (
                   <tr key={movement.id}>
+                    <td>{movement.kind === 'return' ? 'مرتجع' : movement.kind === 'issue' ? 'مصروف' : movement.kind || 'غير مسجل'}</td>
                     <td>{movement.material_name} · {movement.material_code ?? ''}</td>
+                    <td>{movement.quantity == null ? 'غير مسجل' : `${movement.quantity} ${movement.unit || ''}`}</td>
                     <td>{movement.warehouse === 'main' ? 'رئيسي' : 'ثانوي'}</td>
                     <td>{movement.design_file_id
                       ? <a href={`/api/workshop/designs/${movement.design_file_id}/download`} target="_blank" rel="noreferrer">

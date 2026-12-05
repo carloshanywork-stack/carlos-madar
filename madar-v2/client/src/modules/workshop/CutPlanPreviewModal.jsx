@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../../lib/api.js';
 import { errorMessage, formatMoney } from '../../lib/format.js';
 import { useApi } from '../../lib/useApi.js';
@@ -7,15 +8,8 @@ import Modal from '../../components/ui/Modal.jsx';
 import { Input, Select } from '../../components/ui/Field.jsx';
 
 function emptyPart() {
-  return { name: '', materialCode: '', widthMm: '', heightMm: '', lengthMm: '', quantity: '1', thicknessMm: '', color: '', finish: '' };
+  return { name: '', materialCode: '', widthMm: '', heightMm: '', lengthMm: '', quantity: '1', thicknessMm: '', color: '', finish: '', faceOrientation: 'none' };
 }
-
-const JOB_TEMPLATES = [
-  { code: 'acrylic-sign', version: 1, label: 'لافتة أكريليك', family: 'sheet' },
-  { code: 'steel-frame', version: 1, label: 'هيكل حديد', family: 'profile' },
-  { code: 'mixed', version: 1, label: 'شغل مختلط', family: 'mixed' },
-  { code: 'free', version: 1, label: 'قالب حر', family: 'free' },
-];
 
 function profileDimensions(material) {
   if (String(material.family ?? '').toLowerCase() !== 'profile') return null;
@@ -56,6 +50,7 @@ function catalogEntry(material) {
     materialType: material.type ?? null,
     color: material.color ?? null,
     finish: material.finish ?? null,
+    faceOrientation: material.face_orientation ?? 'none',
     thicknessMicrons: dimensions.thicknessMicrons ?? (dimensions.thicknessMm == null ? null : Math.round(dimensions.thicknessMm * 1000)),
     dimensions: dimensions.widthMm && dimensions.heightMm
       ? { widthMm: dimensions.widthMm, heightMm: dimensions.heightMm }
@@ -66,9 +61,16 @@ function catalogEntry(material) {
   };
 }
 
-export default function CutPlanPreviewModal({ open, onClose, materials = [], canViewFinance = false, onUsePlan }) {
+export default function CutPlanPreviewModal({ open, onClose, materials = [], canViewFinance = false, canManageTemplates = false, canManageCatalog = false, onUsePlan }) {
   const { data: offcutsData } = useApi('/api/warehouse/offcuts', { enabled: open });
+  const { data: templatesData, reload: reloadTemplates } = useApi('/api/workshop/job-templates', { enabled: open });
+  const { data: managedTemplatesData, reload: reloadManagedTemplates } = useApi(
+    canManageTemplates ? '/api/workshop/job-templates/manage' : null,
+    { enabled: open },
+  );
   const offcuts = Array.isArray(offcutsData) ? offcutsData : [];
+  const templates = templatesData?.templates ?? [];
+  const managedTemplates = managedTemplatesData?.templates ?? [];
   const selectableMaterials = useMemo(() => materials.filter((material) => (
     material.dimensions?.widthMm && material.dimensions?.heightMm
   ) || profileDimensions(material)), [materials]);
@@ -76,21 +78,17 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
   const [kerfMm, setKerfMm] = useState('3');
   const [rotationAllowed, setRotationAllowed] = useState('no');
   const [parts, setParts] = useState([emptyPart()]);
-  const [templateCode, setTemplateCode] = useState('free');
+  const [templateCode, setTemplateCode] = useState('manual');
+  const [templateSnapshot, setTemplateSnapshot] = useState(null);
+  const [templateManagerOpen, setTemplateManagerOpen] = useState(false);
+  const [templateMessage, setTemplateMessage] = useState('');
   const [selectedOffcutIds, setSelectedOffcutIds] = useState([]);
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!open || parts.some((part) => part.materialCode)) return;
-    const first = selectableMaterials.find((material) => material.family !== 'profile') ?? selectableMaterials[0];
-    if (first) setParts([{ ...emptyPart(), materialCode: first.code, name: first.name,
-      thicknessMm: first.dimensions?.thicknessMm ?? (profileDimensions(first)?.thicknessMicrons / 1000 || ''),
-      color: first.color ?? '', finish: first.finish ?? '' }]);
-  }, [open, parts, selectableMaterials]);
-
   function updatePart(index, field, value) {
+    setPreview(null);
     setParts((current) => current.map((part, position) => {
       if (position !== index) return part;
       if (field !== 'materialCode') return { ...part, [field]: value };
@@ -103,31 +101,127 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
         thicknessMm: material?.dimensions?.thicknessMm ?? (profile ? profile.thicknessMicrons / 1000 : ''),
         color: material?.color ?? '',
         finish: material?.finish ?? '',
+        faceOrientation: material?.face_orientation === 'fixed' ? 'fixed' : 'none',
       };
     }));
   }
 
-  function applyTemplate(code) {
-    setTemplateCode(code);
-    const template = JOB_TEMPLATES.find((entry) => entry.code === code) ?? JOB_TEMPLATES.at(-1);
-    const sheets = selectableMaterials.filter((material) => !profileDimensions(material));
-    const profiles = selectableMaterials.filter((material) => profileDimensions(material));
-    const acrylic = sheets.find((material) => /acrylic|أكريليك|اكريليك/i.test(`${material.code} ${material.name} ${material.type ?? ''}`)) ?? sheets[0];
-    const steel = profiles.find((material) => /steel|حديد|iron/i.test(`${material.code} ${material.name}`)) ?? profiles[0];
-    const suggested = template.family === 'sheet' ? [{ material: acrylic, name: 'لوحة أكريليك' }]
-      : template.family === 'profile' ? [{ material: steel, name: 'قطاع الهيكل' }]
-        : template.family === 'mixed' ? [{ material: acrylic, name: 'لوحة أكريليك' }, { material: steel, name: 'قطاع الهيكل' }]
-          : [{ material: null, name: '' }];
-    setParts(suggested.map(({ material, name }) => ({
-      ...emptyPart(),
-      materialCode: material?.code ?? '',
-      name: material?.name ? `${name} — ${material.name}` : name,
-      thicknessMm: material?.dimensions?.thicknessMm ?? (material ? profileDimensions(material)?.thicknessMicrons / 1000 : ''),
-      color: material?.color ?? '',
-      finish: material?.finish ?? '',
-    })));
+  function templatePayloadSnapshot() {
+    const families = new Set(parts.filter((part) => part.materialCode)
+      .map((part) => profileDimensions(materialByCode.get(part.materialCode)) ? 'profile' : 'sheet'));
+    const family = families.size > 1 ? 'mixed' : families.values().next().value ?? 'free';
+    return {
+      family, kerfMm: kerfMm === '' ? '' : Number(kerfMm), rotationAllowed: rotationAllowed === 'yes',
+      parts: parts.map((part) => ({ ...part })),
+    };
+  }
+
+  function hasEnteredValues() {
+    return kerfMm !== '3' || rotationAllowed !== 'no' || selectedOffcutIds.length > 0
+      || parts.some((part) => Object.entries(part).some(([key, value]) => {
+        if (key === 'quantity') return value !== '1';
+        return key !== 'faceOrientation' && value !== '' && value !== 'none';
+      }));
+  }
+
+  function applyTemplate(code, { confirmReplace = true } = {}) {
+    if (code === 'manual') {
+      setTemplateCode('manual');
+      setTemplateSnapshot(null);
+      setTemplateMessage('بدون قالب — إدخال يدوي. لم يتغير أي حقل.');
+      return true;
+    }
+    const template = templates.find((entry) => entry.code === code && entry.active);
+    if (!template) return false;
+    if (confirmReplace && hasEnteredValues()
+        && !window.confirm(`اختيار «${template.label}» سيستبدل البنود وإعدادات القص الحالية. هل تريد المتابعة؟`)) return false;
+    const payload = template.payload ?? {};
+    const nextParts = (payload.parts ?? []).map((saved) => {
+      const requestedMaterial = String(saved.materialCode ?? '');
+      const material = materialByCode.get(requestedMaterial);
+      return {
+        ...emptyPart(), ...saved,
+        materialCode: material ? requestedMaterial : '',
+        thicknessMm: saved.thicknessMm ?? material?.dimensions?.thicknessMm ?? '',
+        color: saved.color ?? material?.color ?? '',
+        finish: saved.finish ?? material?.finish ?? '',
+        faceOrientation: saved.faceOrientation === 'fixed' || material?.face_orientation === 'fixed' ? 'fixed' : 'none',
+      };
+    });
+    setParts(nextParts.length ? nextParts : [emptyPart()]);
+    if (payload.kerfMm !== '' && payload.kerfMm !== undefined) setKerfMm(String(payload.kerfMm));
+    setRotationAllowed(payload.rotationAllowed === true ? 'yes' : 'no');
     setSelectedOffcutIds([]);
     setPreview(null);
+    setTemplateCode(template.code);
+    setTemplateSnapshot(template);
+    const filled = [];
+    if (nextParts.some((part) => part.name)) filled.push('اسم القطعة');
+    if (nextParts.some((part) => part.materialCode)) filled.push('الخامة');
+    if (nextParts.some((part) => part.widthMm || part.heightMm || part.lengthMm)) filled.push('الأبعاد');
+    if (nextParts.some((part) => part.quantity)) filled.push('العدد');
+    if (nextParts.some((part) => part.thicknessMm !== '' || part.color || part.finish)) filled.push('السمك واللون والتشطيب');
+    if (nextParts.some((part) => part.faceOrientation === 'fixed')) filled.push('اتجاه القطعة');
+    if (payload.kerfMm !== '' && payload.kerfMm !== undefined) filled.push('عرض القطع (Kerf)');
+    if (payload.rotationAllowed !== undefined) filled.push(`خيار اللف 90° (${payload.rotationAllowed ? 'مفعّل' : 'مغلق'})`);
+    const missingCodes = [...new Set((payload.parts ?? []).map((part) => part.materialCode).filter((materialCode) => materialCode && !materialByCode.has(materialCode)))];
+    setTemplateMessage(`حُمّل القالب «${template.label}» إصدار ${template.version}. الحقول المعبأة: ${filled.join('، ') || 'لا توجد؛ القالب يترك البنود فارغة'}.${missingCodes.length ? ` أصناف غير متاحة في الكتالوج تُركت فارغة: ${missingCodes.join('، ')}.` : ''}`);
+  }
+
+  async function saveCurrentAsTemplate() {
+    const label = window.prompt('اسم قالب الشغل الجديد:');
+    if (!label?.trim()) return;
+    setBusy(true);
+    try {
+      const saved = await api.post('/api/workshop/job-templates', { label: label.trim(), payload: templatePayloadSnapshot() });
+      await Promise.all([reloadTemplates(), reloadManagedTemplates()]);
+      setTemplateCode(saved.code);
+      setTemplateSnapshot(saved);
+      setTemplateMessage(`تم حفظ «${saved.label}» في النظام كإصدار ${saved.version}.`);
+    } catch (caught) { setError(errorMessage(caught)); }
+    finally { setBusy(false); }
+  }
+
+  async function saveTemplateVersion() {
+    const current = managedTemplates.find((template) => template.code === templateCode && template.active);
+    if (!current) return;
+    setBusy(true);
+    try {
+      const saved = await api.post(`/api/workshop/job-templates/${encodeURIComponent(current.code)}/versions`, {
+        label: current.label, payload: templatePayloadSnapshot(),
+      });
+      await Promise.all([reloadTemplates(), reloadManagedTemplates()]);
+      setTemplateSnapshot(saved);
+      setTemplateMessage(`حُفظت التعديلات كإصدار ${saved.version} من «${saved.label}».`);
+    } catch (caught) { setError(errorMessage(caught)); }
+    finally { setBusy(false); }
+  }
+
+  async function duplicateTemplate(template) {
+    const label = window.prompt('اسم النسخة الجديدة:', `${template.label} — نسخة`);
+    if (!label?.trim()) return;
+    setBusy(true);
+    try {
+      const saved = await api.post(`/api/workshop/job-templates/${encodeURIComponent(template.code)}/duplicate`, { label: label.trim() });
+      await Promise.all([reloadTemplates(), reloadManagedTemplates()]);
+      setTemplateMessage(`تم نسخ القالب إلى «${saved.label}» بإصدار مستقل.`);
+    } catch (caught) { setError(errorMessage(caught)); }
+    finally { setBusy(false); }
+  }
+
+  async function deactivateTemplate(template) {
+    if (!window.confirm(`سيُخفى «${template.label}» من الاختيارات الجديدة مع الاحتفاظ بإصداراته التاريخية. تعطيله؟`)) return;
+    setBusy(true);
+    try {
+      await api.post(`/api/workshop/job-templates/${encodeURIComponent(template.code)}/deactivate`, {});
+      await Promise.all([reloadTemplates(), reloadManagedTemplates()]);
+      if (templateCode === template.code) {
+        setTemplateCode('manual');
+        setTemplateSnapshot(null);
+      }
+      setTemplateMessage(`تم تعطيل «${template.label}»؛ الإصدارات المرتبطة بالعروض القديمة محفوظة.`);
+    } catch (caught) { setError(errorMessage(caught)); }
+    finally { setBusy(false); }
   }
 
   function buildInputs() {
@@ -168,7 +262,7 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
             thicknessMicrons: part.thicknessMm !== '' ? Math.round(Number(part.thicknessMm) * 1000) : catalogEntry(material).thicknessMicrons ?? 0,
             color: part.color || material.color || '',
             finish: part.finish || material.finish || '',
-            faceOrientation: 'none',
+            faceOrientation: part.faceOrientation === 'fixed' || material.face_orientation === 'fixed' ? 'fixed' : 'none',
           },
         });
       }
@@ -223,10 +317,13 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
     }));
     const selectedCatalog = [...used.values()].map(catalogEntry);
     return {
-      templateSnapshot: {
-        code: templateCode,
-        version: JOB_TEMPLATES.find((entry) => entry.code === templateCode)?.version ?? 1,
-        label: JOB_TEMPLATES.find((entry) => entry.code === templateCode)?.label ?? 'قالب حر',
+      templateSnapshot: templateSnapshot ? {
+        code: templateSnapshot.code,
+        version: templateSnapshot.version,
+        label: templateSnapshot.label,
+        payload: templateSnapshot.payload,
+      } : {
+        code: null, version: null, label: 'بدون قالب — إدخال يدوي', payload: templatePayloadSnapshot(),
       },
       catalogSnapshot: {
         cutting: { kerfMm: Number(kerfMm) || 0, rotationAllowed: rotationAllowed === 'yes' },
@@ -271,6 +368,7 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
     || offcut.material_kind === 'unknown');
 
   return (
+    <>
     <Modal open={open} title="معاينة خطة القص (قراءة فقط)" onClose={onClose} wide>
       <div className="madar-stack">
         {error && <div className="madar-alert madar-alert-error">{error}</div>}
@@ -279,29 +377,39 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
         </div>
 
         {!selectableMaterials.length && (
-          <div className="madar-alert madar-alert-warning">لا توجد خامات ذات مقاس موثق في الكتالوج. لا تُخمّن الأبعاد القديمة.</div>
+          <div className="madar-alert madar-alert-warning">
+            لا توجد خامات قص ذات مقاس موثّق في الكتالوج؛ لذلك عُطّلت المعاينة. لن نخمّن الأبعاد.
+            {canManageCatalog && <> <Link className="madar-table-link" to="/warehouse">افتح المخزون لإكمال بيانات الصنف ومقاسه.</Link></>}
+          </div>
+        )}
+        {!!materials.filter((material) => material.dimension_review_required).length && selectableMaterials.length > 0 && (
+          <div className="madar-small madar-muted">هناك {materials.filter((material) => material.dimension_review_required).length} صنفًا يحتاج مراجعة مقاسه في المخزون، ولن يظهر في قائمة القص حتى توثيق أبعاده.
+            {canManageCatalog && <> <Link className="madar-table-link" to="/warehouse">إكمال بيانات المخزون</Link></>}
+          </div>
         )}
 
         <div className="madar-cut-plan-controls">
           <Select label="قالب الشغل" value={templateCode} onChange={(event) => applyTemplate(event.target.value)}>
-            {JOB_TEMPLATES.map((template) => <option key={template.code} value={template.code}>{template.label} — إصدار {template.version}</option>)}
+            <option value="manual">بدون قالب — إدخال يدوي</option>
+            {templates.map((template) => <option key={`${template.code}-${template.version}`} value={template.code}>{template.label} — إصدار {template.version}</option>)}
           </Select>
-          <Input label="عرض القطع (Kerf مم)" type="number" min="0" value={kerfMm} onChange={(event) => setKerfMm(event.target.value)} />
-          <Select label="السماح بالدوران" value={rotationAllowed} onChange={(event) => setRotationAllowed(event.target.value)}>
-            <option value="no">بدون دوران</option>
-            <option value="yes">دوران مسموح</option>
-          </Select>
+          {canManageTemplates && <div className="madar-inline-wrap madar-cut-template-actions">
+            <Button size="small" variant="secondary" onClick={() => setTemplateManagerOpen(true)}>إدارة قوالب الشغل</Button>
+            <Button size="small" variant="ghost" disabled={busy} onClick={saveCurrentAsTemplate}>حفظ قالب من الإدخال الحالي</Button>
+          </div>}
         </div>
+        {templateMessage && <div className="madar-alert madar-alert-info" role="status">{templateMessage}</div>}
 
-        <div style={{ display: 'grid', gap: 8 }}>
+        <div className="madar-cut-plan-parts">
           {parts.map((part, index) => {
             const material = materialByCode.get(part.materialCode);
             const profile = material ? profileDimensions(material) : null;
+            const materialFixed = material?.face_orientation === 'fixed';
             return (
               <div key={index} className="madar-cut-plan-part-row">
-                <Input label={index === 0 ? 'اسم القطعة' : undefined} value={part.name}
+                <Input className="madar-cut-part-name" label="اسم القطعة" value={part.name}
                   onChange={(event) => updatePart(index, 'name', event.target.value)} />
-                <Select label={index === 0 ? 'الصنف / الخامة' : undefined} value={part.materialCode}
+                <Select className="madar-cut-part-material" label="الصنف / الخامة" value={part.materialCode}
                   onChange={(event) => updatePart(index, 'materialCode', event.target.value)}>
                   <option value="">اختر الصنف...</option>
                   {selectableMaterials.map((option) => {
@@ -313,37 +421,62 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
                     const price = canViewFinance
                       ? ` · ${unitCost == null ? 'سعر غير مسجل' : formatMoney(unitCost)}`
                       : '';
-                    return <option key={option.id} value={option.code}>{option.name} ({option.code}) · {available}{reserved}{price}</option>;
+                    return <option key={option.id} value={option.code} title={`${option.name} · SKU ${option.sku || option.code}`}>{option.name} · SKU {option.sku || option.code} · {available}{reserved}{price}{option.face_orientation === 'fixed' ? ' · اتجاه ثابت' : ''}</option>;
                   })}
                 </Select>
                 {profile ? (
-                  <Input label={index === 0 ? `طول القص (مم) — مقطع ${profile.sectionWidthMm}×${profile.sectionHeightMm}×${profile.thicknessMicrons / 1000}` : undefined}
+                  <Input label={`الطول (مم) — مقطع ${profile.sectionWidthMm}×${profile.sectionHeightMm}×${profile.thicknessMicrons / 1000}`}
                     type="number" min="1" value={part.lengthMm} onChange={(event) => updatePart(index, 'lengthMm', event.target.value)} />
                 ) : (
                   <>
-                    <Input label={index === 0 ? 'الطول (مم)' : undefined} type="number" min="1" value={part.widthMm}
+                    <Input label="الطول (مم)" type="number" min="1" value={part.widthMm}
                       onChange={(event) => updatePart(index, 'widthMm', event.target.value)} />
-                    <Input label={index === 0 ? 'العرض (مم)' : undefined} type="number" min="1" value={part.heightMm}
+                    <Input label="العرض (مم)" type="number" min="1" value={part.heightMm}
                       onChange={(event) => updatePart(index, 'heightMm', event.target.value)} />
                   </>
                 )}
-                <Input label={index === 0 ? 'العدد' : undefined} type="number" min="1" value={part.quantity}
+                <Input label="العدد" type="number" min="1" value={part.quantity}
                   onChange={(event) => updatePart(index, 'quantity', event.target.value)} />
-                {material && <>
-                  <Input label={index === 0 ? 'السمك (مم)' : undefined} type="number" min="0" step="0.1" value={part.thicknessMm}
+                <Button className="madar-cut-part-remove" variant="ghost" icon="trash" iconOnly aria-label={`حذف بند ${index + 1}`} disabled={parts.length === 1}
+                  onClick={() => { setPreview(null); setParts((current) => current.filter((_, position) => position !== index)); }} />
+                {material && <div className="madar-cut-part-details">
+                  <Input label="السمك (مم)" type="number" min="0" step="0.1" value={part.thicknessMm}
                     onChange={(event) => updatePart(index, 'thicknessMm', event.target.value)} />
-                  <Input label={index === 0 ? 'اللون' : undefined} value={part.color}
+                  <Input label="اللون" value={part.color}
                     onChange={(event) => updatePart(index, 'color', event.target.value)} />
-                  <Input label={index === 0 ? 'التشطيب' : undefined} value={part.finish}
+                  <Input label="التشطيب" value={part.finish}
                     onChange={(event) => updatePart(index, 'finish', event.target.value)} />
-                </>}
-                <Button variant="ghost" icon="trash" iconOnly aria-label="حذف المجموعة" disabled={parts.length === 1}
-                  onClick={() => setParts((current) => current.filter((_, position) => position !== index))} />
+                  {!profile && <Select label="اتجاه القطعة" value={materialFixed ? 'fixed' : part.faceOrientation}
+                    disabled={materialFixed} onChange={(event) => updatePart(index, 'faceOrientation', event.target.value)}>
+                    <option value="none">يمكن تدويرها</option><option value="fixed">اتجاه ثابت</option>
+                  </Select>}
+                  {materialFixed && <div className="madar-small madar-alert madar-alert-warning">اللف ممنوع: اتجاه الخامة ثابت حسب بطاقة المخزون.</div>}
+                </div>}
               </div>
             );
           })}
-          <div><Button variant="secondary" size="small" onClick={() => setParts((current) => [...current, emptyPart()])}>إضافة مجموعة قطع</Button></div>
+          <div><Button variant="secondary" size="small" onClick={() => { setPreview(null); setParts((current) => [...current, emptyPart()]); }}>إضافة مجموعة قطع</Button></div>
         </div>
+
+        {parts.some((part) => {
+          const material = materialByCode.get(part.materialCode);
+          return material && !profileDimensions(material);
+        }) && <details className="madar-cut-advanced">
+          <summary>إعدادات القص المتقدمة</summary>
+          <div className="madar-cut-plan-controls">
+            <Input label="عرض القطع (Kerf مم)" type="number" min="0" value={kerfMm} onChange={(event) => { setPreview(null); setKerfMm(event.target.value); }} />
+            <label className="madar-cut-rotation-setting">
+              <span>السماح بلف القطعة 90° على اللوح</span>
+              <select value={rotationAllowed} onChange={(event) => { setPreview(null); setRotationAllowed(event.target.value); }}>
+                <option value="no">بدون لف — الوضع الافتراضي</option>
+                <option value="yes">السماح باللف 90°</option>
+              </select>
+              <small>ممكن يوفر خامة. اقفله لو اتجاه النقشة أو عروق الخشب لازم يفضل ثابت</small>
+              {parts.some((part) => part.faceOrientation === 'fixed' || materialByCode.get(part.materialCode)?.face_orientation === 'fixed')
+                && <small className="madar-cut-fixed-note">القطع ذات الاتجاه الثابت ستظل بلا لف حتى مع تفعيل هذا الخيار.</small>}
+            </label>
+          </div>
+        </details>}
 
         {usableOffcuts.length > 0 && (
           <fieldset className="madar-cut-plan-offcuts">
@@ -355,8 +488,11 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
               return (
                 <label key={offcut.id} className="madar-cut-plan-offcut-row">
                   <input type="checkbox" checked={selectedOffcutIds.includes(Number(offcut.id))}
-                    onChange={(event) => setSelectedOffcutIds((current) => event.target.checked
-                      ? [...current, Number(offcut.id)] : current.filter((id) => id !== Number(offcut.id)))} />
+                    onChange={(event) => {
+                      setPreview(null);
+                      setSelectedOffcutIds((current) => event.target.checked
+                        ? [...current, Number(offcut.id)] : current.filter((id) => id !== Number(offcut.id)));
+                    }} />
                   <span>{offcut.tag_code} · {offcut.name} ({offcut.material_code}) — {dimensions ? `${dimensions.widthMm}×${dimensions.heightMm} مم` : `${offcut.dimensions}؛ المقاس غير مؤكد`}</span>
                   <span>{offcut.available_quantity ?? offcut.quantity} {offcut.unit}{canViewFinance && <> — دفتري {formatMoney(offcut.unit_cost_cents)}</>}</span>
                 </label>
@@ -389,5 +525,34 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
         </div>
       </div>
     </Modal>
+    {canManageTemplates && <Modal open={templateManagerOpen} title="إدارة قوالب الشغل"
+      description="كل تعديل يُحفظ كإصدار جديد؛ الإصدارات المستخدمة في عروض قديمة تظل محفوظة."
+      onClose={() => setTemplateManagerOpen(false)} wide>
+      <div className="madar-stack">
+        {templateMessage && <div className="madar-alert madar-alert-info" role="status">{templateMessage}</div>}
+        {managedTemplates.length ? <div className="madar-template-list">
+          {managedTemplates.map((template) => <article className="madar-template-card" key={template.code}>
+            <div>
+              <strong>{template.label}</strong>
+              <small>{template.code} · إصدار {template.version} · {template.active ? 'نشط' : 'معطّل'}</small>
+              <small>{template.payload?.parts?.length ?? 0} بند محفوظ · {template.payload?.rotationAllowed ? 'اللف مفعّل في القالب' : 'بدون لف'}</small>
+            </div>
+            <div className="madar-inline-wrap">
+              {template.active && <Button size="small" variant="secondary" disabled={busy} onClick={() => {
+                if (applyTemplate(template.code)) setTemplateManagerOpen(false);
+              }}>تحميل للتعديل</Button>}
+              <Button size="small" variant="ghost" disabled={busy} onClick={() => void duplicateTemplate(template)}>تكرار</Button>
+              {template.active && <Button size="small" variant="ghost" disabled={busy} onClick={() => void deactivateTemplate(template)}>تعطيل</Button>}
+            </div>
+          </article>)}
+        </div> : <div className="madar-empty-state">لا توجد قوالب محفوظة بعد. استخدم «حفظ قالب من الإدخال الحالي» بعد تجهيز البنود.</div>}
+        <div className="madar-inline-wrap">
+          <Button variant="secondary" disabled={busy} onClick={() => void saveCurrentAsTemplate()}>حفظ الإدخال الحالي كقالب جديد</Button>
+          {templateCode !== 'manual' && managedTemplates.some((template) => template.code === templateCode && template.active)
+            && <Button variant="primary" disabled={busy} onClick={() => void saveTemplateVersion()}>حفظ التعديلات كإصدار جديد</Button>}
+        </div>
+      </div>
+    </Modal>}
+    </>
   );
 }

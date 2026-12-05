@@ -28,9 +28,10 @@ function findWorkshopOrder(orderId, database = db) {
   const id = positiveId(orderId, 'orderId');
   const order = database.prepare(`
     SELECT order_record.*, client.code AS client_code, client.storage_code AS client_storage_code,
-      client.name AS client_name
+      client.name AS client_name, creator.full_name AS created_by_name
     FROM workshop_orders AS order_record
     JOIN clients AS client ON client.id = order_record.client_id
+    LEFT JOIN users AS creator ON creator.id = order_record.created_by
     WHERE order_record.id = ? AND order_record.deleted_at IS NULL
   `).get(id);
   if (!order) throw new HttpError(404, 'Workshop order was not found.');
@@ -631,13 +632,13 @@ export function getWorkshopOrder(orderId, database = db) {
       material.code AS material_code,
       COALESCE(material.name, offcut.name) AS material_name,
       COALESCE(material.unit, offcut.unit) AS unit,
-      movement.warehouse, movement.reference, movement.notes, movement.created_at,
+      movement.kind, movement.quantity, movement.warehouse, movement.reference, movement.notes, movement.created_at,
       movement.design_file_id, design_file.original_name AS design_file_name
     FROM inventory_movements movement
     LEFT JOIN materials material ON material.id = movement.material_id
     LEFT JOIN secondary_warehouse_offcuts offcut ON offcut.id = movement.offcut_id
     LEFT JOIN workshop_design_files design_file ON design_file.id = movement.design_file_id
-    WHERE movement.source_type = 'workshop_order' AND movement.source_id = ? AND movement.kind = 'issue'
+    WHERE movement.source_type = 'workshop_order' AND movement.source_id = ? AND movement.kind IN ('issue', 'return')
     ORDER BY movement.id
   `).all(order.id);
   const offcuts = database.prepare(`
@@ -671,8 +672,11 @@ export function getWorkshopOrder(orderId, database = db) {
   const productionPreparation = order.production_gate_version === 1 ? {
     ...(preparation ?? { designFileId: null, materialsMode: 'unset', cutSnapshotId: approvedPlan.snapshot?.id ?? null }),
     materials: database.prepare(`
-      SELECT material_id AS materialId, required_quantity AS quantity
-      FROM workshop_production_material_requirements WHERE order_id = ? ORDER BY material_id
+      SELECT requirement.material_id AS materialId, requirement.required_quantity AS quantity,
+        material.code AS materialCode, material.name AS materialName
+      FROM workshop_production_material_requirements requirement
+      JOIN materials material ON material.id = requirement.material_id
+      WHERE requirement.order_id = ? ORDER BY requirement.material_id
     `).all(order.id),
     offcuts: database.prepare(`SELECT requirement.offcut_id AS offcutId,
         requirement.required_quantity AS quantity, requirement.design_file_id AS designFileId,

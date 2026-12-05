@@ -164,7 +164,7 @@ export function getPurchaseInvoiceOperation(operationIdInput, actorId = null, da
   }
   return {
     operationId: operationIdInput.toLowerCase(),
-    invoice: readInvoice(Number(row.invoice_id), database),
+    invoice: getInvoice(Number(row.invoice_id), database),
     recordedAt: row.created_at,
   };
 }
@@ -223,7 +223,8 @@ export function nextInvoiceCode(prefix, database) {
   return `${prefix}-${String(largest + 1).padStart(4, '0')}`;
 }
 
-function readInvoice(invoiceId, database) {
+export function getInvoice(invoiceId, database = db) {
+  const id = positiveId(invoiceId, 'invoiceId');
   const invoice = database.prepare(`
     SELECT invoice.*, client.code AS client_code, client.name AS client_name,
       workshop_order.order_code AS workshop_order_code
@@ -231,7 +232,7 @@ function readInvoice(invoiceId, database) {
     LEFT JOIN clients client ON client.id = invoice.client_id
     LEFT JOIN workshop_orders workshop_order ON workshop_order.id = invoice.workshop_order_id
     WHERE invoice.id = ?
-  `).get(invoiceId);
+  `).get(id);
   if (!invoice) throw new HttpError(404, 'Invoice was not found.');
   const items = database.prepare(`
     SELECT id, line_number, material_id, material_code, material_name,
@@ -430,7 +431,7 @@ export function createPurchaseInvoice(input, actorId = null, database = db) {
   }).immediate();
 
   return {
-    ...readInvoice(result.invoiceId, database),
+    ...getInvoice(result.invoiceId, database),
     ...(result.idempotent ? { idempotent: true } : {}),
   };
 }
@@ -461,7 +462,7 @@ export function createMatchedPurchaseInvoice(input, actorId = null, database = d
     WHERE purchase_order_id = ? AND kind = 'purchase' AND deleted_at IS NULL
   `).get(purchaseOrderId);
   if (existing) {
-    return readInvoice(existing.id, database);
+    return getInvoice(existing.id, database);
   }
 
   const supplier = requireText(body.supplier ?? po.supplier, 'supplier', { maxLength: 200 });
@@ -569,7 +570,7 @@ export function createMatchedPurchaseInvoice(input, actorId = null, database = d
     return id;
   }).immediate();
 
-  return readInvoice(invoiceId, database);
+  return getInvoice(invoiceId, database);
 }
 
 export function insertSalesInvoiceForWorkshopOrder(workshopOrderId, actorId = null, database = db) {
@@ -581,11 +582,11 @@ export function insertSalesInvoiceForWorkshopOrder(workshopOrderId, actorId = nu
   if (!order) throw new HttpError(404, 'Workshop order was not found.');
   // Delivering an order whose invoice was already issued at quotation approval
   // must reuse that document instead of creating a second one.
-  if (order.sales_invoice_id !== null) return readInvoice(order.sales_invoice_id, database);
+  if (order.sales_invoice_id !== null) return getInvoice(order.sales_invoice_id, database);
   const existing = database.prepare(`
     SELECT id FROM invoices WHERE workshop_order_id = ? AND kind = 'sales' AND deleted_at IS NULL
   `).get(id);
-  if (existing) return readInvoice(existing.id, database);
+  if (existing) return getInvoice(existing.id, database);
   if (order.status !== 'ready') throw new HttpError(409, 'Only ready workshop orders can be invoiced on delivery.');
   const totalCents = nonNegativeInteger(order.sale_price_cents, 'sale_price_cents');
   const code = nextInvoiceCode('INV', database);
@@ -637,7 +638,7 @@ export function insertSalesInvoiceForWorkshopOrder(workshopOrderId, actorId = nu
     }
     return id;
   })();
-  return readInvoice(invoiceId, database);
+  return getInvoice(invoiceId, database);
 }
 
 /**
@@ -655,11 +656,11 @@ export function createSalesInvoiceForQuotationOrder(
     SELECT id, order_code, client_id, product_name, sales_invoice_id FROM workshop_orders WHERE id = ? AND deleted_at IS NULL
   `).get(orderId);
   if (!order) throw new HttpError(404, 'Workshop order was not found.');
-  if (order.sales_invoice_id !== null) return readInvoice(order.sales_invoice_id, database);
+  if (order.sales_invoice_id !== null) return getInvoice(order.sales_invoice_id, database);
   const existing = database.prepare(`
     SELECT id FROM invoices WHERE workshop_order_id = ? AND kind = 'sales' AND deleted_at IS NULL
   `).get(orderId);
-  if (existing) return readInvoice(existing.id, database);
+  if (existing) return getInvoice(existing.id, database);
 
   const subtotal = nonNegativeInteger(subtotalCents, 'subtotalCents');
   const tax = nonNegativeInteger(taxCents, 'taxCents');
@@ -716,7 +717,7 @@ export function createSalesInvoiceForQuotationOrder(
     }
     return id;
   })();
-  return readInvoice(invoiceId, database);
+  return getInvoice(invoiceId, database);
 }
 
 export function recordPurchasePayment(invoiceId, input, actorId = null, database = db) {
@@ -798,7 +799,7 @@ export function recordPurchasePayment(invoiceId, input, actorId = null, database
       },
     });
     const response = {
-      invoice: readInvoice(id, database),
+      invoice: getInvoice(id, database),
       treasuryEntry: database.prepare('SELECT * FROM treasury_entries WHERE id = ?').get(treasuryEntryId),
     };
     if (operation) {
@@ -889,7 +890,7 @@ export function recordSalesReceipt(invoiceId, input, actorId = null, database = 
       actorId,
     });
     const response = {
-      invoice: readInvoice(id, database),
+      invoice: getInvoice(id, database),
       treasuryEntry: database.prepare('SELECT * FROM treasury_entries WHERE id = ?').get(treasuryEntryId),
     };
     if (operation) {

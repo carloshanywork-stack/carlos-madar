@@ -37,7 +37,7 @@ function escapeHtml(value) {
   })[character]);
 }
 
-export default function WorkshopPage({ canMutate = false, canViewFinance = false, defaultStage = null }) {
+export default function WorkshopPage({ canMutate = false, canViewFinance = false, canManageCatalog = false, defaultStage = null }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const queryTab = searchParams.get('tab');
   const [stage, setStage] = useState(defaultStage || queryTab || 'in_production');
@@ -404,6 +404,8 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
                         <Button size="small" variant="secondary" icon="check" onClick={() => { setFormError(''); setReadyOrder(order); }}>جاهز</Button>
                       ) : canMutate && order.status === 'ready' ? (
                         <Button size="small" icon="arrow" disabled={saving} onClick={() => deliverOrder(order)}>تسليم</Button>
+                      ) : order.status === 'delivered_archived' ? (
+                        <Link className="madar-button madar-button-secondary madar-button-small" to={`/workshop/${order.id}`}>عرض التفاصيل</Link>
                       ) : (
                         <span className="madar-table-muted">—</span>
                       )}
@@ -433,6 +435,8 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
         onClose={() => setCutPlanOpen(false)}
         materials={materials ?? []}
         canViewFinance={canViewFinance}
+        canManageTemplates={canMutate}
+        canManageCatalog={canManageCatalog}
         onUsePlan={(inputs) => {
           setCutPlanDraft(inputs);
           setEstimatorOpen(true);
