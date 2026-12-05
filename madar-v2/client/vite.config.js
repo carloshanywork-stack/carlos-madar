@@ -16,6 +16,7 @@ export default defineConfig(({ mode }) => {
   const releaseBuild = process.env.MADAR_ANDROID_BUILD_TYPE === 'release';
   const liveReloadBuild = capacitorTarget === 'rep' && !releaseBuild && process.env.MADAR_REP_LIVE_RELOAD === 'true';
   const standaloneBuild = capacitorBuild && !liveReloadBuild;
+  const apiProxyTarget = process.env.MADAR_V2_API_PROXY_TARGET?.trim() || 'http://127.0.0.1:3000';
   const apiServerUrl = projectEnv.VITE_MADAR_API_BASE_URL
     || projectEnv.MADAR_REP_SERVER_URL
     || process.env.MADAR_REP_SERVER_URL
@@ -75,7 +76,7 @@ export default defineConfig(({ mode }) => {
       // API and the clients, so the dev server must be allowed to read it.
       fs: { allow: [projectRoot] },
       proxy: {
-        '/api': 'http://127.0.0.1:3000',
+        '/api': apiProxyTarget,
       },
     },
   };

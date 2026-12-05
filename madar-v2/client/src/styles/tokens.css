@@ -7,19 +7,29 @@
   --madar-ink-soft: #213550;
   --madar-accent: #187b68;
   --madar-accent-strong: #116754;
+  --madar-on-accent: #ffffff;
+  --madar-on-success: #ffffff;
   --madar-accent-pale: #e7f4ef;
   --madar-gold: #dcaa52;
   --madar-kicker: #187b68;
   --madar-text: #17263c;
+  --madar-text-bright: #15243a;
+  --madar-text-muted: var(--madar-muted);
   --madar-muted: #748197;
   --madar-border: #e4e9ef;
   --madar-surface: #ffffff;
   --madar-surface-alt: #f5f7fa;
+  --madar-surface-subtle: var(--madar-surface-alt);
   --madar-canvas: #f2f5f8;
+  --madar-primary: var(--madar-accent);
   --madar-selected: #e8f2ff;
   --madar-danger: #bd4e51;
+  --madar-danger-pale: #fff2f2;
   --madar-warning: #ae741d;
+  --madar-warning-pale: #fff8e6;
   --madar-success: #27866d;
+  --madar-success-pale: #e7f4ef;
+  --madar-focus-ring: rgba(24, 123, 104, 0.28);
   --madar-shadow: 0 16px 42px rgba(24, 43, 69, 0.08);
   --madar-page-gutter: clamp(14px, 2.5vw, 42px);
   --madar-safe-top: env(safe-area-inset-top, 0px);
@@ -71,17 +81,26 @@
   --madar-border-subtle: rgba(255, 255, 255, 0.07);
   --madar-accent: #14b8a6;
   --madar-accent-strong: #0d9488;
+  --madar-on-accent: #05231f;
+  --madar-on-success: #05231f;
   --madar-accent-pale: rgba(20, 184, 166, 0.14);
   --madar-gold: #fbbf24;
   --madar-kicker: #e5b869;
   --madar-text: #f1f5f9;
   --madar-text-bright: #ffffff;
+  --madar-text-muted: var(--madar-muted);
   --madar-muted: #94a3b8;
+  --madar-surface-subtle: var(--madar-surface-alt);
+  --madar-primary: var(--madar-accent);
   --madar-selected: #1e3048;
   --madar-hover: #1c2738;
   --madar-danger: #f87171;
+  --madar-danger-pale: rgba(248, 113, 113, 0.14);
   --madar-warning: #fbbf24;
+  --madar-warning-pale: rgba(251, 191, 36, 0.14);
   --madar-success: #34d399;
+  --madar-success-pale: rgba(52, 211, 153, 0.14);
+  --madar-focus-ring: rgba(20, 184, 166, 0.38);
   --madar-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.05);
 }
 
@@ -91,6 +110,6 @@
 #madar-app button { color: inherit; }
 #madar-app button:focus-visible, #madar-app a:focus-visible, #madar-app input:focus-visible,
 #madar-app select:focus-visible, #madar-app textarea:focus-visible {
-  outline: 3px solid rgba(24, 123, 104, 0.24);
+  outline: 3px solid var(--madar-focus-ring, rgba(24, 123, 104, 0.24));
   outline-offset: 2px;
 }

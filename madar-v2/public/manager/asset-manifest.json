@@ -1,193 +1,271 @@
 {
-  "_Alert-BcuZ03Hm.js": {
-    "file": "assets/Alert-BcuZ03Hm.js",
-    "name": "Alert",
+  "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/app/dist/esm/web.js": {
+    "file": "assets/web-SZmTqXCp.js",
+    "name": "web",
+    "src": "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/app/dist/esm/web.js",
+    "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
-      "index.html"
-    ]
-  },
-  "_Badge-5K1HHFd5.js": {
-    "file": "assets/Badge-5K1HHFd5.js",
-    "name": "Badge",
-    "imports": [
-      "_react-vendor-D1It5uYK.js",
-      "_Alert-BcuZ03Hm.js"
-    ]
-  },
-  "_Checkbox-DBtxYoaE.js": {
-    "file": "assets/Checkbox-DBtxYoaE.js",
-    "name": "Checkbox",
-    "imports": [
-      "_react-vendor-D1It5uYK.js"
-    ]
-  },
-  "_EmployeeCheckboxList-CvgzS8qv.js": {
-    "file": "assets/EmployeeCheckboxList-CvgzS8qv.js",
-    "name": "EmployeeCheckboxList",
-    "imports": [
-      "_react-vendor-D1It5uYK.js",
       "index.html",
-      "_Checkbox-DBtxYoaE.js",
-      "_Alert-BcuZ03Hm.js"
+      "_react-vendor-CbaZBoq_.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js",
+      "_router-vendor-BK9X-EzI.js"
     ]
   },
-  "_EmptyState-DerTr-IB.js": {
-    "file": "assets/EmptyState-DerTr-IB.js",
-    "name": "EmptyState",
+  "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/filesystem/dist/esm/web.js": {
+    "file": "assets/web-Cf72oRQm.js",
+    "name": "web",
+    "src": "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/filesystem/dist/esm/web.js",
+    "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
-      "index.html"
-    ]
-  },
-  "_Field-BBaLhi_Y.js": {
-    "file": "assets/Field-BBaLhi_Y.js",
-    "name": "Field",
-    "imports": [
-      "_react-vendor-D1It5uYK.js"
-    ]
-  },
-  "_MaintenancePptxExportModal-8xFqdFLM.js": {
-    "file": "assets/MaintenancePptxExportModal-8xFqdFLM.js",
-    "name": "MaintenancePptxExportModal",
-    "imports": [
-      "_react-vendor-D1It5uYK.js",
-      "_Alert-BcuZ03Hm.js",
       "index.html",
-      "_Field-BBaLhi_Y.js",
-      "_Modal-BP-QaOFY.js"
-    ]
-  },
-  "_Modal-BP-QaOFY.js": {
-    "file": "assets/Modal-BP-QaOFY.js",
-    "name": "Modal",
-    "imports": [
-      "_react-vendor-D1It5uYK.js",
-      "index.html"
-    ]
-  },
-  "_MonthlyAttendanceMatrix-Bwjczyed.js": {
-    "file": "assets/MonthlyAttendanceMatrix-Bwjczyed.js",
-    "name": "MonthlyAttendanceMatrix",
-    "imports": [
-      "_react-vendor-D1It5uYK.js",
-      "index.html",
-      "_Alert-BcuZ03Hm.js",
-      "_EmptyState-DerTr-IB.js",
-      "_Toast-BjCzhCgo.js"
-    ],
-    "css": [
-      "assets/MonthlyAttendanceMatrix-CrUGqSbe.css"
-    ]
-  },
-  "_MonthlyAttendanceMatrix-CrUGqSbe.css": {
-    "file": "assets/MonthlyAttendanceMatrix-CrUGqSbe.css",
-    "src": "_MonthlyAttendanceMatrix-CrUGqSbe.css"
-  },
-  "_OfflineRouteMap-B5ns9Hqd.js": {
-    "file": "assets/OfflineRouteMap-B5ns9Hqd.js",
-    "name": "OfflineRouteMap",
-    "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_RepApp-C-dIlfyR.js",
+      "_react-vendor-CbaZBoq_.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js",
+      "_router-vendor-BK9X-EzI.js",
       "_location-review-DNU_sUga.js"
     ]
   },
-  "_OperationalImageViewer-DRywAWoW.js": {
-    "file": "assets/OperationalImageViewer-DRywAWoW.js",
-    "name": "OperationalImageViewer",
+  "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/geolocation/dist/esm/web.js": {
+    "file": "assets/web-BynPHlrL.js",
+    "name": "web",
+    "src": "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/geolocation/dist/esm/web.js",
+    "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "index.html",
+      "_react-vendor-CbaZBoq_.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js",
+      "_router-vendor-BK9X-EzI.js"
+    ]
+  },
+  "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/network/dist/esm/web.js": {
+    "file": "assets/web-DyOJO3Vz.js",
+    "name": "web",
+    "src": "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/network/dist/esm/web.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_react-vendor-CbaZBoq_.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js",
+      "_router-vendor-BK9X-EzI.js"
+    ]
+  },
+  "_AccountingPage-CrUGqSbe.css": {
+    "file": "assets/AccountingPage-CrUGqSbe.css",
+    "src": "_AccountingPage-CrUGqSbe.css"
+  },
+  "_AccountingPage-dPAdFsJ0.js": {
+    "file": "assets/AccountingPage-dPAdFsJ0.js",
+    "name": "AccountingPage",
+    "isDynamicEntry": true,
+    "imports": [
+      "_react-vendor-CbaZBoq_.js",
+      "index.html",
+      "_Alert-Dg0iR_Uf.js",
+      "_Toast-Cj7xm5jd.js",
+      "_Badge-HZD77W4M.js",
+      "_EmptyState-S1W1hXnO.js",
+      "_Field-DpCXtBA6.js",
+      "_Modal-3Hw-MRlE.js",
+      "_Tabs-Baz7EMvG.js",
+      "_router-vendor-BK9X-EzI.js"
+    ],
+    "css": [
+      "assets/AccountingPage-CrUGqSbe.css"
+    ]
+  },
+  "_Alert-Dg0iR_Uf.js": {
+    "file": "assets/Alert-Dg0iR_Uf.js",
+    "name": "Alert",
+    "imports": [
+      "_react-vendor-CbaZBoq_.js",
       "index.html"
     ]
   },
-  "_RepApp-BBPnps7m.css": {
-    "file": "assets/RepApp-BBPnps7m.css",
-    "src": "_RepApp-BBPnps7m.css"
+  "_Badge-HZD77W4M.js": {
+    "file": "assets/Badge-HZD77W4M.js",
+    "name": "Badge",
+    "imports": [
+      "_react-vendor-CbaZBoq_.js",
+      "_Alert-Dg0iR_Uf.js"
+    ]
   },
-  "_RepApp-BhoM33sJ.js": {
-    "file": "assets/RepApp-BhoM33sJ.js",
+  "_Checkbox-DyRZskGH.js": {
+    "file": "assets/Checkbox-DyRZskGH.js",
+    "name": "Checkbox",
+    "imports": [
+      "_react-vendor-CbaZBoq_.js"
+    ]
+  },
+  "_EmployeeCheckboxList-D06iVtdv.js": {
+    "file": "assets/EmployeeCheckboxList-D06iVtdv.js",
+    "name": "EmployeeCheckboxList",
+    "imports": [
+      "_react-vendor-CbaZBoq_.js",
+      "index.html",
+      "_Checkbox-DyRZskGH.js",
+      "_Alert-Dg0iR_Uf.js"
+    ]
+  },
+  "_EmptyState-S1W1hXnO.js": {
+    "file": "assets/EmptyState-S1W1hXnO.js",
+    "name": "EmptyState",
+    "imports": [
+      "_react-vendor-CbaZBoq_.js",
+      "index.html"
+    ]
+  },
+  "_Field-DpCXtBA6.js": {
+    "file": "assets/Field-DpCXtBA6.js",
+    "name": "Field",
+    "imports": [
+      "_react-vendor-CbaZBoq_.js"
+    ]
+  },
+  "_MaintenancePptxExportModal-pMPzONc4.js": {
+    "file": "assets/MaintenancePptxExportModal-pMPzONc4.js",
+    "name": "MaintenancePptxExportModal",
+    "imports": [
+      "_react-vendor-CbaZBoq_.js",
+      "_Alert-Dg0iR_Uf.js",
+      "index.html",
+      "_Field-DpCXtBA6.js",
+      "_Modal-3Hw-MRlE.js"
+    ]
+  },
+  "_Modal-3Hw-MRlE.js": {
+    "file": "assets/Modal-3Hw-MRlE.js",
+    "name": "Modal",
+    "imports": [
+      "_react-vendor-CbaZBoq_.js",
+      "index.html"
+    ]
+  },
+  "_OfflineRouteMap-BaGb8NJw.js": {
+    "file": "assets/OfflineRouteMap-BaGb8NJw.js",
+    "name": "OfflineRouteMap",
+    "imports": [
+      "_react-vendor-CbaZBoq_.js",
+      "_location-review-DNU_sUga.js"
+    ]
+  },
+  "_OperationalImageViewer-BCzKCHLS.js": {
+    "file": "assets/OperationalImageViewer-BCzKCHLS.js",
+    "name": "OperationalImageViewer",
+    "imports": [
+      "_react-vendor-CbaZBoq_.js",
+      "index.html"
+    ]
+  },
+  "_RepApp-C-dIlfyR.js": {
+    "file": "assets/RepApp-C-dIlfyR.js",
     "name": "RepApp",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "_location-review-DNU_sUga.js"
     ],
     "dynamicImports": [
-      "node_modules/@capacitor/app/dist/esm/web.js",
-      "node_modules/@capacitor/filesystem/dist/esm/web.js",
-      "node_modules/@capacitor/geolocation/dist/esm/web.js",
-      "node_modules/@capacitor/network/dist/esm/web.js",
+      "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/app/dist/esm/web.js",
+      "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/filesystem/dist/esm/web.js",
+      "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/geolocation/dist/esm/web.js",
+      "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/network/dist/esm/web.js",
       "src/modules/rep/MachineVisitSheet.jsx",
       "src/modules/rep/OfflineMapPanel.jsx"
     ],
     "css": [
-      "assets/RepApp-BBPnps7m.css"
+      "assets/RepApp-CRNKOfUU.css"
     ]
   },
-  "_Tabs-DbdEh0JG.js": {
-    "file": "assets/Tabs-DbdEh0JG.js",
+  "_RepApp-CRNKOfUU.css": {
+    "file": "assets/RepApp-CRNKOfUU.css",
+    "src": "_RepApp-CRNKOfUU.css"
+  },
+  "_Tabs-Baz7EMvG.js": {
+    "file": "assets/Tabs-Baz7EMvG.js",
     "name": "Tabs",
     "imports": [
-      "_react-vendor-D1It5uYK.js"
+      "_react-vendor-CbaZBoq_.js"
     ]
   },
-  "_Toast-BjCzhCgo.js": {
-    "file": "assets/Toast-BjCzhCgo.js",
+  "_Toast-Cj7xm5jd.js": {
+    "file": "assets/Toast-Cj7xm5jd.js",
     "name": "Toast",
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "index.html"
     ]
+  },
+  "_leaflet-BYqsBV50.js": {
+    "file": "assets/leaflet-BYqsBV50.js",
+    "name": "leaflet",
+    "imports": [
+      "_react-vendor-CbaZBoq_.js"
+    ],
+    "css": [
+      "assets/leaflet-CIGW-MKW.css"
+    ]
+  },
+  "_leaflet-CIGW-MKW.css": {
+    "file": "assets/leaflet-CIGW-MKW.css",
+    "src": "_leaflet-CIGW-MKW.css"
   },
   "_location-review-DNU_sUga.js": {
     "file": "assets/location-review-DNU_sUga.js",
     "name": "location-review"
   },
-  "_react-dom-vendor-DNrs3f-Q.js": {
-    "file": "assets/react-dom-vendor-DNrs3f-Q.js",
+  "_operation-id-C5JwIk5g.js": {
+    "file": "assets/operation-id-C5JwIk5g.js",
+    "name": "operation-id"
+  },
+  "_react-dom-vendor-CRJlKyFd.js": {
+    "file": "assets/react-dom-vendor-CRJlKyFd.js",
     "name": "react-dom-vendor",
     "imports": [
-      "_react-vendor-D1It5uYK.js",
-      "_scheduler-vendor-CoSDG3-6.js"
+      "_react-vendor-CbaZBoq_.js",
+      "_scheduler-vendor-QVCbw_YY.js"
     ]
   },
-  "_react-vendor-D1It5uYK.js": {
-    "file": "assets/react-vendor-D1It5uYK.js",
+  "_react-vendor-CbaZBoq_.js": {
+    "file": "assets/react-vendor-CbaZBoq_.js",
     "name": "react-vendor"
   },
   "_regions--NgafTtu.js": {
     "file": "assets/regions--NgafTtu.js",
     "name": "regions"
   },
-  "_router-vendor-BSbJiJYz.js": {
-    "file": "assets/router-vendor-BSbJiJYz.js",
+  "_router-vendor-BK9X-EzI.js": {
+    "file": "assets/router-vendor-BK9X-EzI.js",
     "name": "router-vendor",
     "imports": [
-      "_react-vendor-D1It5uYK.js"
+      "_react-vendor-CbaZBoq_.js"
     ]
   },
-  "_scheduler-vendor-CoSDG3-6.js": {
-    "file": "assets/scheduler-vendor-CoSDG3-6.js",
+  "_scheduler-vendor-QVCbw_YY.js": {
+    "file": "assets/scheduler-vendor-QVCbw_YY.js",
     "name": "scheduler-vendor"
   },
-  "_workshop-BOPqGozo.css": {
-    "file": "assets/workshop-BOPqGozo.css",
-    "src": "_workshop-BOPqGozo.css"
+  "_workshop-YAmtw-01.css": {
+    "file": "assets/workshop-YAmtw-01.css",
+    "src": "_workshop-YAmtw-01.css"
   },
   "index.html": {
-    "file": "assets/index-BgQzar0R.js",
+    "file": "assets/index-Df1dqnjX.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_router-vendor-BSbJiJYz.js",
-      "_scheduler-vendor-CoSDG3-6.js"
+      "_react-vendor-CbaZBoq_.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_router-vendor-BK9X-EzI.js",
+      "_scheduler-vendor-QVCbw_YY.js"
     ],
     "dynamicImports": [
-      "_RepApp-BhoM33sJ.js",
+      "_RepApp-C-dIlfyR.js",
       "src/modules/supervisor/SupervisorRadarPage.jsx",
       "src/modules/system/RepSupportAdminPage.jsx",
       "src/modules/dashboard/OverviewPage.jsx",
@@ -199,436 +277,344 @@
       "src/modules/workshop/TechnicianWorkspacePage.jsx",
       "src/modules/warehouse/WarehousePage.jsx",
       "src/modules/finance/FinancePage.jsx",
-      "src/modules/accounting/AccountingPage.jsx",
-      "src/modules/attendance/AttendanceDashboardPage.jsx",
-      "src/modules/employees/StaffDirectoryPage.jsx",
+      "_AccountingPage-dPAdFsJ0.js",
+      "src/modules/employees/StaffHubPage.jsx",
       "src/modules/archive/ArchivePage.jsx",
       "src/modules/settings/SettingsPage.jsx"
     ],
     "css": [
-      "assets/index-ncdq45Na.css"
-    ]
-  },
-  "node_modules/@capacitor/app/dist/esm/web.js": {
-    "file": "assets/web-CeB0Q58N.js",
-    "name": "web",
-    "src": "node_modules/@capacitor/app/dist/esm/web.js",
-    "isDynamicEntry": true,
-    "imports": [
-      "index.html",
-      "_react-vendor-D1It5uYK.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js",
-      "_router-vendor-BSbJiJYz.js"
-    ]
-  },
-  "node_modules/@capacitor/filesystem/dist/esm/web.js": {
-    "file": "assets/web-Clv9sikZ.js",
-    "name": "web",
-    "src": "node_modules/@capacitor/filesystem/dist/esm/web.js",
-    "isDynamicEntry": true,
-    "imports": [
-      "index.html",
-      "_RepApp-BhoM33sJ.js",
-      "_react-vendor-D1It5uYK.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js",
-      "_router-vendor-BSbJiJYz.js",
-      "_location-review-DNU_sUga.js"
-    ]
-  },
-  "node_modules/@capacitor/geolocation/dist/esm/web.js": {
-    "file": "assets/web-C57E782q.js",
-    "name": "web",
-    "src": "node_modules/@capacitor/geolocation/dist/esm/web.js",
-    "isDynamicEntry": true,
-    "imports": [
-      "index.html",
-      "_react-vendor-D1It5uYK.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js",
-      "_router-vendor-BSbJiJYz.js"
-    ]
-  },
-  "node_modules/@capacitor/network/dist/esm/web.js": {
-    "file": "assets/web-DBXDUDka.js",
-    "name": "web",
-    "src": "node_modules/@capacitor/network/dist/esm/web.js",
-    "isDynamicEntry": true,
-    "imports": [
-      "index.html",
-      "_react-vendor-D1It5uYK.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js",
-      "_router-vendor-BSbJiJYz.js"
-    ]
-  },
-  "src/modules/accounting/AccountingPage.jsx": {
-    "file": "assets/AccountingPage-FpwJheqA.js",
-    "name": "AccountingPage",
-    "src": "src/modules/accounting/AccountingPage.jsx",
-    "isDynamicEntry": true,
-    "imports": [
-      "_react-vendor-D1It5uYK.js",
-      "index.html",
-      "_Alert-BcuZ03Hm.js",
-      "_Toast-BjCzhCgo.js",
-      "_Badge-5K1HHFd5.js",
-      "_EmptyState-DerTr-IB.js",
-      "_Field-BBaLhi_Y.js",
-      "_Modal-BP-QaOFY.js",
-      "_Tabs-DbdEh0JG.js",
-      "_MonthlyAttendanceMatrix-Bwjczyed.js",
-      "_router-vendor-BSbJiJYz.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js"
+      "assets/index-WacVB8OV.css"
     ]
   },
   "src/modules/archive/ArchivePage.jsx": {
-    "file": "assets/ArchivePage-Bu-fdGfr.js",
+    "file": "assets/ArchivePage-BrN41l1s.js",
     "name": "ArchivePage",
     "src": "src/modules/archive/ArchivePage.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "index.html",
-      "_Alert-BcuZ03Hm.js",
-      "_Badge-5K1HHFd5.js",
-      "_EmptyState-DerTr-IB.js",
-      "_Modal-BP-QaOFY.js",
-      "_Tabs-DbdEh0JG.js",
-      "_Field-BBaLhi_Y.js",
-      "_MaintenancePptxExportModal-8xFqdFLM.js",
-      "_OperationalImageViewer-DRywAWoW.js",
-      "_router-vendor-BSbJiJYz.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js"
-    ]
-  },
-  "src/modules/attendance/AttendanceDashboardPage.jsx": {
-    "file": "assets/AttendanceDashboardPage-CF3B9U-k.js",
-    "name": "AttendanceDashboardPage",
-    "src": "src/modules/attendance/AttendanceDashboardPage.jsx",
-    "isDynamicEntry": true,
-    "imports": [
-      "_react-vendor-D1It5uYK.js",
-      "_Alert-BcuZ03Hm.js",
-      "_Badge-5K1HHFd5.js",
-      "index.html",
-      "_EmptyState-DerTr-IB.js",
-      "_Field-BBaLhi_Y.js",
-      "_Modal-BP-QaOFY.js",
-      "_Tabs-DbdEh0JG.js",
-      "_Toast-BjCzhCgo.js",
-      "_MonthlyAttendanceMatrix-Bwjczyed.js",
-      "_router-vendor-BSbJiJYz.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js"
+      "_Alert-Dg0iR_Uf.js",
+      "_Badge-HZD77W4M.js",
+      "_EmptyState-S1W1hXnO.js",
+      "_Modal-3Hw-MRlE.js",
+      "_Tabs-Baz7EMvG.js",
+      "_Field-DpCXtBA6.js",
+      "_MaintenancePptxExportModal-pMPzONc4.js",
+      "_OperationalImageViewer-BCzKCHLS.js",
+      "_router-vendor-BK9X-EzI.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js"
     ]
   },
   "src/modules/clients/ClientsPage.jsx": {
-    "file": "assets/ClientsPage-CVRaJ8ep.js",
+    "file": "assets/ClientsPage-B9nzCfeI.js",
     "name": "ClientsPage",
     "src": "src/modules/clients/ClientsPage.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "index.html",
-      "_Alert-BcuZ03Hm.js",
-      "_Toast-BjCzhCgo.js",
-      "_EmptyState-DerTr-IB.js",
-      "_Field-BBaLhi_Y.js",
-      "_Modal-BP-QaOFY.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js",
-      "_router-vendor-BSbJiJYz.js"
+      "_Alert-Dg0iR_Uf.js",
+      "_Toast-Cj7xm5jd.js",
+      "_EmptyState-S1W1hXnO.js",
+      "_Field-DpCXtBA6.js",
+      "_Modal-3Hw-MRlE.js",
+      "_router-vendor-BK9X-EzI.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js"
     ]
   },
   "src/modules/dashboard/OverviewPage.jsx": {
-    "file": "assets/OverviewPage-BLaHGlb6.js",
+    "file": "assets/OverviewPage-D8ruOSoj.js",
     "name": "OverviewPage",
     "src": "src/modules/dashboard/OverviewPage.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "index.html",
-      "_Alert-BcuZ03Hm.js",
-      "_Badge-5K1HHFd5.js",
-      "_EmptyState-DerTr-IB.js",
-      "_router-vendor-BSbJiJYz.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js"
+      "_Alert-Dg0iR_Uf.js",
+      "_Badge-HZD77W4M.js",
+      "_EmptyState-S1W1hXnO.js",
+      "_router-vendor-BK9X-EzI.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js"
     ],
     "css": [
-      "assets/workshop-BOPqGozo.css"
+      "assets/workshop-YAmtw-01.css"
     ]
   },
-  "src/modules/employees/StaffDirectoryPage.jsx": {
-    "file": "assets/StaffDirectoryPage-BmGAyG9_.js",
-    "name": "StaffDirectoryPage",
-    "src": "src/modules/employees/StaffDirectoryPage.jsx",
+  "src/modules/employees/StaffHubPage.jsx": {
+    "file": "assets/StaffHubPage-CPZKHzDl.js",
+    "name": "StaffHubPage",
+    "src": "src/modules/employees/StaffHubPage.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
+      "_Tabs-Baz7EMvG.js",
+      "_AccountingPage-dPAdFsJ0.js",
+      "_Alert-Dg0iR_Uf.js",
+      "_Badge-HZD77W4M.js",
       "index.html",
-      "_Alert-BcuZ03Hm.js",
-      "_Toast-BjCzhCgo.js",
-      "_Badge-5K1HHFd5.js",
-      "_EmptyState-DerTr-IB.js",
-      "_Field-BBaLhi_Y.js",
-      "_Modal-BP-QaOFY.js",
+      "_EmptyState-S1W1hXnO.js",
+      "_Field-DpCXtBA6.js",
+      "_Modal-3Hw-MRlE.js",
+      "_Toast-Cj7xm5jd.js",
+      "_router-vendor-BK9X-EzI.js",
       "_regions--NgafTtu.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js",
-      "_router-vendor-BSbJiJYz.js"
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js"
     ],
     "css": [
-      "assets/StaffDirectoryPage-BbBjCgIU.css"
+      "assets/StaffHubPage-BbBjCgIU.css"
     ]
   },
   "src/modules/finance/FinancePage.jsx": {
-    "file": "assets/FinancePage-C8UqoeDz.js",
+    "file": "assets/FinancePage-BF4tWD2T.js",
     "name": "FinancePage",
     "src": "src/modules/finance/FinancePage.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "index.html",
-      "_Alert-BcuZ03Hm.js",
-      "_Toast-BjCzhCgo.js",
-      "_Badge-5K1HHFd5.js",
-      "_EmptyState-DerTr-IB.js",
-      "_Field-BBaLhi_Y.js",
-      "_Modal-BP-QaOFY.js",
-      "_Tabs-DbdEh0JG.js",
-      "_router-vendor-BSbJiJYz.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js"
+      "_Alert-Dg0iR_Uf.js",
+      "_Toast-Cj7xm5jd.js",
+      "_Badge-HZD77W4M.js",
+      "_EmptyState-S1W1hXnO.js",
+      "_Field-DpCXtBA6.js",
+      "_Modal-3Hw-MRlE.js",
+      "_Tabs-Baz7EMvG.js",
+      "_router-vendor-BK9X-EzI.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js"
     ]
   },
   "src/modules/maintenance/MaintenancePage.jsx": {
-    "file": "assets/MaintenancePage-BGaAZ9xT.js",
+    "file": "assets/MaintenancePage-CkIACnQ8.js",
     "name": "MaintenancePage",
     "src": "src/modules/maintenance/MaintenancePage.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "index.html",
       "_regions--NgafTtu.js",
-      "_Alert-BcuZ03Hm.js",
-      "_Toast-BjCzhCgo.js",
-      "_Badge-5K1HHFd5.js",
-      "_EmployeeCheckboxList-CvgzS8qv.js",
-      "_EmptyState-DerTr-IB.js",
-      "_Field-BBaLhi_Y.js",
-      "_Modal-BP-QaOFY.js",
-      "_Tabs-DbdEh0JG.js",
-      "_OperationalImageViewer-DRywAWoW.js",
+      "_Alert-Dg0iR_Uf.js",
+      "_Toast-Cj7xm5jd.js",
+      "_Badge-HZD77W4M.js",
+      "_EmployeeCheckboxList-D06iVtdv.js",
+      "_EmptyState-S1W1hXnO.js",
+      "_Field-DpCXtBA6.js",
+      "_Modal-3Hw-MRlE.js",
+      "_Tabs-Baz7EMvG.js",
+      "_OperationalImageViewer-BCzKCHLS.js",
       "_location-review-DNU_sUga.js",
-      "_OfflineRouteMap-B5ns9Hqd.js",
-      "_router-vendor-BSbJiJYz.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js",
-      "_Checkbox-DBtxYoaE.js"
+      "_OfflineRouteMap-BaGb8NJw.js",
+      "_router-vendor-BK9X-EzI.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js",
+      "_Checkbox-DyRZskGH.js"
     ],
     "css": [
       "assets/MaintenancePage--iP_goUI.css"
     ]
   },
   "src/modules/maintenance/OrderDetail.jsx": {
-    "file": "assets/OrderDetail-BktDSejp.js",
+    "file": "assets/OrderDetail-DRhpoCqp.js",
     "name": "OrderDetail",
     "src": "src/modules/maintenance/OrderDetail.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "index.html",
       "_regions--NgafTtu.js",
-      "_Alert-BcuZ03Hm.js",
-      "_Toast-BjCzhCgo.js",
-      "_Badge-5K1HHFd5.js",
-      "_EmptyState-DerTr-IB.js",
-      "_Field-BBaLhi_Y.js",
-      "_Modal-BP-QaOFY.js",
-      "_Tabs-DbdEh0JG.js",
-      "_MaintenancePptxExportModal-8xFqdFLM.js",
-      "_OperationalImageViewer-DRywAWoW.js",
-      "_router-vendor-BSbJiJYz.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js"
+      "_Alert-Dg0iR_Uf.js",
+      "_Toast-Cj7xm5jd.js",
+      "_Badge-HZD77W4M.js",
+      "_EmptyState-S1W1hXnO.js",
+      "_Field-DpCXtBA6.js",
+      "_Modal-3Hw-MRlE.js",
+      "_Tabs-Baz7EMvG.js",
+      "_MaintenancePptxExportModal-pMPzONc4.js",
+      "_OperationalImageViewer-BCzKCHLS.js",
+      "_router-vendor-BK9X-EzI.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js"
     ]
   },
   "src/modules/rep/MachineVisitSheet.jsx": {
-    "file": "assets/MachineVisitSheet-D2laSiQl.js",
+    "file": "assets/MachineVisitSheet-D7AF6eRK.js",
     "name": "MachineVisitSheet",
     "src": "src/modules/rep/MachineVisitSheet.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
-      "_RepApp-BhoM33sJ.js",
+      "_react-vendor-CbaZBoq_.js",
+      "_RepApp-C-dIlfyR.js",
       "index.html",
       "_location-review-DNU_sUga.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js",
-      "_router-vendor-BSbJiJYz.js"
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js",
+      "_router-vendor-BK9X-EzI.js"
     ]
   },
   "src/modules/rep/OfflineMapPanel.jsx": {
-    "file": "assets/OfflineMapPanel-Dw_XvDnY.js",
+    "file": "assets/OfflineMapPanel-BpkxqXKA.js",
     "name": "OfflineMapPanel",
     "src": "src/modules/rep/OfflineMapPanel.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "index.html",
       "_location-review-DNU_sUga.js",
-      "_OfflineRouteMap-B5ns9Hqd.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js",
-      "_router-vendor-BSbJiJYz.js"
+      "_OfflineRouteMap-BaGb8NJw.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js",
+      "_router-vendor-BK9X-EzI.js"
     ]
   },
   "src/modules/settings/SettingsPage.jsx": {
-    "file": "assets/SettingsPage-Co6ZKyEG.js",
+    "file": "assets/SettingsPage-CU4c3565.js",
     "name": "SettingsPage",
     "src": "src/modules/settings/SettingsPage.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "index.html",
-      "_Alert-BcuZ03Hm.js",
+      "_Alert-Dg0iR_Uf.js",
       "_regions--NgafTtu.js",
-      "_Toast-BjCzhCgo.js",
-      "_Badge-5K1HHFd5.js",
-      "_EmptyState-DerTr-IB.js",
-      "_Field-BBaLhi_Y.js",
-      "_Modal-BP-QaOFY.js",
-      "_Tabs-DbdEh0JG.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js",
-      "_router-vendor-BSbJiJYz.js"
+      "_Toast-Cj7xm5jd.js",
+      "_Badge-HZD77W4M.js",
+      "_EmptyState-S1W1hXnO.js",
+      "_Field-DpCXtBA6.js",
+      "_Modal-3Hw-MRlE.js",
+      "_Tabs-Baz7EMvG.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js",
+      "_router-vendor-BK9X-EzI.js"
     ]
   },
   "src/modules/supervisor/SupervisorRadarPage.jsx": {
-    "file": "assets/SupervisorRadarPage-DwKKtAMp.js",
+    "file": "assets/SupervisorRadarPage-94wc2aNn.js",
     "name": "SupervisorRadarPage",
     "src": "src/modules/supervisor/SupervisorRadarPage.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "index.html",
-      "_regions--NgafTtu.js",
-      "_Alert-BcuZ03Hm.js",
-      "_Badge-5K1HHFd5.js",
-      "_OperationalImageViewer-DRywAWoW.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js",
-      "_router-vendor-BSbJiJYz.js"
+      "_leaflet-BYqsBV50.js",
+      "_Alert-Dg0iR_Uf.js",
+      "_Badge-HZD77W4M.js",
+      "_OperationalImageViewer-BCzKCHLS.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js",
+      "_router-vendor-BK9X-EzI.js"
     ],
     "css": [
-      "assets/SupervisorRadarPage-BZGV5IsZ.css"
+      "assets/SupervisorRadarPage-ZbHHdm-C.css"
     ]
   },
   "src/modules/system/RepSupportAdminPage.jsx": {
-    "file": "assets/RepSupportAdminPage-BkptgElD.js",
+    "file": "assets/RepSupportAdminPage-DAs_QCfo.js",
     "name": "RepSupportAdminPage",
     "src": "src/modules/system/RepSupportAdminPage.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
-      "_Alert-BcuZ03Hm.js",
-      "_Badge-5K1HHFd5.js",
+      "_react-vendor-CbaZBoq_.js",
+      "_leaflet-BYqsBV50.js",
+      "_Alert-Dg0iR_Uf.js",
+      "_Badge-HZD77W4M.js",
       "index.html",
-      "_EmptyState-DerTr-IB.js",
-      "_OperationalImageViewer-DRywAWoW.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js",
-      "_router-vendor-BSbJiJYz.js"
+      "_EmptyState-S1W1hXnO.js",
+      "_OperationalImageViewer-BCzKCHLS.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js",
+      "_router-vendor-BK9X-EzI.js"
     ]
   },
   "src/modules/warehouse/WarehousePage.jsx": {
-    "file": "assets/WarehousePage-CHbQbBRi.js",
+    "file": "assets/WarehousePage-DpB16jk6.js",
     "name": "WarehousePage",
     "src": "src/modules/warehouse/WarehousePage.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "index.html",
-      "_Alert-BcuZ03Hm.js",
-      "_Toast-BjCzhCgo.js",
-      "_Badge-5K1HHFd5.js",
-      "_Checkbox-DBtxYoaE.js",
-      "_EmptyState-DerTr-IB.js",
-      "_Field-BBaLhi_Y.js",
-      "_Modal-BP-QaOFY.js",
-      "_Tabs-DbdEh0JG.js",
-      "_router-vendor-BSbJiJYz.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js"
+      "_Alert-Dg0iR_Uf.js",
+      "_Toast-Cj7xm5jd.js",
+      "_Badge-HZD77W4M.js",
+      "_Checkbox-DyRZskGH.js",
+      "_EmptyState-S1W1hXnO.js",
+      "_Field-DpCXtBA6.js",
+      "_Modal-3Hw-MRlE.js",
+      "_Tabs-Baz7EMvG.js",
+      "_router-vendor-BK9X-EzI.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js"
     ]
   },
   "src/modules/workshop/TechnicianWorkspacePage.jsx": {
-    "file": "assets/TechnicianWorkspacePage-mNdGUewj.js",
+    "file": "assets/TechnicianWorkspacePage-CBn5bxsQ.js",
     "name": "TechnicianWorkspacePage",
     "src": "src/modules/workshop/TechnicianWorkspacePage.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "index.html",
-      "_Alert-BcuZ03Hm.js",
-      "_Toast-BjCzhCgo.js",
-      "_Badge-5K1HHFd5.js",
-      "_EmptyState-DerTr-IB.js",
-      "_Field-BBaLhi_Y.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js",
-      "_router-vendor-BSbJiJYz.js"
+      "_Alert-Dg0iR_Uf.js",
+      "_Toast-Cj7xm5jd.js",
+      "_Badge-HZD77W4M.js",
+      "_EmptyState-S1W1hXnO.js",
+      "_Field-DpCXtBA6.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js",
+      "_router-vendor-BK9X-EzI.js"
     ]
   },
   "src/modules/workshop/WorkshopOrderDetail.jsx": {
-    "file": "assets/WorkshopOrderDetail-ZSYty0hI.js",
+    "file": "assets/WorkshopOrderDetail-DlUBq49_.js",
     "name": "WorkshopOrderDetail",
     "src": "src/modules/workshop/WorkshopOrderDetail.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "index.html",
-      "_Alert-BcuZ03Hm.js",
-      "_Toast-BjCzhCgo.js",
-      "_Badge-5K1HHFd5.js",
-      "_EmptyState-DerTr-IB.js",
-      "_Field-BBaLhi_Y.js",
-      "_router-vendor-BSbJiJYz.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js"
+      "_Alert-Dg0iR_Uf.js",
+      "_Toast-Cj7xm5jd.js",
+      "_Badge-HZD77W4M.js",
+      "_EmptyState-S1W1hXnO.js",
+      "_Field-DpCXtBA6.js",
+      "_operation-id-C5JwIk5g.js",
+      "_router-vendor-BK9X-EzI.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js"
     ],
     "css": [
-      "assets/workshop-BOPqGozo.css"
+      "assets/workshop-YAmtw-01.css"
     ]
   },
   "src/modules/workshop/WorkshopPage.jsx": {
-    "file": "assets/WorkshopPage-CiASqi0V.js",
+    "file": "assets/WorkshopPage-C7agh2k9.js",
     "name": "WorkshopPage",
     "src": "src/modules/workshop/WorkshopPage.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-D1It5uYK.js",
+      "_react-vendor-CbaZBoq_.js",
       "index.html",
-      "_Alert-BcuZ03Hm.js",
-      "_Toast-BjCzhCgo.js",
-      "_Badge-5K1HHFd5.js",
-      "_Checkbox-DBtxYoaE.js",
-      "_EmployeeCheckboxList-CvgzS8qv.js",
-      "_EmptyState-DerTr-IB.js",
-      "_Field-BBaLhi_Y.js",
-      "_Modal-BP-QaOFY.js",
-      "_Tabs-DbdEh0JG.js",
-      "_router-vendor-BSbJiJYz.js",
-      "_react-dom-vendor-DNrs3f-Q.js",
-      "_scheduler-vendor-CoSDG3-6.js"
+      "_Alert-Dg0iR_Uf.js",
+      "_Toast-Cj7xm5jd.js",
+      "_Badge-HZD77W4M.js",
+      "_Checkbox-DyRZskGH.js",
+      "_EmployeeCheckboxList-D06iVtdv.js",
+      "_EmptyState-S1W1hXnO.js",
+      "_Field-DpCXtBA6.js",
+      "_Modal-3Hw-MRlE.js",
+      "_Tabs-Baz7EMvG.js",
+      "_operation-id-C5JwIk5g.js",
+      "_router-vendor-BK9X-EzI.js",
+      "_react-dom-vendor-CRJlKyFd.js",
+      "_scheduler-vendor-QVCbw_YY.js"
     ],
     "css": [
-      "assets/workshop-BOPqGozo.css"
+      "assets/workshop-YAmtw-01.css"
     ]
   }
 }

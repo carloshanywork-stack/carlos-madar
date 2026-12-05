@@ -2979,6 +2979,19 @@ export function migrateQuotationCutSnapshots(database) {
   })();
 }
 
+export const workshopCostCloseoutMetricsMigration = '20261203-workshop-cost-closeout-metrics';
+
+export function migrateWorkshopCostCloseoutMetrics(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(workshopCostCloseoutMetricsMigration)) return;
+  database.transaction(() => {
+    const columns = new Set(database.prepare('PRAGMA table_info(product_quotations)').all().map((column) => column.name));
+    if (!columns.has('estimate_started_at')) database.exec('ALTER TABLE product_quotations ADD COLUMN estimate_started_at TEXT');
+    database.exec(`CREATE INDEX IF NOT EXISTS idx_product_quotations_estimate_started
+      ON product_quotations(estimate_started_at) WHERE estimate_started_at IS NOT NULL`);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(workshopCostCloseoutMetricsMigration);
+  })();
+}
+
 export const quotationIssueDocumentsMigration = '20261203-quotation-issue-documents';
 
 /**
@@ -3131,12 +3144,15 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateMaterialsCatalogFields(database);
     migrateWarehouseSchemaFreeze(database);
     migrateQuotationCutSnapshots(database);
+    migrateWorkshopCostCloseoutMetrics(database);
     migrateQuotationIssueDocuments(database);
     migrateAccountingPeriods(database);
     migrateAccountingPeriodControls(database);
     migrateInventoryReturnKind(database);
     migratePayrollDisbursementColumns(database);
     migrateWorkshopExecutionEvidence(database);
+    migrateWorkshopMaterialIssueOperations(database);
+    migrateWorkshopOffcutEngineering(database);
     migratePayrollAdvanceSettlement(database);
     migrateRepCustodyOperations(database);
     migrateMaintenanceCardArchiving(database);
@@ -3337,6 +3353,91 @@ export function migrateWorkshopExecutionEvidence(database) {
     `);
     database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(workshopExecutionEvidenceMigration);
   })();
+}
+
+export const workshopMaterialIssueOperationsMigration = '20261203-workshop-material-issue-operations';
+
+export function migrateWorkshopMaterialIssueOperations(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+    .get(workshopMaterialIssueOperationsMigration)) return;
+  database.transaction(() => {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS inventory_issue_operations (
+        operation_id TEXT PRIMARY KEY,
+        actor_id INTEGER REFERENCES users(id),
+        payload_sha256 TEXT NOT NULL CHECK (length(payload_sha256) = 64),
+        response_json TEXT NOT NULL CHECK (json_valid(response_json)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_inventory_issue_operations_created
+        ON inventory_issue_operations(created_at, operation_id);
+    `);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)')
+      .run(workshopMaterialIssueOperationsMigration);
+  }).immediate();
+}
+
+export const workshopOffcutEngineeringMigration = '20261203-workshop-offcut-engineering';
+
+/** Add structured identity and reservation links without trusting legacy zero values or dimensions. */
+export function migrateWorkshopOffcutEngineering(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+    .get(workshopOffcutEngineeringMigration)) return;
+  database.transaction(() => {
+    const addColumn = (table, column, declaration) => {
+      const columns = new Set(database.prepare(`PRAGMA table_info(${table})`).all().map((entry) => entry.name));
+      if (!columns.has(column)) database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
+    };
+    addColumn('secondary_warehouse_offcuts', 'tag_code', 'TEXT');
+    addColumn('secondary_warehouse_offcuts', 'material_kind', "TEXT NOT NULL DEFAULT 'unknown' CHECK (material_kind IN ('sheet', 'profile', 'unknown'))");
+    addColumn('secondary_warehouse_offcuts', 'length_mm', 'INTEGER CHECK (length_mm IS NULL OR length_mm > 0)');
+    addColumn('secondary_warehouse_offcuts', 'width_mm', 'INTEGER CHECK (width_mm IS NULL OR width_mm > 0)');
+    addColumn('secondary_warehouse_offcuts', 'section_width_mm', 'INTEGER CHECK (section_width_mm IS NULL OR section_width_mm > 0)');
+    addColumn('secondary_warehouse_offcuts', 'section_height_mm', 'INTEGER CHECK (section_height_mm IS NULL OR section_height_mm > 0)');
+    addColumn('secondary_warehouse_offcuts', 'thickness_microns', 'INTEGER CHECK (thickness_microns IS NULL OR thickness_microns >= 0)');
+    addColumn('secondary_warehouse_offcuts', 'color', 'TEXT');
+    addColumn('secondary_warehouse_offcuts', 'valuation_status', "TEXT NOT NULL DEFAULT 'review_required' CHECK (valuation_status IN ('documented', 'review_required'))");
+    addColumn('secondary_warehouse_offcuts', 'valuation_reason', 'TEXT');
+    addColumn('secondary_warehouse_offcuts', 'parent_offcut_id', 'INTEGER REFERENCES secondary_warehouse_offcuts(id)');
+    addColumn('secondary_warehouse_offcuts', 'source_design_file_id', 'INTEGER REFERENCES workshop_design_files(id)');
+    addColumn('secondary_warehouse_offcuts', 'source_cut_snapshot_id', 'INTEGER REFERENCES quotation_cut_snapshots(id)');
+    addColumn('inventory_reservations', 'design_file_id', 'INTEGER REFERENCES workshop_design_files(id)');
+    addColumn('inventory_reservations', 'cut_snapshot_id', 'INTEGER REFERENCES quotation_cut_snapshots(id)');
+    addColumn('workshop_production_preparations', 'cut_snapshot_id', 'INTEGER REFERENCES quotation_cut_snapshots(id)');
+    database.exec(`
+      UPDATE secondary_warehouse_offcuts
+      SET tag_code = 'OFFCUT-' || id, valuation_status = 'review_required'
+      WHERE tag_code IS NULL OR trim(tag_code) = '';
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_secondary_offcuts_tag_code
+        ON secondary_warehouse_offcuts(tag_code) WHERE tag_code IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_secondary_offcuts_match
+        ON secondary_warehouse_offcuts(material_id, material_kind, valuation_status, status, is_scrap);
+
+      CREATE TABLE IF NOT EXISTS workshop_production_offcut_requirements (
+        order_id INTEGER NOT NULL REFERENCES workshop_orders(id) ON DELETE CASCADE,
+        offcut_id INTEGER NOT NULL REFERENCES secondary_warehouse_offcuts(id),
+        reservation_id INTEGER NOT NULL UNIQUE REFERENCES inventory_reservations(id),
+        design_file_id INTEGER NOT NULL REFERENCES workshop_design_files(id),
+        cut_snapshot_id INTEGER NOT NULL REFERENCES quotation_cut_snapshots(id),
+        required_quantity REAL NOT NULL CHECK (required_quantity > 0),
+        PRIMARY KEY (order_id, offcut_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_workshop_prep_offcut_snapshot
+        ON workshop_production_offcut_requirements(cut_snapshot_id, order_id);
+
+      CREATE TABLE IF NOT EXISTS workshop_cut_return_operations (
+        operation_id TEXT PRIMARY KEY,
+        order_id INTEGER NOT NULL REFERENCES workshop_orders(id) ON DELETE CASCADE,
+        cut_snapshot_id INTEGER NOT NULL REFERENCES quotation_cut_snapshots(id),
+        source_offcut_id INTEGER NOT NULL REFERENCES secondary_warehouse_offcuts(id),
+        payload_sha256 TEXT NOT NULL CHECK (length(payload_sha256) = 64),
+        response_json TEXT NOT NULL CHECK (json_valid(response_json)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (order_id, cut_snapshot_id, source_offcut_id)
+      );
+    `);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(workshopOffcutEngineeringMigration);
+  }).immediate();
 }
 
 export const accountingPeriodControlsMigration = '20261202-accounting-period-controls';

@@ -17,7 +17,7 @@ const maintenanceNames = {
 };
 const machineNames = { cnc_router: 'CNC Router', laser: 'Laser', both: 'CNC + Laser', manual: 'يدوي' };
 
-export default function OverviewPage() {
+export default function OverviewPage({ canViewFinance = false }) {
   const [dashboard, setDashboard] = useState(null);
   const [profitability, setProfitability] = useState(null);
   const [tasks, setTasks] = useState([]);
@@ -83,7 +83,12 @@ export default function OverviewPage() {
       setLoading(false);
     }
 
-    // Attempt loading workshop profitability summary
+    if (!canViewFinance) {
+      setProfitability(null);
+      return;
+    }
+
+    // Load finance-only workshop profitability summary.
     try {
       const profData = await api.get('/api/workshop/profitability');
       setProfitability(profData);
@@ -96,7 +101,7 @@ export default function OverviewPage() {
         setProfitabilityError(errorMessage(caught));
       }
     }
-  }, []);
+  }, [canViewFinance]);
 
   useEffect(() => {
     load();
@@ -124,9 +129,13 @@ export default function OverviewPage() {
         .toLowerCase()
         .includes(profSearch.toLowerCase());
       const matchStatus = profStatusFilter === 'all' || order.status === profStatusFilter;
-      const margin = order.marginPercent || 0;
+      const margin = order.closeout?.enabled
+        ? (order.closeout.actual.complete && Number(order.closeout.invoiceNetSalesCents) > 0
+          ? Math.round(order.closeout.operatingResultCents / order.closeout.invoiceNetSalesCents * 1000) / 10 : null)
+        : (order.marginPercent || 0);
       let matchHealth = true;
-      if (profHealthFilter === 'target') matchHealth = margin >= 20;
+      if (profHealthFilter !== 'all' && margin === null) matchHealth = false;
+      else if (profHealthFilter === 'target') matchHealth = margin >= 20;
       else if (profHealthFilter === 'low') matchHealth = margin >= 0 && margin < 20;
       else if (profHealthFilter === 'loss') matchHealth = margin < 0;
       return matchSearch && matchStatus && matchHealth;
@@ -135,7 +144,7 @@ export default function OverviewPage() {
 
   // Aggregate metrics for filtered subset
   const filteredSummary = useMemo(() => {
-    const list = filteredProfOrders;
+    const list = filteredProfOrders.filter((order) => !order.closeout?.enabled);
     const revenue = list.reduce((s, o) => s + (Number(o.salePriceCents) || 0), 0);
     const cogs = list.reduce((s, o) => s + (Number(o.totalCostCents) || 0), 0);
     const mat = list.reduce((s, o) => s + (Number(o.materialCostCents) || 0), 0);
@@ -192,7 +201,7 @@ export default function OverviewPage() {
           </section>
 
           {/* Management Dashboard Profitability Widget */}
-          <section className="madar-panel madar-section">
+          {canViewFinance && <section className="madar-panel madar-section">
             <div className="madar-panel-header">
               <div>
                 <h2>مؤشرات ربحية الورشة وتكاليف الأوامر (Job Costing & Profitability)</h2>
@@ -209,18 +218,19 @@ export default function OverviewPage() {
 
             {profitability ? (
               <div className="madar-panel-body">
+                {profitability.reportBasis && <p className="madar-table-muted madar-profitability-basis">{profitability.reportBasis}</p>}
                 {/* 5 KPI Metric Cards */}
                 <div className="madar-profitability-kpi-grid">
                   <div className="madar-profitability-kpi-card" style={{ '--card-accent': '#187b68' }}>
-                    <div className="madar-profitability-kpi-label">صافي المبيعات (Net Sales)</div>
+                    <div className="madar-profitability-kpi-label">إيراد سعر البيع المسجل · الأوامر القديمة</div>
                     <div className="madar-profitability-kpi-value madar-money">
                       {formatMoney(filteredSummary.revenue)}
                     </div>
-                    <div className="madar-profitability-kpi-foot">إجمالي قيمة الأوامر المفوترة والمعتمدة</div>
+                    <div className="madar-profitability-kpi-foot">أسعار السجل التقليدي؛ لا تشمل أوامر التقدير الحديثة</div>
                   </div>
 
                   <div className="madar-profitability-kpi-card" style={{ '--card-accent': '#e11d48' }}>
-                    <div className="madar-profitability-kpi-label">تكلفة الإنتاج الفعلية (COGS)</div>
+                    <div className="madar-profitability-kpi-label">تكلفة السجل التقليدي · شاملة الأجور</div>
                     <div className="madar-profitability-kpi-value madar-money" style={{ color: '#e11d48' }}>
                       {formatMoney(filteredSummary.cogs)}
                     </div>
@@ -234,11 +244,11 @@ export default function OverviewPage() {
                     <div className="madar-profitability-kpi-value madar-money" style={{ color: filteredSummary.profit >= 0 ? '#16a34a' : '#ef4444' }}>
                       {formatMoney(filteredSummary.profit)}
                     </div>
-                    <div className="madar-profitability-kpi-foot">الفرق بين سعر البيع والتكلفة الفعلية</div>
+                    <div className="madar-profitability-kpi-foot">الفرق وفق أساس السجل التقليدي</div>
                   </div>
 
                   <div className="madar-profitability-kpi-card" style={{ '--card-accent': '#3b82f6' }}>
-                    <div className="madar-profitability-kpi-label">نسبة هامش الربح (Margin %)</div>
+                    <div className="madar-profitability-kpi-label">الهامش وفق السجل التقليدي</div>
                     <div className="madar-profitability-kpi-value" style={{ color: filteredSummary.margin >= 20 ? '#16a34a' : '#f59e0b' }}>
                       {filteredSummary.margin}%
                     </div>
@@ -246,7 +256,7 @@ export default function OverviewPage() {
                   </div>
 
                   <div className="madar-profitability-kpi-card" style={{ '--card-accent': '#8b5cf6' }}>
-                    <div className="madar-profitability-kpi-label">نسبة العلامة (Markup %)</div>
+                    <div className="madar-profitability-kpi-label">العلامة على التكلفة · السجل التقليدي</div>
                     <div className="madar-profitability-kpi-value">
                       {filteredSummary.markup}%
                     </div>
@@ -257,6 +267,14 @@ export default function OverviewPage() {
                 {profitability.estimated && profitability.realized && <div className="madar-grid madar-grid-2" style={{ marginTop: 14, marginBottom: 18 }}>
                   <div className="madar-stat-tile"><span>التقدير المحفوظ · {profitability.estimated.orderCount} أمر</span><strong>{formatMoney(profitability.estimated.profitCents)} ربح متوقع</strong><small>مبيعات {formatMoney(profitability.estimated.netSalesCents)} · تكلفة {formatMoney(profitability.estimated.costCents)}</small></div>
                   <div className="madar-stat-tile"><span>الفعلي المفوتر · {profitability.realized.orderCount} أمر</span><strong>{formatMoney(profitability.realized.profitCents)} ربح فعلي</strong><small>مبيعات صافية {formatMoney(profitability.realized.netSalesCents)} · تكلفة {formatMoney(profitability.realized.costCents)}</small></div>
+                </div>}
+
+                {profitability.productionMetrics && <div className="madar-grid madar-grid-2 madar-production-metrics">
+                  <div className="madar-stat-tile"><span>عينات عروض الورشة المعتمدة</span><strong>{profitability.productionMetrics.sampleCount}</strong><small>مستندات DEMO مستبعدة · المقارنة قبل أجور العامل</small></div>
+                  <div className="madar-stat-tile"><span>متوسط إعداد العرض</span><strong>{profitability.productionMetrics.estimatePreparation.averageSeconds === null ? 'غير متاح' : `${(profitability.productionMetrics.estimatePreparation.averageSeconds / 60).toFixed(1)} دقيقة`}</strong><small>{profitability.productionMetrics.estimatePreparation.measuredSampleCount} مقاس · {profitability.productionMetrics.estimatePreparation.unavailableSampleCount} بلا وقت بدء</small></div>
+                  <div className="madar-stat-tile"><span>فرق التقدير والفعلي المكتمل</span><strong>{profitability.productionMetrics.estimateVsActual.sampleCount ? formatMoney(profitability.productionMetrics.estimateVsActual.totalVarianceCents) : 'غير مكتمل'}</strong><small>{profitability.productionMetrics.estimateVsActual.sampleCount} مقارنة مكتملة · {profitability.productionMetrics.estimateVsActual.incompleteSampleCount} فعلي ناقص</small></div>
+                  <div className="madar-stat-tile"><span>صافي وفر البواقي المثبت</span><strong>{profitability.productionMetrics.offcutSavings.sampleCount ? formatMoney(profitability.productionMetrics.offcutSavings.totalCents) : 'غير متاح'}</strong><small>{profitability.productionMetrics.offcutSavings.sampleCount} لقطة تستخدم باقيًا</small></div>
+                  <div className="madar-stat-tile"><span>جاهزية الورشة في الموعد</span><strong>{profitability.productionMetrics.onTimeReadiness.percent === null ? 'غير متاح' : `${profitability.productionMetrics.onTimeReadiness.percent}%`}</strong><small>{profitability.productionMetrics.onTimeReadiness.onTimeCount} من {profitability.productionMetrics.onTimeReadiness.sampleCount} أمر جاهز بموعد مستند</small></div>
                 </div>}
 
                 {/* Filter Toolbar */}
@@ -308,7 +326,7 @@ export default function OverviewPage() {
                           <th>العميل</th>
                           <th>المنتج</th>
                           <th>الحالة</th>
-                          <th>سعر البيع</th>
+                          <th>البيع الصافي / سعر البيع</th>
                           <th>التكلفة الفعلية</th>
                           <th>مجمل الربح</th>
                           <th>الهامش %</th>
@@ -318,7 +336,11 @@ export default function OverviewPage() {
                       </thead>
                       <tbody>
                         {filteredProfOrders.map((ord) => {
-                          const margin = ord.marginPercent || 0;
+                          const modern = ord.closeout?.enabled === true;
+                          const margin = modern
+                            ? (ord.closeout.actual.complete && Number(ord.closeout.invoiceNetSalesCents) > 0
+                              ? Math.round(ord.closeout.operatingResultCents / ord.closeout.invoiceNetSalesCents * 1000) / 10 : null)
+                            : (ord.marginPercent || 0);
                           return (
                             <tr key={ord.orderId}>
                               <td>
@@ -329,19 +351,21 @@ export default function OverviewPage() {
                               <td>{ord.clientName || '—'}</td>
                               <td>{ord.productName}</td>
                               <td><Badge status={ord.status} /></td>
-                              <td className="madar-money">{formatMoney(ord.salePriceCents)}</td>
-                              <td className="madar-money" style={{ color: '#e11d48' }}>{formatMoney(ord.totalCostCents)}</td>
-                              <td className="madar-money" style={{ color: ord.grossProfitCents >= 0 ? '#16a34a' : '#ef4444', fontWeight: 700 }}>
-                                {formatMoney(ord.grossProfitCents)}
+                              <td className="madar-money">{modern ? <>{ord.closeout.invoiceNetSalesCents === null ? 'غير مفوتر' : formatMoney(ord.closeout.invoiceNetSalesCents)}<small className="madar-table-muted">مقترح {ord.closeout.estimate.suggestedNetPriceCents === null ? 'غير متاح' : formatMoney(ord.closeout.estimate.suggestedNetPriceCents)} · معتمد {ord.closeout.estimate.approvedQuoteNetCents === null ? 'غير متاح' : formatMoney(ord.closeout.estimate.approvedQuoteNetCents)}</small></> : formatMoney(ord.salePriceCents)}</td>
+                              <td className="madar-money" style={{ color: '#e11d48' }}>{modern ? (ord.closeout.actual.complete ? formatMoney(ord.closeout.actual.totalCents) : 'غير مكتمل') : formatMoney(ord.totalCostCents)}</td>
+                              <td className="madar-money" style={{ color: (modern ? ord.closeout.operatingResultCents : ord.grossProfitCents) >= 0 ? '#16a34a' : '#ef4444', fontWeight: 700 }}>
+                                {modern ? (ord.closeout.operatingResultCents === null ? 'غير مكتمل' : formatMoney(ord.closeout.operatingResultCents)) : formatMoney(ord.grossProfitCents)}
                               </td>
                               <td>
-                                <span style={{ color: margin >= 20 ? '#16a34a' : margin >= 0 ? '#f59e0b' : '#ef4444', fontWeight: 700 }}>
-                                  {margin}%
+                                <span style={{ color: margin === null ? 'var(--madar-muted)' : margin >= 20 ? '#16a34a' : margin >= 0 ? '#f59e0b' : '#ef4444', fontWeight: 700 }}>
+                                  {margin === null ? '—' : `${margin}%`}
                                 </span>
                               </td>
-                              <td>{ord.markupPercent || 0}%</td>
+                              <td>{modern ? 'قبل الأجور' : `${ord.markupPercent || 0}%`}</td>
                               <td>
-                                {ord.variance ? (
+                                {modern ? (ord.closeout.estimateToActualVarianceCents === null
+                                  ? <span className="madar-table-muted">فعلي غير مكتمل</span>
+                                  : formatMoney(ord.closeout.estimateToActualVarianceCents)) : ord.variance ? (
                                   <span style={{ fontSize: '0.85rem', color: ord.variance.varianceCents > 0 ? '#ef4444' : '#16a34a' }}>
                                     {ord.variance.varianceCents > 0 ? `+${formatMoney(ord.variance.varianceCents)}` : 'مطابق للتقديري'}
                                   </span>
@@ -374,7 +398,7 @@ export default function OverviewPage() {
                 <LoadingState label="جارٍ تحميل تحليل ربحية الورشة..." />
               </div>
             )}
-          </section>
+          </section>}
 
           {/* Maintenance & Workshop Recent Feeds */}
           <div className="madar-grid madar-grid-2 madar-section">

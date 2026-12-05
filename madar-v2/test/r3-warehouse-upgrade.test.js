@@ -45,6 +45,7 @@ function rewindToPreviousWarehouseSchema() {
   db.prepare('DELETE FROM schema_migrations WHERE version = ?').run(init.inventoryReturnKindMigration);
 
   db.exec(`
+    DROP INDEX IF EXISTS idx_secondary_offcuts_match;
     DROP INDEX IF EXISTS idx_materials_sku_unique;
     DROP INDEX IF EXISTS idx_materials_barcode_unique;
     DROP INDEX IF EXISTS idx_materials_sku_lookup;

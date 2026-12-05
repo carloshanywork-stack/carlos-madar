@@ -66,10 +66,13 @@ function cookieValue(setCookie) {
 test('auth status, one-time setup, protected APIs, login and revocable sessions', async () => {
   const initialStatus = await request('/api/auth/status');
   assert.equal(initialStatus.response.status, 200);
+  assert.equal(initialStatus.response.headers.get('cache-control'), 'private, no-store');
+  assert.equal(initialStatus.response.headers.get('pragma'), 'no-cache');
   assert.deepEqual(initialStatus.body, { authenticated: false, user: null, setupRequired: true });
 
   const anonymousBusinessRequest = await request('/api/clients');
   assert.equal(anonymousBusinessRequest.response.status, 401);
+  assert.equal(anonymousBusinessRequest.response.headers.get('cache-control'), 'private, no-store');
 
   const weakSetup = await request('/api/auth/setup', jsonOptions('POST', {
     fullName: 'Root Administrator',

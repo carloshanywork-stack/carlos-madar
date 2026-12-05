@@ -4,67 +4,23 @@ import 'leaflet/dist/leaflet.css';
 import { smoothPolyline } from './trajectory-smoothing.js';
 
 const STATUS = {
-  active: { label: 'على المسار', color: '#10b981', bg: '#ecfdf5', text: '#065f46' },
-  onsite: { label: 'في موقع صيانة', color: '#f59e0b', bg: '#fffbeb', text: '#92400e' },
-  stationary: { label: 'في الوردية · ثابت', color: '#3b82f6', bg: '#eff6ff', text: '#1e40af' },
+  active: { label: 'إشارة حديثة', color: '#10b981', bg: '#ecfdf5', text: '#065f46' },
+  stationary: { label: 'إشارة متأخرة', color: '#3b82f6', bg: '#eff6ff', text: '#1e40af' },
   offline: { label: 'خارج الوردية / أوفلاين', color: '#6b7280', bg: '#f3f4f6', text: '#374151' },
 };
 
 const TILE_PRESETS = {
-  localEgypt: {
-    id: 'localEgypt',
-    name: 'خريطة مصر من سيرفر MADAR',
-    icon: '🗺️',
-    url: '/api/supervisor/map/overview/{z}/{x}/{y}',
-    attribution: '&copy; OpenStreetMap contributors · MADAR',
-    maxZoom: 20,
-    maxNativeZoom: 11,
-    minNativeZoom: 5,
-    bounds: [[21.5, 24.5], [32.6, 37.3]],
-  },
-  googleHybrid: {
-    id: 'googleHybrid',
-    name: 'قمر صناعي تفصيلي (Google)',
-    icon: '🛰️',
-    url: 'https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-    attribution: '&copy; Google Maps &mdash; Satellite & Streets',
-    maxZoom: 20,
-    subdomains: ['0', '1', '2', '3'],
-  },
-  googleStreets: {
-    id: 'googleStreets',
-    name: 'شوارع تفصيلية (Google)',
-    icon: '🗺️',
-    url: 'https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-    attribution: '&copy; Google Maps',
-    maxZoom: 20,
-    subdomains: ['0', '1', '2', '3'],
-  },
-  satellite: {
-    id: 'satellite',
-    name: 'قمر صناعي (Esri)',
-    icon: '🌍',
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    attribution: 'Tiles &copy; Esri &mdash; High-Resolution Satellite',
-    maxZoom: 19,
-    labelsUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
-  },
   streets: {
     id: 'streets',
-    name: 'خريطة الشوارع (OSM)',
-    icon: '🌐',
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
     maxZoom: 19,
   },
-  carto: {
-    id: 'carto',
-    name: 'خريطة مضيئة (Carto)',
-    icon: '🏢',
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-    attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-    maxZoom: 19,
-    subdomains: 'abcd',
+  localMadar: {
+    id: 'localMadar',
+    url: '/api/supervisor/map/tiles/{z}/{x}/{y}',
+    attribution: '&copy; OpenStreetMap contributors · MADAR',
+    maxZoom: 20,
   },
 };
 
@@ -87,7 +43,7 @@ function timeSince(dateString) {
 }
 
 function formatSpeed(value) {
-  return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)} كم/س` : '0 كم/س';
+  return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)} كم/س` : 'غير متاحة';
 }
 
 
@@ -165,12 +121,14 @@ export default function SupervisorRadarMap({
   onSelect = () => {},
   selectedRoute = null,
   showHeatmap = false,
+  showMaintenanceSites = false,
+  focusEvent = null,
   mapSettings = null,
 }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
   const tileLayerRef = useRef(null);
-  const labelsLayerRef = useRef(null);
+  const tileModeRef = useRef('streets');
   const markersLayerRef = useRef(null);
   const routeLayerRef = useRef(null);
   const stopsLayerRef = useRef(null);
@@ -179,12 +137,7 @@ export default function SupervisorRadarMap({
   const isFirstFitRef = useRef(true);
   const addressCacheRef = useRef({});
 
-  const hasGoogleMapsSettings = mapSettings?.googleMapsConfigured === true;
-  const fallbackTileType = hasGoogleMapsSettings ? 'googleHybrid' : mapSettings?.available ? 'localEgypt' : 'streets';
-  const availableTilePresets = useMemo(() => Object.values(TILE_PRESETS)
-    .filter((preset) => !preset.id.startsWith('google') || hasGoogleMapsSettings), [hasGoogleMapsSettings]);
-  const [activeTileType, setActiveTileType] = useState('localEgypt');
-  const [showLabelsOnSatellite, setShowLabelsOnSatellite] = useState(true);
+  const [tileStatus, setTileStatus] = useState('loading');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState('');
   const [selectedAddress, setSelectedAddress] = useState(null);
@@ -314,46 +267,63 @@ export default function SupervisorRadarMap({
     };
   }, []);
 
-  // Switch Tile Layer (Satellite vs Streets vs Carto)
+  // Keep a single Leaflet map and switch only its tile layer if streets fail.
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
-
-    if (tileLayerRef.current) {
-      map.removeLayer(tileLayerRef.current);
-      tileLayerRef.current = null;
-    }
-    if (labelsLayerRef.current) {
-      map.removeLayer(labelsLayerRef.current);
-      labelsLayerRef.current = null;
-    }
-
-    const preset = availableTilePresets.find((item) => item.id === activeTileType)
-      || TILE_PRESETS[fallbackTileType];
-    const baseLayer = L.tileLayer(preset.url, {
-      maxZoom: preset.maxZoom || 20,
-      attribution: preset.attribution,
-      maxNativeZoom: preset.maxNativeZoom,
-      minNativeZoom: preset.minNativeZoom,
-      bounds: preset.bounds,
-      subdomains: preset.subdomains || 'abc',
-    });
-    baseLayer.addTo(map);
-    tileLayerRef.current = baseLayer;
-
-    if (preset.labelsUrl && showLabelsOnSatellite) {
-      const labelsLayer = L.tileLayer(preset.labelsUrl, {
-        maxZoom: preset.maxZoom || 19,
-        pane: 'overlayPane',
+    let disposed = false;
+    let activeLayer = null;
+    let fallbackStarted = false;
+    let localTilesLoaded = false;
+    let localTileErrors = false;
+    const activate = (mode) => {
+      if (disposed) return;
+      if (activeLayer) {
+        activeLayer.off();
+        map.removeLayer(activeLayer);
+      }
+      tileModeRef.current = mode;
+      setTileStatus(mode === 'streets' ? 'loading' : 'fallback');
+      const preset = TILE_PRESETS[mode === 'streets' ? 'streets' : 'localMadar'];
+      activeLayer = L.tileLayer(preset.url, {
+        maxZoom: preset.maxZoom,
+        attribution: preset.attribution,
+        subdomains: 'abc',
+        crossOrigin: false,
       });
-      labelsLayer.addTo(map);
-      labelsLayerRef.current = labelsLayer;
-    }
-  }, [activeTileType, availableTilePresets, fallbackTileType, showLabelsOnSatellite]);
-
-  useEffect(() => {
-    if (!availableTilePresets.some((preset) => preset.id === activeTileType)) setActiveTileType(fallbackTileType);
-  }, [activeTileType, availableTilePresets, fallbackTileType]);
+      activeLayer.on('tileload', () => {
+        if (disposed || tileModeRef.current !== mode) return;
+        if (mode === 'streets') setTileStatus('streets');
+        else {
+          localTilesLoaded = true;
+          setTileStatus(localTileErrors ? 'partial' : 'fallback');
+        }
+      });
+      activeLayer.on('tileerror', () => {
+        if (disposed || tileModeRef.current !== mode) return;
+        if (mode === 'streets' && !fallbackStarted) {
+          fallbackStarted = true;
+          activate('local');
+          return;
+        }
+        if (mode === 'local') {
+          localTileErrors = true;
+          setTileStatus(localTilesLoaded ? 'partial' : 'failed');
+        }
+      });
+      activeLayer.addTo(map);
+      tileLayerRef.current = activeLayer;
+    };
+    activate('streets');
+    return () => {
+      disposed = true;
+      if (activeLayer) {
+        activeLayer.off();
+        if (map.hasLayer(activeLayer)) map.removeLayer(activeLayer);
+      }
+      tileLayerRef.current = null;
+    };
+  }, []);
 
   // Fit Bounds
   const fitAllReps = useCallback(() => {
@@ -429,6 +399,9 @@ export default function SupervisorRadarMap({
               <b id="popup-addr-val">${selectedAddress?.display || 'جارٍ تحديد اسم الشارع...'}</b>
             </div>
             <div><small>آخر إشارة GPS:</small> <b>${formatTime(rep.lastSignal)} (${timeSince(rep.lastSignal)})</b></div>
+            <div><small>حالة الوردية:</small> <b>${rep.onDuty ? 'في الوردية' : 'خارج الوردية'}</b></div>
+            <div><small>حالة الإشارة:</small> <b>${rep.signalStatus === 'fresh' ? 'حديثة' : rep.signalStatus === 'delayed' ? 'متأخرة' : rep.signalStatus === 'stale' ? 'قديمة' : 'لا توجد'}</b></div>
+            <div><small>الحركة:</small> <b>${rep.motionStatus === 'moving' ? 'متحرك' : rep.motionStatus === 'stationary' ? 'متوقف' : 'غير معروفة'}</b></div>
             <div><small>السرعة اللحظية:</small> <b>${formatSpeed(rep.speedKmh)}</b></div>
             <div><small>دقة الـ GPS:</small> <b>±${Math.round(rep.accuracy)} متر (دقة عالية)</b></div>
             <div class="coords-line"><small>الإحداثيات الدقيقة:</small> <code dir="ltr">${rep.lat.toFixed(6)}, ${rep.lng.toFixed(6)}</code></div>
@@ -498,16 +471,21 @@ export default function SupervisorRadarMap({
     return [{
       date: selectedRoute.date,
       polyline: selectedRoute.polyline ?? [],
+      segments: selectedRoute.segments ?? [],
+      gaps: selectedRoute.gaps ?? [],
       stops: selectedRoute.stops ?? [],
       visitedMachines: selectedRoute.visitedMachines ?? [],
     }];
   }, [selectedRoute]);
 
   const cleanedPolylinePoints = useMemo(() => (
-    routeDays.flatMap((day) => smoothPolyline(day.polyline || [], day.stops || []).map((point) => ({
-      ...point,
-      dayDate: day.date,
-    })))
+    routeDays.flatMap((day) => {
+      const groups = day.segments?.length ? day.segments.map((segment) => segment.points ?? []) : [day.polyline ?? []];
+      return groups.flatMap((points) => smoothPolyline(points, day.stops || []).map((point) => ({
+        ...point,
+        dayDate: day.date,
+      })));
+    })
   ), [routeDays]);
 
   // Render Clean Polyline (No jitter, split by day and long gaps), Start/End, Clickable Points, Stops, and Visited Machines
@@ -524,34 +502,29 @@ export default function SupervisorRadarMap({
 
     if (!selectedRoute) return;
 
-    const ROUTE_GAP_THRESHOLD_MS = 15 * 60 * 1000;
     const allCoords = [];
     const allOrderedPoints = [];
 
     for (const day of routeDays) {
-      const smoothed = smoothPolyline(day.polyline || [], day.stops || [])
-        .filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude));
-      if (!smoothed.length) continue;
-
-      // Split into contiguous segments whenever recording gap exceeds 15 minutes
-      const segments = [];
-      let currentSegment = [];
-      for (const point of smoothed) {
-        const prev = currentSegment[currentSegment.length - 1];
-        if (prev) {
-          const prevMs = Date.parse(prev.recordedAt ?? '');
-          const currMs = Date.parse(point.recordedAt ?? '');
-          if (Number.isFinite(prevMs) && Number.isFinite(currMs) && (currMs - prevMs) > ROUTE_GAP_THRESHOLD_MS) {
-            segments.push(currentSegment);
-            currentSegment = [];
+      let sourceSegments = day.segments?.length ? day.segments.map((segment) => segment.points ?? []) : [];
+      if (!sourceSegments.length) {
+        let current = [];
+        for (const point of day.polyline ?? []) {
+          const previous = current.at(-1);
+          if (previous && Date.parse(point.recordedAt) - Date.parse(previous.recordedAt) > 15 * 60 * 1000) {
+            sourceSegments.push(current);
+            current = [];
           }
+          current.push(point);
         }
-        currentSegment.push(point);
-        allOrderedPoints.push({ ...point, dayDate: day.date });
+        if (current.length) sourceSegments.push(current);
       }
-      if (currentSegment.length) segments.push(currentSegment);
 
-      for (const segment of segments) {
+      for (const rawSegment of sourceSegments) {
+        const segment = smoothPolyline(rawSegment, day.stops || [])
+          .filter((point) => Number.isFinite(point.latitude) && Number.isFinite(point.longitude));
+        if (!segment.length) continue;
+        allOrderedPoints.push(...segment.map((point) => ({ ...point, dayDate: day.date })));
         const coords = segment.map((p) => [Number(p.latitude), Number(p.longitude)]);
         allCoords.push(...coords);
         if (coords.length > 1) {
@@ -574,6 +547,18 @@ export default function SupervisorRadarMap({
           }).addTo(routeLayer);
         }
 
+        if (coords.length > 1) {
+          const endIndex = coords.length - 1;
+          const from = coords[endIndex - 1];
+          const to = coords[endIndex];
+          const angle = Math.atan2((to[1] - from[1]) * Math.cos(to[0] * Math.PI / 180), to[0] - from[0]) * 180 / Math.PI;
+          L.marker(to, {
+            interactive: false,
+            icon: L.divIcon({ className: 'radar-direction-icon', html: `<span style="transform:rotate(${angle - 90}deg)">➤</span>`, iconSize: [20, 20], iconAnchor: [10, 10] }),
+            zIndexOffset: 250,
+          }).addTo(routeLayer);
+        }
+
         // Clickable GPS points showing timestamp on click
         for (const point of segment) {
           const lat = Number(point.latitude);
@@ -589,7 +574,7 @@ export default function SupervisorRadarMap({
             <div dir="rtl" style="font-size:12px;">
               <strong>نقطة GPS (${day.date || '—'})</strong>
               <div>الوقت: <b>${formatTime(point.recordedAt)}</b></div>
-              ${Number.isFinite(point.speed) ? `<div>السرعة: <b>${Number(point.speed).toFixed(1)} كم/س</b></div>` : ''}
+              ${Number.isFinite(point.speedKmh) ? `<div>السرعة: <b>${Number(point.speedKmh).toFixed(1)} كم/س</b></div>` : ''}
             </div>
           `);
           dot.addTo(routeLayer);
@@ -651,9 +636,9 @@ export default function SupervisorRadarMap({
     });
 
     // 3. Visited Machines
-    const visitedMachines = routeDays
+    const visitedMachines = showMaintenanceSites ? routeDays
       .flatMap((day) => day.visitedMachines || [])
-      .filter((m) => Number.isFinite(m.latitude) && Number.isFinite(m.longitude));
+      .filter((m) => Number.isFinite(m.latitude) && Number.isFinite(m.longitude)) : [];
     visitedMachines.forEach((machine) => {
       const lat = Number(machine.latitude);
       const lng = Number(machine.longitude);
@@ -675,7 +660,7 @@ export default function SupervisorRadarMap({
       `);
       machineMarker.addTo(stopsLayer);
     });
-  }, [routeDays, selectedRoute]);
+  }, [routeDays, selectedRoute, showMaintenanceSites]);
 
   const replayPoints = useMemo(() => cleanedPolylinePoints, [cleanedPolylinePoints]);
 
@@ -743,34 +728,23 @@ export default function SupervisorRadarMap({
 
   const selectedRepObj = activeRepLocations.find((r) => Number(r.id) === Number(selectedId));
 
+  useEffect(() => {
+    if (!focusEvent || !Number.isFinite(Number(focusEvent.latitude)) || !Number.isFinite(Number(focusEvent.longitude))) return;
+    mapInstanceRef.current?.flyTo([Number(focusEvent.latitude), Number(focusEvent.longitude)], 17, { duration: 0.7 });
+  }, [focusEvent]);
+
   return (
     <div className={`radar-interactive-map-wrapper ${isFullscreen ? 'is-fullscreen' : ''}`}>
       {/* Top Floating Controls Bar */}
       <div className="radar-map-floating-bar" dir="rtl">
-        {/* Layer Switcher */}
-        <div className="radar-map-layer-selector">
-          {availableTilePresets.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              className={`layer-btn ${activeTileType === preset.id ? 'is-active' : ''}`}
-              onClick={() => setActiveTileType(preset.id)}
-              title={preset.name}
-            >
-              <span>{preset.icon}</span>
-              <b>{preset.name}</b>
-            </button>
-          ))}
-          {Boolean(TILE_PRESETS[activeTileType]?.labelsUrl) && (
-            <label className="satellite-labels-toggle" title="إظهار أسماء الشوارع والمعالم على القمر الصناعي">
-              <input
-                type="checkbox"
-                checked={showLabelsOnSatellite}
-                onChange={(e) => setShowLabelsOnSatellite(e.target.checked)}
-              />
-              <span>أسماء الشوارع</span>
-            </label>
-          )}
+        <div className={`radar-tile-status ${tileStatus}`} role="status" aria-live="polite">
+          {tileStatus === 'loading' ? 'جارٍ تحميل خريطة الشوارع…'
+            : tileStatus === 'streets' ? 'خريطة الشوارع · OpenStreetMap'
+              : tileStatus === 'fallback' ? 'تعذرت الشوارع؛ خريطة MADAR المحلية نشطة'
+                : tileStatus === 'partial' ? 'بعض مربعات MADAR المحلية لم تُحمّل'
+                  : mapSettings?.available === false
+                    ? 'تعذر تحميل الشوارع وخريطة MADAR المحلية غير متاحة'
+                    : 'تعذر تحميل خرائط الشوارع ومربعات MADAR'}
         </div>
 
         {/* Action Tools */}
@@ -880,7 +854,7 @@ export default function SupervisorRadarMap({
               ⏱️ {formatTime(replayPoints[Math.min(replayIndex, replayPoints.length - 1)]?.recordedAt)}
             </span>
             <span className="replay-speed">
-              🚗 {Math.round(replayPoints[Math.min(replayIndex, replayPoints.length - 1)]?.speed || 0)} كم/س
+              🚗 {formatSpeed(replayPoints[Math.min(replayIndex, replayPoints.length - 1)]?.speedKmh)}
             </span>
             <span className="replay-progress">
               {Math.round(((replayIndex + 1) / replayPoints.length) * 100)}%

@@ -1,5 +1,51 @@
 /* Workshop Module Enhancements: Order Lifecycle Stepper, Procurement Hub, and Costing Alerts */
 
+.madar-workshop-board-stage {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--madar-radius-full);
+  padding: 4px 9px;
+  color: var(--madar-text-primary);
+  background: var(--madar-surface-alt);
+  font-size: var(--madar-text-xs);
+  font-weight: var(--madar-weight-medium);
+  white-space: nowrap;
+}
+
+.madar-workshop-board-stage-ready_for_cut,
+.madar-workshop-board-stage-ready_for_pickup,
+.madar-workshop-board-stage-delivered {
+  color: var(--madar-success-text, var(--madar-success));
+  background: var(--madar-success-pale);
+}
+
+.madar-workshop-board-stage-waiting_preparation,
+.madar-workshop-board-stage-rework {
+  color: var(--madar-warning-text, var(--madar-warning));
+  background: var(--madar-warning-pale);
+}
+
+.madar-workshop-board-stage-quality {
+  color: var(--madar-accent-strong);
+  background: var(--madar-accent-pale);
+}
+
+.madar-workshop-board-installation,
+.madar-workshop-board-blocker {
+  display: block;
+  margin-top: 4px;
+  color: var(--madar-text-secondary);
+  font-size: var(--madar-text-xs);
+}
+
+.madar-workshop-board-blocker {
+  color: var(--madar-warning-text, var(--madar-warning));
+}
+
+.madar-workshop-board-activity {
+  min-width: 190px;
+}
+
 /* --- Visual Order Lifecycle Trace Stepper --- */
 .madar-stepper-container {
   background: var(--madar-surface);
@@ -35,15 +81,21 @@
   align-items: start;
 }
 
+.madar-stepper-track.has-installation {
+  grid-template-columns: repeat(9, 1fr);
+}
+
 @media (max-width: 1024px) {
-  .madar-stepper-track {
+  .madar-stepper-track,
+  .madar-stepper-track.has-installation {
     grid-template-columns: repeat(4, 1fr);
     row-gap: 20px;
   }
 }
 
 @media (max-width: 640px) {
-  .madar-stepper-track {
+  .madar-stepper-track,
+  .madar-stepper-track.has-installation {
     grid-template-columns: repeat(2, 1fr);
   }
 }
@@ -89,23 +141,23 @@
 
 /* Step status variants */
 .madar-step-circle.completed {
-  background: #187b68;
+  background: var(--madar-accent);
   color: #ffffff;
   box-shadow: 0 0 0 4px var(--madar-accent-pale);
 }
 
 .madar-step-circle.in_progress {
-  background: #3b82f6;
+  background: var(--madar-accent-strong);
   color: #ffffff;
-  box-shadow: 0 0 0 4px #dbeafe;
+  box-shadow: 0 0 0 4px var(--madar-accent-pale);
   animation: pulse-ring 2s infinite;
 }
 
 .madar-step-circle.warning,
 .madar-step-circle.rework {
-  background: #f59e0b;
+  background: var(--madar-warning);
   color: #ffffff;
-  box-shadow: 0 0 0 4px #fef3c7;
+  box-shadow: 0 0 0 4px var(--madar-warning-pale);
 }
 
 .madar-step-circle.pending {
@@ -115,15 +167,15 @@
 }
 
 .madar-step-circle.skipped {
-  background: #f1f5f9;
-  border: 1px solid #cbd5e1;
-  color: #94a3b8;
+  background: var(--madar-surface-alt);
+  border: 1px solid var(--madar-border);
+  color: var(--madar-muted);
 }
 
 @keyframes pulse-ring {
-  0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.4); }
-  70% { box-shadow: 0 0 0 8px rgba(59, 130, 246, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+  0% { box-shadow: 0 0 0 0 var(--madar-focus-ring); }
+  70% { box-shadow: 0 0 0 8px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
 }
 
 .madar-step-label {
@@ -165,18 +217,12 @@
 
 /* --- Missing-Rate Warning Banner --- */
 .madar-missing-rate-alert {
-  border-right: 4px solid #f59e0b;
-  background: #fffbeb;
-  color: #92400e;
+  border-right: 4px solid var(--madar-warning);
+  background: var(--madar-warning-pale);
+  color: var(--madar-text);
   padding: 14px 18px;
   border-radius: var(--madar-radius-md);
   margin-bottom: 18px;
-}
-
-#madar-app[data-theme="dark"] .madar-missing-rate-alert {
-  background: #2a1f0a;
-  color: #fde68a;
-  border-right-color: #f59e0b;
 }
 
 .madar-missing-rate-header {
@@ -279,7 +325,7 @@
   right: 0;
   left: 0;
   height: 3px;
-  background: var(--card-accent, #3b82f6);
+  background: var(--card-accent, var(--madar-accent));
 }
 
 .madar-profitability-kpi-label {
@@ -299,4 +345,88 @@
   font-size: var(--madar-text-2xs);
   color: var(--madar-muted);
   margin-top: 4px;
+}
+
+.madar-cut-plan-note { color: var(--madar-muted); font-size: .85rem; }
+.madar-cut-plan-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.madar-cut-plan-part-row { display: grid; grid-template-columns: minmax(170px, 1.4fr) repeat(3, minmax(90px, 1fr)) auto; gap: 10px; align-items: end; }
+.madar-cut-plan-finance-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.madar-cut-plan-result { padding: 12px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-md); color: var(--madar-text); background: var(--madar-surface-alt); font-size: .85rem; }
+.madar-cut-plan-breakdown { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.madar-cut-plan-offcuts { display: grid; gap: 8px; margin: 0; padding: 12px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-md); color: var(--madar-text); }
+.madar-cut-plan-offcut-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .85rem; }
+.madar-cut-plan-offcut-row > span:last-child { margin-inline-start: auto; color: var(--madar-muted); }
+.madar-cut-plan-install-toggle { display: inline-flex; align-items: center; gap: 8px; color: var(--madar-text); }
+.madar-quotation-comparison { display: grid; gap: 8px; margin-bottom: 12px; padding: 10px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-md); background: var(--madar-surface-alt); }
+
+.madar-quotation-header-grid,
+.madar-quotation-spec-grid { display: grid; gap: 10px; }
+.madar-quotation-header-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.madar-quotation-spec-grid-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.madar-quotation-spec-grid-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.madar-quotation-material-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; gap: 8px; margin-bottom: 6px; align-items: end; }
+.madar-quotation-form-panel { padding: 14px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-md); color: var(--madar-text); background: var(--madar-surface-alt); }
+.madar-quotation-pricing-panel { padding: 16px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-md); color: var(--madar-text); background: var(--madar-surface); }
+.madar-quotation-pricing-input { width: 80px; min-height: 36px; padding: 4px 8px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm); color: var(--madar-text); background: var(--madar-surface-alt); font: inherit; }
+.madar-quotation-price-input { width: 120px; }
+.madar-quotation-breakdown { margin-bottom: 10px; padding: 8px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm); color: var(--madar-text); background: var(--madar-surface-alt); font-size: .8rem; }
+.madar-quotation-breakdown > strong { display: block; margin-bottom: 4px; color: var(--madar-muted); }
+.madar-quotation-breakdown > div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+.madar-quotation-preview-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; text-align: center; }
+.madar-quotation-preview-card { min-width: 0; padding: 8px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm); color: var(--madar-text); background: var(--madar-surface-alt); }
+.madar-quotation-preview-card small { color: var(--madar-muted); font-size: .75rem; }
+.madar-quotation-preview-card > div { margin-top: 4px; font-size: 1.05rem; font-weight: 700; overflow-wrap: anywhere; }
+.madar-quotation-preview-card .madar-quotation-value-success { color: var(--madar-success); font-size: 1.15rem; }
+.madar-quotation-preview-card .madar-quotation-value-accent { color: var(--madar-accent-strong); }
+.madar-quotation-tax-total { margin-top: 6px; color: var(--madar-text); font-size: .8rem; }
+.madar-quotation-approval-warning { margin-top: 10px; padding: 6px 10px; border: 1px solid var(--madar-danger); border-radius: var(--madar-radius-sm); color: var(--madar-danger); background: var(--madar-danger-pale); font-size: .8rem; }
+.madar-quotation-loading { margin-top: 6px; color: var(--madar-muted); font-size: .75rem; }
+
+.madar-job-costing-panel { border-color: var(--madar-primary); }
+.madar-job-costing-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; text-align: center; }
+.madar-job-costing-card { min-width: 0; padding: 10px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm); color: var(--madar-text); background: var(--madar-surface-alt); }
+.madar-job-costing-card > small { color: var(--madar-muted); }
+.madar-job-costing-credit { display: block; color: var(--madar-success); }
+.madar-job-costing-value-danger,
+.madar-job-costing-value-success { margin-top: 4px; font-size: 1.15rem; font-weight: 700; overflow-wrap: anywhere; }
+.madar-job-costing-value-danger { color: var(--madar-danger); }
+.madar-job-costing-value-success { color: var(--madar-success); }
+.madar-job-closeout { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--madar-border); }
+.madar-profitability-basis { padding: 9px 12px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm); color: var(--madar-text-secondary); background: var(--madar-surface-alt); }
+.madar-production-metrics .madar-stat-tile { color: var(--madar-text-primary); background: var(--madar-surface-alt); border: 1px solid var(--madar-border); }
+.madar-production-metrics .madar-stat-tile strong { color: var(--madar-text-primary); }
+.madar-closeout-table td strong,
+.madar-closeout-table td small { display: block; }
+.madar-closeout-table td small { margin-top: 3px; color: var(--madar-muted); font-size: var(--madar-text-xs); }
+.madar-closeout-total { font-weight: var(--madar-weight-bold); background: var(--madar-surface-alt); }
+.madar-closeout-price-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+.madar-closeout-price-grid > div { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm); background: var(--madar-surface-alt); }
+.madar-closeout-price-grid small { color: var(--madar-muted); }
+.madar-closeout-price-grid strong { overflow-wrap: anywhere; }
+.madar-job-variance-panel { padding: 14px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm); color: var(--madar-text); background: var(--madar-surface-alt); }
+.madar-job-variance-panel > div:first-child { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.madar-job-variance-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; text-align: center; font-size: .85rem; }
+.madar-job-variance-item { padding: 6px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm); background: var(--madar-surface); }
+.madar-job-variance-item > span { color: var(--madar-muted); }
+.madar-job-variance-positive { color: var(--madar-success); }
+.madar-job-variance-negative { color: var(--madar-danger); }
+
+@media (max-width: 900px) {
+  .madar-job-costing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .madar-quotation-preview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .madar-cut-plan-breakdown { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .madar-closeout-price-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .madar-quotation-header-grid,
+  .madar-quotation-spec-grid-three,
+  .madar-quotation-spec-grid-two,
+  .madar-cut-plan-controls,
+  .madar-cut-plan-part-row,
+  .madar-cut-plan-finance-grid { grid-template-columns: minmax(0, 1fr); }
+  .madar-cut-plan-offcut-row > span:last-child { margin-inline-start: 26px; }
+  .madar-quotation-material-row { grid-template-columns: minmax(0, 1fr); }
+  .madar-job-variance-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .madar-quotation-preview-grid,
+  .madar-cut-plan-breakdown { grid-template-columns: minmax(0, 1fr); }
 }

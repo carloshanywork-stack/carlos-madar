@@ -186,6 +186,11 @@ test('Test 1: Sheet issued, 1x1m reusable offcut returned and credited, and issu
     offcutName: 'White Acrylic Usable 1x1m Remainder',
     offcutDimensions: '100x100 cm',
     unitCostCents: 40000, // Valued at 400 EGP (40% of sheet)
+    materialKind: 'sheet',
+    widthMm: 1000,
+    lengthMm: 1000,
+    valuationStatus: 'documented',
+    valuationReason: 'Existing fixture uses the approved source-job credit flow.',
     finish: 'glossy',
     location: 'Rack-A3',
     notes: 'Clean reusable square offcut from Job 1',
@@ -257,6 +262,11 @@ test('Test 2: Offcut selection rejects same-area offcuts whose dimensions/orient
 
   // Required piece: 1x1m (100cm x 100cm = 10,000 cm² area)
   const required1x1m = { widthMm: 1000, heightMm: 1000 };
+  const material = (await request('/api/warehouse/materials', jsonOptions('POST', {
+    code: 'FIT-GEOMETRY-BOARD', name: 'Fit geometry source board', unit: 'sheet', minStock: 0,
+    unitCostCents: 50000, initialStock: 0, dimensions: { widthMm: 2500, heightMm: 1250, thicknessMm: 18 },
+    family: 'wood', type: 'MDF', color: 'white',
+  }))).body;
 
   // Offcut 1: 0.8x1.25m (80cm x 125cm = 10,000 cm² area).
   // Has the EXACT SAME area as 1x1m, but neither 80x125 nor 125x80 can contain a 100x100 piece!
@@ -265,7 +275,15 @@ test('Test 2: Offcut selection rejects same-area offcuts whose dimensions/orient
     dimensions: '80x125 cm',
     quantity: 1,
     unit: 'piece',
+    materialId: material.id,
     unitCostCents: 35000,
+    materialKind: 'sheet',
+    widthMm: 800,
+    lengthMm: 1250,
+    thicknessMicrons: 18000,
+    color: 'white',
+    valuationStatus: 'documented',
+    valuationReason: 'Synthetic valued stock for geometric fit acceptance.',
   }))).body;
 
   // Attempt to issue Offcut 1 to Job -> MUST REJECT WITH 409 OFFCUT_DIMENSION_MISMATCH
@@ -290,7 +308,15 @@ test('Test 2: Offcut selection rejects same-area offcuts whose dimensions/orient
     dimensions: '1.1x1.0 m',
     quantity: 1,
     unit: 'piece',
+    materialId: material.id,
     unitCostCents: 45000,
+    materialKind: 'sheet',
+    widthMm: 1100,
+    lengthMm: 1000,
+    thicknessMicrons: 18000,
+    color: 'white',
+    valuationStatus: 'documented',
+    valuationReason: 'Synthetic valued stock for geometric fit acceptance.',
   }))).body;
 
   const acceptRes = await request('/api/warehouse/issue', jsonOptions('POST', {
@@ -319,7 +345,15 @@ test('Test 2: Offcut selection rejects same-area offcuts whose dimensions/orient
     dimensions: '100x120 cm',
     quantity: 1,
     unit: 'piece',
+    materialId: material.id,
     unitCostCents: 40000,
+    materialKind: 'sheet',
+    widthMm: 1000,
+    lengthMm: 1200,
+    thicknessMicrons: 18000,
+    color: 'white',
+    valuationStatus: 'documented',
+    valuationReason: 'Synthetic valued stock for geometric fit acceptance.',
   }))).body;
 
   const acceptRotatedRes = await request('/api/warehouse/issue', jsonOptions('POST', {
@@ -403,6 +437,18 @@ test('Test 3: Scrap separation: scrap offcuts cannot be issued to production job
     (crossCustomerIssue.body.message || crossCustomerIssue.body.error).includes('Customer-owned stock'),
     'Must enforce customer stock separation'
   );
+
+  const clientBOffcut = (await request('/api/warehouse/offcuts', jsonOptions('POST', {
+    name: 'Client B measured acrylic offcut', dimensions: '1000x1000 mm', quantity: 1, unit: 'sheet',
+    materialId: clientBMaterial.id, unitCostCents: 50000, materialKind: 'sheet',
+    widthMm: 1000, lengthMm: 1000, isCustomerOwned: true, clientId: clientB.id,
+    valuationStatus: 'documented', valuationReason: 'Synthetic owner-scope fixture.',
+  }))).body;
+  const crossCustomerOffcutIssue = await request('/api/warehouse/issue', jsonOptions('POST', {
+    workshopOrderId: job.id, sourceWarehouse: 'secondary', offcutId: clientBOffcut.id, quantity: 1,
+  }));
+  assert.equal(crossCustomerOffcutIssue.response.status, 409, 'Cross-client offcut issue must be rejected with 409');
+  assert.match(String(crossCustomerOffcutIssue.body.message || crossCustomerOffcutIssue.body.error), /Customer-owned stock/i);
 });
 
 test('Test 4: Rework and approval flow completed with separate technician and supervisor accounts', async () => {

@@ -3,6 +3,7 @@ import { db } from '../../database/connection.js';
 import { recordAudit } from '../audit.js';
 import { WORKSHOP_PRODUCTION_GATE_VERSION } from './service.js';
 import { ALGORITHM_VERSION, calculateCutPlanning } from './cut-planning.service.js';
+import { calculateWorkshopCostComparison } from './cost-comparison.service.js';
 import { createSalesInvoiceForQuotationOrder } from '../finance/invoices.service.js';
 import {
   allowOnlyKeys,
@@ -74,6 +75,110 @@ function normalizeMaterialUnitKind(unit) {
   return 'piece';
 }
 
+function completeCutPlanInputs(input, database = db, clientId = null) {
+  const cutPlan = requireObject(input, 'cutPlan');
+  if (!cutPlan?.comparison) return cutPlan;
+  const materials = database.prepare(`SELECT id, code, stock, COALESCE(reserved_stock, 0) AS reserved_stock,
+      COALESCE(weighted_average_cost_cents, unit_cost_cents) AS cost_cents,
+      width_mm, height_mm, thickness_mm, thickness_microns, family, type, color, finish
+    FROM materials WHERE active = 1 AND deleted_at IS NULL`).all();
+  const byCode = new Map(materials.map((material) => [material.code, material]));
+  const catalogSnapshot = { ...(cutPlan.catalogSnapshot ?? {}) };
+  const catalogMaterials = Array.isArray(catalogSnapshot.materials) ? catalogSnapshot.materials : [];
+  catalogSnapshot.materials = catalogMaterials.map((entry) => {
+    const live = byCode.get(entry.code);
+    if (!live) return entry;
+    return {
+      ...entry,
+      weightedAverageCostCents: entry.weightedAverageCostCents ?? entry.unitCostCents ?? live.cost_cents,
+      stock: entry.stock ?? Math.max(0, Number(live.stock) - Number(live.reserved_stock)),
+      dimensions: entry.dimensions ?? (live.width_mm && live.height_mm
+        ? { widthMm: Number(live.width_mm), heightMm: Number(live.height_mm) }
+        : undefined),
+      family: entry.family ?? live.family,
+      materialType: entry.materialType ?? live.type,
+      color: entry.color ?? live.color,
+      finish: entry.finish ?? live.finish,
+      thicknessMicrons: entry.thicknessMicrons ?? live.thickness_microns
+        ?? (live.thickness_mm == null ? undefined : Math.round(Number(live.thickness_mm) * 1000)),
+    };
+  });
+
+  const stockSnapshot = { ...(cutPlan.stockSnapshot ?? {}) };
+  const sourceCollections = ['sources', 'sheets', 'remnants', 'profiles'];
+  for (const key of sourceCollections) {
+    if (!Array.isArray(stockSnapshot[key])) continue;
+    stockSnapshot[key] = stockSnapshot[key].map((source) => {
+      const isOffcut = source.kind === 'remnant' || source.sourceType === 'remnant';
+      if (isOffcut) {
+        const offcutId = Number(source.sourceId ?? source.id ?? /^OFFCUT-(\d+)$/.exec(String(source.barcode ?? ''))?.[1]);
+        if (!Number.isSafeInteger(offcutId) || offcutId <= 0) return { ...source, _liveStatus: 'missing-identity' };
+        const liveOffcut = database.prepare(`SELECT offcut.quantity, offcut.unit_cost_cents, offcut.status,
+            offcut.is_scrap, offcut.dimensions, offcut.origin_workshop_order_id,
+            offcut.material_kind, offcut.length_mm, offcut.width_mm, offcut.section_width_mm,
+            offcut.section_height_mm, offcut.thickness_microns AS offcut_thickness_microns,
+            offcut.color AS offcut_color, offcut.finish AS offcut_finish, offcut.tag_code,
+            offcut.valuation_status, offcut.valuation_reason, offcut.is_customer_owned, offcut.client_id,
+            COALESCE((SELECT SUM(reservation.reserved_quantity) FROM inventory_reservations reservation
+              WHERE reservation.offcut_id = offcut.id AND reservation.status = 'active'), 0) AS reserved_quantity,
+            origin.order_code AS origin_workshop_order_code, material.code AS material_code,
+            material.thickness_microns, material.color
+          FROM secondary_warehouse_offcuts offcut
+          LEFT JOIN materials material ON material.id = offcut.material_id
+          LEFT JOIN workshop_orders origin ON origin.id = offcut.origin_workshop_order_id
+          WHERE offcut.id = ?`).get(offcutId);
+        const ownerMatches = liveOffcut?.is_customer_owned !== 1
+          || (clientId && Number(liveOffcut.client_id ?? 0) === Number(clientId));
+        if (!liveOffcut || liveOffcut.status !== 'available' || liveOffcut.is_scrap === 1
+          || liveOffcut.material_kind === 'unknown' || liveOffcut.valuation_status !== 'documented' || !ownerMatches
+          || liveOffcut.material_code !== source.code) {
+          return { ...source, availableQuantity: 0, _liveStatus: liveOffcut?.valuation_status === 'review_required'
+            ? 'review-required' : liveOffcut?.status ?? 'missing' };
+        }
+        const sourceDimensions = source.dimensions;
+        const structuredMatches = liveOffcut.material_kind === 'profile'
+          ? Number(source.lengthMm ?? source.profile?.lengthMm) === Number(liveOffcut.length_mm)
+            && Number(source.profile?.sectionWidthMm ?? source.sectionWidthMm) === Number(liveOffcut.section_width_mm)
+            && Number(source.profile?.sectionHeightMm ?? source.sectionHeightMm) === Number(liveOffcut.section_height_mm)
+          : sourceDimensions && Number(sourceDimensions.widthMm) === Number(liveOffcut.width_mm)
+            && Number(sourceDimensions.heightMm) === Number(liveOffcut.length_mm);
+        if (!structuredMatches) return { ...source, availableQuantity: 0, _liveStatus: 'geometry-changed' };
+        return {
+          ...source,
+          sourceId: offcutId,
+          unitValueCents: source.unitValueCents ?? liveOffcut.unit_cost_cents,
+          availableQuantity: Math.min(Number(source.availableQuantity ?? liveOffcut.quantity),
+            Math.max(0, Number(liveOffcut.quantity) - Number(liveOffcut.reserved_quantity))),
+          snapshotDimensions: source.snapshotDimensions ?? liveOffcut.dimensions,
+          tagCode: source.tagCode ?? liveOffcut.tag_code,
+          sourceWorkshopOrderId: source.sourceWorkshopOrderId ?? liveOffcut.origin_workshop_order_id ?? null,
+          sourceWorkshopOrderCode: source.sourceWorkshopOrderCode ?? liveOffcut.origin_workshop_order_code ?? null,
+          thicknessMicrons: source.thicknessMicrons ?? liveOffcut.offcut_thickness_microns ?? liveOffcut.thickness_microns ?? undefined,
+          color: source.color ?? liveOffcut.offcut_color ?? liveOffcut.color ?? undefined,
+          finish: source.finish ?? liveOffcut.offcut_finish ?? undefined,
+          materialKind: source.materialKind ?? liveOffcut.material_kind,
+          valuationStatus: liveOffcut.valuation_status,
+          valuationReason: source.valuationReason ?? liveOffcut.valuation_reason,
+          isCustomerOwned: liveOffcut.is_customer_owned === 1,
+          clientId: liveOffcut.client_id,
+          _liveStatus: 'available',
+        };
+      }
+      const live = byCode.get(source.code);
+      if (!live) return source;
+      return {
+        ...source,
+        unitValueCents: source.unitValueCents ?? live.cost_cents,
+        availableQuantity: source.availableQuantity ?? Math.max(0, Number(live.stock) - Number(live.reserved_stock)),
+        dimensions: source.dimensions ?? (live.width_mm && live.height_mm
+          ? { widthMm: Number(live.width_mm), heightMm: Number(live.height_mm) }
+          : source.dimensions),
+      };
+    });
+  }
+  return { ...cutPlan, catalogSnapshot, stockSnapshot };
+}
+
 export function calculateSignageJobEstimate(productType, specs = {}, targetMargin = 0.25, options = {}) {
   if (!PRODUCT_TYPES.includes(productType)) {
     throw new HttpError(400, `productType must be one of: ${PRODUCT_TYPES.join(', ')}.`);
@@ -84,13 +189,90 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
   }
   const margin = Number(targetMargin ?? 0);
   if (!Number.isFinite(margin) || margin < 0) {
-    throw new HttpError(400, 'النسبة يجب أن تكون رقمًا أكبر من أو يساوي صفر.');
+    throw new HttpError(400, 'targetMargin must be a number between 0 and 0.99. النسبة يجب أن تكون رقمًا أكبر من أو يساوي صفر.');
   }
   if (pricingMode === 'margin' && margin >= 1.0) {
-    throw new HttpError(400, 'هامش الربح من البيع يجب أن يكون أقل من 100%.');
+    throw new HttpError(400, 'targetMargin must be a number between 0 and 0.99. هامش الربح من البيع يجب أن يكون أقل من 100%.');
+  }
+  const database = options.database ?? db;
+
+  if (productType === 'dimension_pricing' && options.cutPlan?.comparison) {
+    const completeCutPlan = completeCutPlanInputs(options.cutPlan, database, options.clientId);
+    const compareInput = {
+      ...completeCutPlan,
+      comparison: {
+        ...completeCutPlan.comparison,
+        pricingMode,
+        marginBps: completeCutPlan.comparison.marginBps ?? Math.round(margin * 10000),
+        salesTaxRateBps: options.salesTaxRateBps ?? completeCutPlan.comparison.salesTaxRateBps ?? 0,
+        manualNetSalePriceCents: options.manualNetSalePriceCents ?? completeCutPlan.comparison.manualNetSalePriceCents,
+      },
+    };
+    const comparison = calculateWorkshopCostComparison(compareInput);
+    if (options.requireCostReady && !comparison.ready) {
+      throw new HttpError(409, 'لا يمكن حفظ عرض السعر قبل استكمال معدلات التكلفة والقيم الدفترية الناقصة.', {
+        apiCode: 'QUOTATION_COST_INPUTS_INCOMPLETE',
+        details: comparison.blockers,
+      });
+    }
+    const totalCostCents = comparison.actual.costCents;
+    const netSalePriceCents = comparison.pricing.referenceSalePriceCents;
+    const salesTaxCents = comparison.pricing.salesTaxCents;
+    const grossTotalCents = comparison.pricing.grossTotalCents;
+    const expectedProfitCents = comparison.pricing.expectedProfitCents;
+    const actualBreakdown = comparison.breakdown.actual ?? {};
+    const actualServices = actualBreakdown.services ?? [];
+    const serviceAmount = (code) => actualServices.find((service) => service.code === code)?.amountCents ?? 0;
+    const materialCostCents = totalCostCents === null ? null
+      : Number(actualBreakdown.materialNetCents ?? 0) + Number(actualBreakdown.shortagesCents ?? 0)
+        + Number(actualBreakdown.purchaseTaxCents ?? 0) + Number(comparison.actual.profilePlan.purchaseCostCents ?? 0);
+    const machineCostCents = Number(actualBreakdown.equipmentCents ?? 0) + Number(actualBreakdown.powerCents ?? 0)
+      + serviceAmount('machine-operation');
+    const finishingCostCents = serviceAmount('finishing');
+    const transportCostCents = serviceAmount('transport');
+    const installCostCents = serviceAmount('installation');
+    const outsourcedCostCents = actualServices
+      .filter((service) => !['finishing', 'transport', 'installation', 'other-order-cost'].includes(service.code))
+      .reduce((total, service) => total + Number(service.amountCents ?? 0), 0);
+    const overheadCostCents = Number(actualBreakdown.overheadCents ?? 0);
+    const actualMargin = netSalePriceCents > 0 ? expectedProfitCents / netSalePriceCents : 0;
+    return {
+      productType,
+      pricingMode,
+      targetMargin: margin,
+      materialCostCents,
+      finishingCostCents,
+      machineCostCents,
+      laborCostCents: 0,
+      outsourcedCostCents,
+      transportCostCents,
+      installCostCents,
+      overheadCostCents,
+      totalCostCents,
+      netSalePriceCents,
+      salesTaxRateBps: comparison.pricing.salesTaxRateBps,
+      salesTaxCents,
+      grossTotalCents,
+      expectedProfitCents,
+      marginPercent: netSalePriceCents > 0 ? Math.round(actualMargin * 1000) / 10 : 0,
+      markupPercent: totalCostCents > 0 ? Math.round((expectedProfitCents / totalCostCents) * 1000) / 10 : 0,
+      needsApproval: actualMargin < 0.20,
+      ready: comparison.ready,
+      comparison,
+      breakdown: {
+        materials: [{
+          name: 'خامات القص والقطاعات',
+          quantity: comparison.actual.purchaseUnits,
+          unit: 'وحدة توريد',
+          costCents: materialCostCents,
+        }],
+        laborHours: comparison.laborHours,
+        finishingCostCents,
+        comparison,
+      },
+    };
   }
 
-  const database = options.database ?? db;
   let materialCostCents = 0;
   let finishingCostCents = 0;
   let machineCostCents = 0;
@@ -401,7 +583,8 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
 
 const CUT_INPUT_KEYS = [
   'catalogSnapshot', 'rateSnapshot', 'taxPolicySnapshot', 'stockSnapshot',
-  'itemLines', 'plannedOperations', 'extraCosts',
+  'itemLines', 'plannedOperations', 'extraCosts', 'profileLines', 'comparison',
+  'templateSnapshot', 'operationalReferences',
 ];
 
 function pickCutInputs(value) {
@@ -426,7 +609,7 @@ function fingerprint(value) {
 function collectSourceEntries(stockSnapshot) {
   if (Array.isArray(stockSnapshot)) return stockSnapshot;
   const entries = [];
-  for (const key of ['sources', 'sheets', 'remnants']) {
+  for (const key of ['sources', 'sheets', 'remnants', 'profiles']) {
     if (Array.isArray(stockSnapshot?.[key])) entries.push(...stockSnapshot[key]);
   }
   return entries;
@@ -443,9 +626,10 @@ function cutExpectations(inputs) {
   for (const entry of collectSourceEntries(inputs.stockSnapshot)) {
     const code = entry?.code ?? entry?.sku ?? entry?.barcode;
     if (!code) continue;
-    if (entry.unitValueCents !== undefined) prices[code] = Number(entry.unitValueCents);
+    const isOffcut = entry.kind === 'remnant' || entry.sourceType === 'remnant';
+    if (!isOffcut && entry.unitValueCents !== undefined) prices[code] = Number(entry.unitValueCents);
     const available = entry.availableQuantity ?? entry.quantity ?? entry.stock;
-    if (available !== undefined) availability[code] = Number(available);
+    if (!isOffcut && available !== undefined) availability[code] = Number(available);
   }
   for (const material of Array.isArray(inputs.catalogSnapshot?.materials) ? inputs.catalogSnapshot.materials : []) {
     if (material?.code && availability[material.code] === undefined && material.stock !== undefined) {
@@ -504,8 +688,12 @@ function nextCutSnapshotVersion(database, quotationId) {
  * stale estimate remains explainable after the catalog changes.
  */
 function saveCutSnapshot(database, { quotationId, kind, inputs, overrideReason = null, actorId, databaseRef = null }) {
-  const plan = calculateCutPlanning(inputs);
-  const expectations = cutExpectations(inputs);
+  const quotationClientId = database.prepare('SELECT client_id FROM product_quotations WHERE id = ?').get(quotationId)?.client_id ?? null;
+  const frozenInputs = completeCutPlanInputs(inputs, database, quotationClientId);
+  const plan = frozenInputs.comparison
+    ? { ...calculateWorkshopCostComparison(frozenInputs), inputFingerprint: fingerprint(frozenInputs) }
+    : calculateCutPlanning(frozenInputs);
+  const expectations = cutExpectations(frozenInputs);
   const priceFingerprint = fingerprint(expectations.prices);
   const stockFingerprint = fingerprint(expectations.availability);
   const comparison = compareEstimateWithLive(database, { expectations });
@@ -519,7 +707,7 @@ function saveCutSnapshot(database, { quotationId, kind, inputs, overrideReason =
     savedAt: new Date().toISOString(),
     algorithmVersion: plan.algorithmVersion ?? ALGORITHM_VERSION,
     inputFingerprint: plan.inputFingerprint,
-    inputs,
+    inputs: frozenInputs,
     expectations,
     plan,
   };
@@ -628,20 +816,24 @@ export function getQuotation(quotationId, database = db) {
 
 export function createQuotation(input, actorId = null, database = db) {
   const body = requireObject(input);
-  allowOnlyKeys(body, ['clientId', 'title', 'productType', 'specifications', 'targetMargin', 'pricingMode', 'manualNetSalePriceCents', 'salesTaxRateBps', 'cutPlan', 'cutPlanOverrideReason']);
+  allowOnlyKeys(body, ['clientId', 'title', 'productType', 'specifications', 'targetMargin', 'pricingMode', 'manualNetSalePriceCents', 'salesTaxRateBps', 'cutPlan', 'cutPlanOverrideReason', 'preparationDurationSeconds']);
   const clientId = positiveId(body.clientId, 'clientId');
   const title = requireText(body.title, 'title', { maxLength: 300 });
   const productType = body.productType ?? 'channel_letters';
   const specifications = body.specifications ? requireObject(body.specifications, 'specifications') : {};
   const targetMargin = body.targetMargin !== undefined ? Number(body.targetMargin) : 0.25;
   const pricingMode = body.pricingMode ?? (body.manualNetSalePriceCents !== undefined ? 'manual' : 'margin');
+  const preparationDurationSeconds = body.preparationDurationSeconds === undefined
+    ? null : nonNegativeInteger(body.preparationDurationSeconds, 'preparationDurationSeconds');
+  const cutPlanInputs = body.cutPlan === undefined ? undefined : completeCutPlanInputs(body.cutPlan, database, clientId);
 
   const estimate = calculateSignageJobEstimate(productType, specifications, targetMargin, {
     database,
-    cutPlan: body.cutPlan,
+    cutPlan: cutPlanInputs,
     pricingMode,
     manualNetSalePriceCents: body.manualNetSalePriceCents,
     salesTaxRateBps: body.salesTaxRateBps,
+    requireCostReady: true,
   });
   const netSalePriceCents = body.manualNetSalePriceCents !== undefined
     ? nonNegativeInteger(body.manualNetSalePriceCents, 'manualNetSalePriceCents')
@@ -686,8 +878,9 @@ export function createQuotation(input, actorId = null, database = db) {
       INSERT INTO product_quotations
         (quotation_code, client_id, title, product_type, specifications_json, target_margin,
          estimated_cost_cents, net_sale_price_cents, tax_cents, sales_tax_rate_bps,
-         gross_total_cents, status, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         gross_total_cents, status, created_by, estimate_started_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        CASE WHEN ? IS NULL THEN NULL ELSE datetime('now', ?) END)
     `).run(
       quotationCode,
       clientId,
@@ -702,13 +895,15 @@ export function createQuotation(input, actorId = null, database = db) {
       grossTotalCents,
       initialStatus,
       actorId,
+      preparationDurationSeconds,
+      preparationDurationSeconds === null ? null : `-${preparationDurationSeconds} seconds`,
     );
     const quotationId = Number(result.lastInsertRowid);
-    if (body.cutPlan !== undefined) {
+    if (cutPlanInputs !== undefined) {
       saveCutSnapshot(database, {
         quotationId,
         kind: 'estimate',
-        inputs: pickCutInputs(body.cutPlan),
+        inputs: pickCutInputs(cutPlanInputs),
         overrideReason: optionalText(body.cutPlanOverrideReason, 'cutPlanOverrideReason', { maxLength: 1000 }),
         actorId,
       });

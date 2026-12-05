@@ -18,14 +18,16 @@ Object.assign(process.env, {
   MADAR_V2_BACKUP_ROOT: join(root, 'backups'),
 });
 
-const [{ db }, { initializeDatabase, migrateWorkshopExecutionEvidence, workshopExecutionEvidenceMigration }, workshop, warehouse, procurement, { submitOrderQualityInspection }] = await Promise.all([
+const [{ db }, { initializeDatabase, migrateWorkshopExecutionEvidence, workshopExecutionEvidenceMigration, migrateWorkshopOffcutEngineering, workshopOffcutEngineeringMigration }, workshop, warehouse, procurement, quotations, { submitOrderQualityInspection }] = await Promise.all([
   import('../server/database/connection.js'),
   import('../server/database/init.js'),
   import('../server/modules/workshop/service.js'),
   import('../server/modules/warehouse/service.js'),
   import('../server/modules/workshop/procurement.service.js'),
+  import('../server/modules/workshop/quotations.service.js'),
   import('../server/modules/workshop/technician.service.js'),
 ]);
+const { deriveWorkshopBoardEntry } = await import('../client/src/modules/workshop/workshop-board.js');
 
 initializeDatabase({ initialAdminPassword: 's3-workshop-admin-password' });
 const adminId = Number(db.prepare("SELECT id FROM users WHERE username = 'admin'").get().id);
@@ -52,6 +54,18 @@ test('stage 3 migration upgrades an older warehouse schema and is safe to replay
   assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inventory_reservation_operations'").get());
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM schema_migrations WHERE version = ?')
     .get(workshopExecutionEvidenceMigration).count, 1);
+});
+
+test('offcut engineering migration is safe to replay on an already upgraded isolated database', () => {
+  db.prepare('DELETE FROM schema_migrations WHERE version = ?').run(workshopOffcutEngineeringMigration);
+  migrateWorkshopOffcutEngineering(db);
+  migrateWorkshopOffcutEngineering(db);
+  const columns = new Set(db.prepare('PRAGMA table_info(secondary_warehouse_offcuts)').all().map((column) => column.name));
+  for (const name of ['tag_code', 'material_kind', 'length_mm', 'width_mm', 'valuation_status', 'parent_offcut_id', 'source_cut_snapshot_id']) {
+    assert.ok(columns.has(name), `missing migrated offcut column ${name}`);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM schema_migrations WHERE version = ?')
+    .get(workshopOffcutEngineeringMigration).count, 1);
 });
 
 const reserveWorkerSource = `
@@ -282,4 +296,99 @@ test('two independent reservation connections cannot reserve beyond stock, parti
     decision: 'approved', notes: 'S3 rework reinspected and approved',
   });
   assert.equal(workshop.getWorkshopOrder(productionOrder.id).status, 'ready');
+});
+
+test('approved offcuts reserve against the exact drawing and cut snapshot, block a competing order, release on cancel, and fulfill once on issue', async () => {
+  const material = warehouse.createMaterial({
+    code: 'S3-OFFCUT-MATERIAL', name: 'S3 offcut board', unit: 'sheet', minStock: 0,
+    unitCostCents: 10000, initialStock: 1,
+    dimensions: { widthMm: 1000, heightMm: 1000, thicknessMm: 18 }, family: 'wood', type: 'MDF', color: 'white',
+  }, adminId, db);
+  const offcut = warehouse.createOffcut({
+    materialId: material.id, name: 'S3 approved reusable sheet', dimensions: '1000x1000 mm',
+    quantity: 1, unit: 'sheet', unitCostCents: 8000, materialKind: 'sheet',
+    widthMm: 1000, lengthMm: 1000, thicknessMicrons: 18000, color: 'white',
+    valuationStatus: 'documented', valuationReason: 'Synthetic tested opening value.',
+  }, adminId, db);
+  const cutPlan = {
+    catalogSnapshot: {
+      cutting: { kerfMm: 3, rotationAllowed: false, minRemnantWidthMm: 100, minRemnantLengthMm: 100 },
+      materials: [{ code: material.code, family: 'wood', materialType: 'MDF', thicknessMm: 18,
+        color: 'white', dimensions: { widthMm: 1000, heightMm: 1000 }, weightedAverageCostCents: 10000, stock: 1 }],
+    },
+    stockSnapshot: { sources: [
+      { code: material.code, kind: 'sheet', sourceId: material.id, dimensions: { widthMm: 1000, heightMm: 1000 }, availableQuantity: 1, unitValueCents: 10000 },
+      { code: material.code, kind: 'remnant', sourceId: offcut.id, barcode: offcut.tag_code,
+        dimensions: { widthMm: 1000, heightMm: 1000 }, snapshotDimensions: offcut.dimensions,
+        availableQuantity: 1, unitValueCents: 8000, thicknessMicrons: 18000, color: 'white' },
+    ], profiles: [] },
+    itemLines: [{ quantity: 1, part: { code: material.code, widthMm: 600, heightMm: 400,
+      family: 'wood', materialType: 'MDF', thicknessMm: 18, color: 'white' } }],
+    profileLines: [],
+    comparison: { manualTransportCostCents: 0, installEnabled: false, finishingQuantity: 0, marginBps: 2500 },
+  };
+  const makeOrder = async (suffix) => {
+    const quote = quotations.createQuotation({ clientId, title: `S3 offcut reservation ${suffix}`,
+      productType: 'dimension_pricing', specifications: {}, targetMargin: 0.25, pricingMode: 'margin',
+      salesTaxRateBps: 0, cutPlan }, adminId, db);
+    quotations.approveQuotation(quote.id, { actorId: adminId, database: db, cutPlan, issueDocuments: false });
+    const converted = quotations.convertQuotationToWorkshopOrder(quote.id, { technicianIds: [employeeId] }, adminId, db);
+    const design = await workshop.saveWorkshopDesign(converted.orderId, {
+      originalname: `s3-${suffix}.pdf`, buffer: Buffer.from('%PDF-1.4 S3 offcut drawing'),
+    }, adminId, db);
+    return { orderId: converted.orderId, designFileId: design.id };
+  };
+  const first = await makeOrder('first');
+  const second = await makeOrder('second');
+  const travelerBeforePreparation = workshop.getWorkshopOrderTraveler(first.orderId, db);
+  assert.equal(travelerBeforePreparation.approvedCutPlan.version > 0, true);
+  assert.equal(travelerBeforePreparation.approvedCutPlan.items[0].code, material.code);
+  assert.equal(travelerBeforePreparation.designFile.approved, false);
+  assert.ok(travelerBeforePreparation.blockers.length > 0);
+  assert.doesNotMatch(JSON.stringify(travelerBeforePreparation), /sale_price|salePrice|unit_cost|margin|invoice|tax_cents/i,
+    'the operational traveler must not expose finance fields');
+  const firstPreparation = workshop.getWorkshopOrder(first.orderId, db).productionPreparation;
+  const secondPreparation = workshop.getWorkshopOrder(second.orderId, db).productionPreparation;
+  const selected = (preparation) => preparation.plannedOffcuts.map((item) => ({ offcutId: item.offcutId, quantity: item.quantity }));
+  assert.deepEqual(selected(firstPreparation), [{ offcutId: offcut.id, quantity: 1 }]);
+  assert.deepEqual(selected(secondPreparation), selected(firstPreparation));
+
+  const savedFirst = workshop.saveProductionPreparation(first.orderId, {
+    designFileId: first.designFileId, materialsMode: 'required', materials: [], offcuts: selected(firstPreparation),
+  }, adminId, db);
+  const reservation = db.prepare('SELECT * FROM inventory_reservations WHERE id = ?').get(savedFirst.reservations[0].id);
+  assert.equal(reservation.status, 'active');
+  assert.equal(reservation.design_file_id, first.designFileId);
+  assert.equal(reservation.cut_snapshot_id, firstPreparation.cutSnapshotId);
+  const travelerAfterPreparation = workshop.getWorkshopOrderTraveler(first.orderId, db);
+  assert.equal(travelerAfterPreparation.designFile.approved, true);
+  assert.deepEqual(travelerAfterPreparation.blockers, []);
+  const boardOrder = workshop.listWorkshopOrders('in_production', db).find((order) => order.id === first.orderId);
+  const boardEntry = deriveWorkshopBoardEntry(boardOrder);
+  assert.equal(boardEntry.key, 'ready_for_cut');
+  assert.equal(boardEntry.owner, 'S3 technician');
+  assert.equal(boardEntry.blocker, '');
+  assert.throws(() => workshop.saveProductionPreparation(second.orderId, {
+    designFileId: second.designFileId, materialsMode: 'required', materials: [], offcuts: selected(secondPreparation),
+  }, adminId, db), (error) => error.status === 409 && /unreserved offcut quantity/i.test(error.message));
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM inventory_reservations WHERE offcut_id = ? AND status = 'active'")
+    .get(offcut.id).count, 1);
+
+  const canceled = workshop.cancelProductionPreparation(first.orderId, adminId, db);
+  assert.equal(canceled.releasedReservations, 1);
+  assert.equal(db.prepare('SELECT status FROM inventory_reservations WHERE id = ?').get(reservation.id).status, 'released');
+  const savedSecond = workshop.saveProductionPreparation(second.orderId, {
+    designFileId: second.designFileId, materialsMode: 'required', materials: [], offcuts: selected(secondPreparation),
+  }, adminId, db);
+  const started = workshop.startWorkshopProduction(second.orderId, adminId, db);
+  assert.equal(started.success, true);
+  const cutIssue = await import('../server/modules/workshop/cut-offcut-issue.service.js');
+  const issued = cutIssue.confirmWorkshopCutPlanOffcuts(second.orderId, adminId, db);
+  assert.equal(issued.idempotent, false);
+  assert.equal(db.prepare('SELECT status FROM inventory_reservations WHERE id = ?').get(savedSecond.reservations[0].id).status, 'fulfilled');
+  const movement = db.prepare("SELECT * FROM inventory_movements WHERE offcut_id = ? AND source_id = ? AND kind = 'issue'")
+    .get(offcut.id, second.orderId);
+  assert.equal(movement.design_file_id, second.designFileId);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM inventory_movements WHERE offcut_id = ? AND source_id = ? AND kind = \'issue\'')
+    .get(offcut.id, second.orderId).count, 1);
 });

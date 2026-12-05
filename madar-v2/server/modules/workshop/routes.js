@@ -13,7 +13,9 @@ import {
   createWorkshopOrder,
   getWorkshopDesign,
   getWorkshopOrder,
+  getWorkshopOrderTraveler,
   listWorkshopOrders,
+  cancelProductionPreparation,
   saveWorkshopDesign,
   saveProductionPreparation,
   startWorkshopProduction,
@@ -31,6 +33,11 @@ import {
   rejectQuotation,
 } from './quotations.service.js';
 import { calculateCutPlanning } from './cut-planning.service.js';
+import {
+  confirmWorkshopCutPlanOffcuts,
+  confirmWorkshopCutPlanReturns,
+  getWorkshopCutPlanOffcutStatus,
+} from './cut-offcut-issue.service.js';
 import {
   listTechnicianJobs,
   logStageAction,
@@ -99,6 +106,7 @@ router.post('/quotations/estimate-preview', (req, res, next) => {
         manualNetSalePriceCents: req.body.manualNetSalePriceCents,
         cutPlan: req.body.cutPlan,
         salesTaxRateBps: req.body.salesTaxRateBps,
+        clientId: req.body.clientId,
       },
     );
     res.json(roleAware(result, req));
@@ -349,6 +357,47 @@ router.post('/orders/:id/start-production', requireWorkshopMutationAccess, (req,
   }
 });
 
+router.post('/orders/:id/cancel-production-preparation', requireWorkshopMutationAccess, (req, res, next) => {
+  try {
+    res.json(roleAware(cancelProductionPreparation(req.params.id, requestActorId(req)), req));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/orders/:id/cut-plan-offcuts', (req, res, next) => {
+  try {
+    if (req.user?.role === 'technician') {
+      const employee = db.prepare('SELECT id FROM employees WHERE user_id = ? AND active = 1 AND deleted_at IS NULL').get(req.user.id);
+      const assigned = employee && db.prepare('SELECT 1 FROM workshop_order_technicians WHERE order_id = ? AND employee_id = ?')
+        .get(req.params.id, employee.id);
+      if (!assigned) {
+        res.status(403).json({ error: 'Technicians can only access their assigned jobs.' });
+        return;
+      }
+    }
+    res.json(getWorkshopCutPlanOffcutStatus(req.params.id));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/orders/:id/confirm-cut-plan-offcuts', requireWorkshopMutationAccess, (req, res, next) => {
+  try {
+    res.json(confirmWorkshopCutPlanOffcuts(req.params.id, requestActorId(req)));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/orders/:id/confirm-cut-plan-returns', requireWorkshopMutationAccess, (req, res, next) => {
+  try {
+    res.json(roleAware(confirmWorkshopCutPlanReturns(req.params.id, req.body, requestActorId(req)), req));
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post('/orders/:id/ready', requireWorkshopMutationAccess, (req, res, next) => {
   try {
     res.json(roleAware(transitionWorkshopToReady(req.params.id, req.body, requestActorId(req)), req));
@@ -409,6 +458,23 @@ router.get('/orders/:id/costing', (req, res, next) => {
 router.get('/orders/:id/trace', (req, res, next) => {
   try {
     res.json(roleAware(getWorkshopOrderTrace(req.params.id), req));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/orders/:id/traveler', (req, res, next) => {
+  try {
+    if (req.user?.role === 'technician') {
+      const employee = db.prepare('SELECT id FROM employees WHERE user_id = ? AND active = 1 AND deleted_at IS NULL').get(req.user.id);
+      const assigned = employee && db.prepare('SELECT 1 FROM workshop_order_technicians WHERE order_id = ? AND employee_id = ?')
+        .get(req.params.id, employee.id);
+      if (!assigned) {
+        res.status(403).json({ error: 'Technicians can only access the traveler for their assigned jobs.' });
+        return;
+      }
+    }
+    res.json(getWorkshopOrderTraveler(req.params.id));
   } catch (error) {
     next(error);
   }

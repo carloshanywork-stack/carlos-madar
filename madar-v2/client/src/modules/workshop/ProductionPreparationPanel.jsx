@@ -15,6 +15,7 @@ export default function ProductionPreparationPanel({ order, reservations = [], o
   const [requirements, setRequirements] = useState(preparation?.materials?.map((item) => ({
     materialId: String(item.materialId), quantity: String(item.quantity),
   })) ?? []);
+  const [selectedOffcuts, setSelectedOffcuts] = useState([]);
   const [reservationOperations, setReservationOperations] = useState({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -22,10 +23,13 @@ export default function ProductionPreparationPanel({ order, reservations = [], o
 
   useEffect(() => {
     setDesignFileId(preparation?.designFileId ? String(preparation.designFileId) : '');
-    setMaterialsMode(preparation?.materialsMode ?? '');
+    setMaterialsMode(preparation?.materialsMode && preparation.materialsMode !== 'unset'
+      ? preparation.materialsMode : (preparation?.plannedOffcuts?.length ? 'required' : ''));
     setRequirements(preparation?.materials?.map((item) => ({
       materialId: String(item.materialId), quantity: String(item.quantity),
     })) ?? []);
+    const selected = preparation?.offcuts?.length ? preparation.offcuts : preparation?.plannedOffcuts ?? [];
+    setSelectedOffcuts(selected.map((item) => ({ offcutId: Number(item.offcutId), quantity: Number(item.quantity) })));
   }, [preparation]);
 
   function updateRequirement(index, field, value) {
@@ -43,19 +47,20 @@ export default function ProductionPreparationPanel({ order, reservations = [], o
       return false;
     }
     const selected = requirements.map((item) => ({ materialId: Number(item.materialId), quantity: Number(item.quantity) }));
-    if (materialsMode === 'required' && (!selected.length || selected.some((item) => !item.materialId || !(item.quantity > 0)))) {
-      setError('أضف مادة واحدة على الأقل بكمية صحيحة.');
+    if (materialsMode === 'required' && ((!selected.length && !selectedOffcuts.length)
+        || selected.some((item) => !item.materialId || !(item.quantity > 0)))) {
+      setError('أضف مادة جديدة أو اعتمد البواقي المعتمدة بالخطة.');
       return false;
     }
-    if (materialsMode === 'none' && selected.length) {
-      setError('احذف صفوف المواد عند اختيار عدم الحاجة إلى خامات.');
+    if (materialsMode === 'none' && (selected.length || selectedOffcuts.length)) {
+      setError('احذف متطلبات الخامات والبواقي عند اختيار عدم الحاجة إلى خامات.');
       return false;
     }
     setSaving(true);
     setError('');
     try {
       await api.put(`/api/workshop/orders/${order.id}/production-preparation`, {
-        designFileId: Number(designFileId), materialsMode, materials: selected,
+        designFileId: Number(designFileId), materialsMode, materials: selected, offcuts: selectedOffcuts,
       });
       setMessage('تم حفظ تحضير الإنتاج.');
       await onSaved?.();
@@ -63,6 +68,20 @@ export default function ProductionPreparationPanel({ order, reservations = [], o
     } catch (caught) {
       setError(errorMessage(caught));
       return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function cancelPreparation() {
+    setSaving(true);
+    setError('');
+    try {
+      await api.post(`/api/workshop/orders/${order.id}/cancel-production-preparation`, {});
+      setMessage('تم إلغاء التجهيز وتحرير حجوزاته النشطة.');
+      await onSaved?.();
+    } catch (caught) {
+      setError(errorMessage(caught));
     } finally {
       setSaving(false);
     }
@@ -135,6 +154,19 @@ export default function ProductionPreparationPanel({ order, reservations = [], o
         </select>
       </label>
       {materialsMode === 'required' && <div className="madar-stack">
+        {(preparation?.plannedOffcuts ?? []).length > 0 && <div className="madar-panel madar-stack">
+          <strong>البواقي المطابقة المثبتة في العرض المعتمد</strong>
+          <small>تغيير الاختيار أو الكمية يتطلب إعادة تسعير العرض واعتماده حتى تبقى القيمة والمقاس متطابقين.</small>
+          {(preparation.plannedOffcuts).map((offcut) => {
+            const chosen = selectedOffcuts.find((entry) => entry.offcutId === Number(offcut.offcutId));
+            const reserved = preparation.offcuts?.find((entry) => entry.offcutId === Number(offcut.offcutId));
+            return <div key={offcut.offcutId} className="madar-inline-wrap">
+              <span>{offcut.tagCode} · {offcut.name} · {offcut.materialCode} · {offcut.dimensions}</span>
+              <span>{chosen ? `يغطي ${offcut.coveredParts?.length ?? 0} قطعة، كمية ${chosen.quantity}` : 'غير مختار'}</span>
+              <span>{reserved?.reservationStatus === 'active' ? 'محجوز' : `حالة التقييم: ${offcut.valuationStatus}`}</span>
+            </div>;
+          })}
+        </div>}
         {requirements.map((item, index) => {
           const materialId = Number(item.materialId);
           const requestedQuantity = Number(item.quantity);
@@ -172,6 +204,7 @@ export default function ProductionPreparationPanel({ order, reservations = [], o
       <div className="madar-inline-wrap">
         <Button disabled={saving} onClick={savePreparation}>حفظ التحضير</Button>
         <Button disabled={saving} onClick={startProduction}>بدء الإنتاج</Button>
+        <Button variant="ghost" disabled={saving} onClick={cancelPreparation}>إلغاء التجهيز وتحرير الحجز</Button>
       </div>
     </section>
   );

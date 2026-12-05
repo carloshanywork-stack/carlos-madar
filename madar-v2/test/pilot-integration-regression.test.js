@@ -504,6 +504,8 @@ describe('Milestone M5: Comprehensive 6-Role Pilot Integration & Zero-Regression
       offcutName: 'Opal Acrylic Usable 1x1m Sheet Remainder',
       offcutDimensions: '100x100 cm',
       unitCostCents: 25000, // Credited at 250 EGP (25,000 cents)
+      valuationStatus: 'documented',
+      valuationReason: 'Synthetic unit value supplied by the acceptance fixture.',
       finish: 'opal',
       location: 'Rack B-02',
       notes: '1000mm x 1000mm x 3mm reusable square offcut',

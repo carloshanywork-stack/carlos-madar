@@ -8,7 +8,9 @@ import { calculateDistanceMeters } from '../rep/service.js';
 
 const DEFAULT_TIME_ZONE = 'Africa/Cairo';
 const MAX_SPEED_METERS_PER_SECOND = 200 / 3.6;
-const MAX_SPEED_ACCURACY_METERS = 100;
+const MAX_TRACKING_ACCURACY_METERS = 15;
+const MAX_TRACKING_GAP_MS = 15 * 60 * 1000;
+const MAX_PLAUSIBLE_SPEED_KMH = 200;
 const CURRENT_SPEED_MAX_AGE_MS = 2 * 60 * 1000;
 
 function getTimeZone(database) {
@@ -77,40 +79,257 @@ function haversineKm(left, right) {
   return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
 }
 
-function estimateDistance(points) {
-  let distance = 0;
-  let previous = null;
-  for (const point of points) {
-    if (point.accuracy !== null && point.accuracy !== undefined && Number(point.accuracy) > 15) continue;
-    if (previous) {
-      const gapMs = new Date(point.captured_at).valueOf() - new Date(previous.captured_at).valueOf();
-      const segment = haversineKm(previous, point);
-      if (gapMs > 0 && gapMs <= 2 * 60 * 60 * 1000 && segment <= 100) distance += segment;
-    }
-    previous = point;
-  }
-  return Math.round(distance * 10) / 10;
-}
-
 function formatSpeedKmh(speed) {
   const value = Number(speed);
   return Number.isFinite(value) && value >= 0 && value <= MAX_SPEED_METERS_PER_SECOND
     ? Math.round(value * 36) / 10 : null;
 }
 
-function summarizeMovingSpeeds(points) {
-  const speeds = points.filter((point) => Number(point.accuracy) <= MAX_SPEED_ACCURACY_METERS)
-    .map((point) => Number(point.speed))
-    .filter((speed) => Number.isFinite(speed) && speed > 0 && speed <= MAX_SPEED_METERS_PER_SECOND);
+function businessDateFor(timestamp, timeZone) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date(timestamp));
+  const values = Object.fromEntries(parts.filter((part) => part.type !== 'literal')
+    .map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function rounded(value, places = 3) {
+  const factor = 10 ** places;
+  return Math.round(value * factor) / factor;
+}
+
+function routePoint(row, index, timeZone) {
+  const recordedAt = row.recorded_at ?? row.captured_at;
+  const timestampMs = Date.parse(recordedAt);
+  if (!Number.isFinite(timestampMs)) return { rejected: 'invalid_timestamp' };
+  const latitude = Number(row.latitude);
+  const longitude = Number(row.longitude);
+  if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90
+    || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+    return { rejected: 'invalid_location' };
+  }
+  const accuracy = row.accuracy === null || row.accuracy === undefined ? null : Number(row.accuracy);
+  if (accuracy !== null && (!Number.isFinite(accuracy) || accuracy < 0)) return { rejected: 'invalid_accuracy' };
+  if (accuracy !== null && accuracy > MAX_TRACKING_ACCURACY_METERS) return { rejected: 'poor_accuracy' };
+  const speed = row.speed === null || row.speed === undefined ? null : Number(row.speed);
   return {
-    averageKmh: speeds.length ? formatSpeedKmh(speeds.reduce((sum, speed) => sum + speed, 0) / speeds.length) : null,
-    maxKmh: speeds.length ? formatSpeedKmh(Math.max(...speeds)) : null,
-    sampleCount: speeds.length,
+    point: {
+      id: Number(row.id ?? index),
+      latitude,
+      longitude,
+      accuracy,
+      precision: accuracy === null ? 'unknown' : 'reported',
+      speed: Number.isFinite(speed) && speed >= 0 ? speed : null,
+      speedKmh: speed > 0 ? formatSpeedKmh(speed) : null,
+      dutySessionId: row.duty_session_id === null || row.duty_session_id === undefined
+        ? null : Number(row.duty_session_id),
+      recordedAt,
+      timestampMs,
+      businessDate: businessDateFor(timestampMs, timeZone),
+    },
+  };
+}
+
+function distanceMeters(left, right) {
+  return haversineKm(left, right) * 1000;
+}
+
+function detectStopsFromSegments(segments) {
+  const stops = [];
+  for (const segment of segments) {
+    let points = [];
+    const finish = () => {
+      if (points.length < 2) return;
+      const first = points[0];
+      const last = points.at(-1);
+      const durationMinutes = Math.round((last.timestampMs - first.timestampMs) / 60000);
+      if (durationMinutes >= 3) {
+        stops.push({
+          latitude: rounded(points.reduce((sum, point) => sum + point.latitude, 0) / points.length, 7),
+          longitude: rounded(points.reduce((sum, point) => sum + point.longitude, 0) / points.length, 7),
+          arrivedAt: first.recordedAt,
+          departedAt: last.recordedAt,
+          durationMinutes,
+          name: `توقف (${durationMinutes} دقيقة)`,
+          source: 'inferred',
+        });
+      }
+    };
+    for (const point of segment.points) {
+      const anchor = points[0];
+      const previous = points.at(-1);
+      const gap = previous ? point.timestampMs - previous.timestampMs : 0;
+      if (points.length && (gap > MAX_TRACKING_GAP_MS || distanceMeters(anchor, point) > 60)) {
+        finish();
+        points = [];
+      }
+      points.push(point);
+    }
+    finish();
+  }
+  return stops;
+}
+
+function mergeStops(storedStops, inferredStops) {
+  const stored = storedStops.map((stop) => ({ ...stop, source: 'stored' }));
+  const inferred = inferredStops.filter((candidate) => !stored.some((saved) => {
+    const overlap = Math.min(Date.parse(candidate.departedAt), Date.parse(saved.departedAt))
+      - Math.max(Date.parse(candidate.arrivedAt), Date.parse(saved.arrivedAt));
+    return overlap > 0 && distanceMeters(candidate, saved) <= 60;
+  }));
+  return [...stored, ...inferred].sort((left, right) => Date.parse(left.arrivedAt) - Date.parse(right.arrivedAt));
+}
+
+function intervalOverlapSeconds(startMs, endMs, stop) {
+  const overlapMs = Math.min(endMs, Date.parse(stop.departedAt)) - Math.max(startMs, Date.parse(stop.arrivedAt));
+  return Math.max(0, overlapMs / 1000);
+}
+
+export function analyzeTrackingPoints(rows, { timeZone = DEFAULT_TIME_ZONE, storedStops = [] } = {}) {
+  const rejectedCounts = {
+    invalid_timestamp: 0,
+    invalid_location: 0,
+    invalid_accuracy: 0,
+    poor_accuracy: 0,
+    duplicate: 0,
+  };
+  const normalized = [];
+  rows.forEach((row, index) => {
+    const result = routePoint(row, index, timeZone);
+    if (result.rejected) rejectedCounts[result.rejected] += 1;
+    else normalized.push(result.point);
+  });
+  normalized.sort((left, right) => left.timestampMs - right.timestampMs || left.id - right.id);
+
+  const deduplicated = [];
+  const seenTimestamps = new Set();
+  for (const point of normalized) {
+    const identity = String(point.timestampMs);
+    if (seenTimestamps.has(identity)) {
+      rejectedCounts.duplicate += 1;
+      continue;
+    }
+    seenTimestamps.add(identity);
+    deduplicated.push(point);
+  }
+
+  const segments = [];
+  const gaps = [];
+  let current = null;
+  let distanceKm = 0;
+  const intervals = [];
+  const beginSegment = (point, reason) => {
+    current = { dutySessionId: point.dutySessionId, businessDate: point.businessDate, startReason: reason, points: [point] };
+    segments.push(current);
+  };
+  for (const point of deduplicated) {
+    if (!current) {
+      beginSegment(point, 'start');
+      continue;
+    }
+    const previous = current.points.at(-1);
+    const elapsedMs = point.timestampMs - previous.timestampMs;
+    let reason = null;
+    let type = null;
+    if (point.dutySessionId !== current.dutySessionId) {
+      reason = 'duty_session_boundary';
+      type = 'session_boundary';
+    } else if (point.businessDate !== current.businessDate) {
+      reason = 'business_day_boundary';
+      type = 'business_day_boundary';
+    } else if (elapsedMs > MAX_TRACKING_GAP_MS) {
+      reason = 'signal_gap';
+      type = 'signal_gap';
+    } else {
+      const stepKm = haversineKm(previous, point);
+      const speedKmh = elapsedMs > 0 ? stepKm / (elapsedMs / 3_600_000) : Number.POSITIVE_INFINITY;
+      if (elapsedMs <= 0 || speedKmh > MAX_PLAUSIBLE_SPEED_KMH) {
+        reason = 'impossible_jump';
+        type = 'impossible_jump';
+      } else {
+        distanceKm += stepKm;
+        intervals.push({ startMs: previous.timestampMs, endMs: point.timestampMs, distanceKm: stepKm });
+        current.points.push(point);
+      }
+    }
+    if (reason) {
+      gaps.push({
+        type,
+        reason,
+        startedAt: previous.recordedAt,
+        endedAt: point.recordedAt,
+        durationMinutes: rounded(Math.max(0, elapsedMs) / 60000, 1),
+        observed: false,
+      });
+      beginSegment(point, reason);
+    }
+  }
+
+  const inferredStops = detectStopsFromSegments(segments);
+  const stops = mergeStops(storedStops, inferredStops);
+  let movingSeconds = 0;
+  for (const interval of intervals) {
+    if (interval.distanceKm <= 0) continue;
+    const elapsed = Math.max(0, (interval.endMs - interval.startMs) / 1000);
+    const stopped = stops.reduce((sum, stop) => sum + intervalOverlapSeconds(interval.startMs, interval.endMs, stop), 0);
+    movingSeconds += Math.max(0, elapsed - stopped);
+  }
+  const acceptedPoints = segments.flatMap((segment) => segment.points);
+  const speeds = acceptedPoints.map((point) => point.speed)
+    .filter((speed) => Number.isFinite(speed) && speed > 0 && speed <= MAX_SPEED_METERS_PER_SECOND);
+  const receivedCount = rows.length;
+  const acceptedCount = acceptedPoints.length;
+  const stopMinutes = stops.reduce((sum, stop) => sum + Math.max(0, Number(stop.durationMinutes) || 0), 0);
+  const hasData = acceptedCount > 0;
+  const movingAverageKmh = movingSeconds > 0 ? distanceKm / (movingSeconds / 3600) : null;
+  const summary = {
+    dataStatus: hasData ? 'observed' : 'no_data',
+    distanceKm: hasData ? rounded(distanceKm) : null,
+    movingAverageKmh: movingAverageKmh === null ? null : rounded(movingAverageKmh, 1),
+    movingTimeSeconds: hasData ? Math.round(movingSeconds) : null,
+    movingTimeMinutes: hasData ? rounded(movingSeconds / 60, 1) : null,
+    stoppedTimeMinutes: hasData ? stopMinutes : null,
+    stopCount: hasData ? stops.length : null,
+  };
+  return {
+    normalizedPoints: acceptedPoints,
+    segments,
+    gaps,
+    stops,
+    summary,
+    speedSummary: {
+      averageKmh: speeds.length
+        ? formatSpeedKmh(speeds.reduce((sum, speed) => sum + speed, 0) / speeds.length)
+        : null,
+      maxKmh: speeds.length ? formatSpeedKmh(Math.max(...speeds)) : null,
+      sampleCount: speeds.length,
+      method: 'reported_speed_samples',
+      movingAverageKmh: summary.movingAverageKmh,
+      movingAverageMethod: 'distance_over_observed_movement_time',
+    },
+    quality: {
+      receivedPoints: receivedCount,
+      acceptedPoints: acceptedCount,
+      rejectedPoints: Object.values(rejectedCounts).reduce((sum, value) => sum + value, 0),
+      excludedAccuracyCount: rejectedCounts.poor_accuracy,
+      unknownAccuracyCount: acceptedPoints.filter((point) => point.precision === 'unknown').length,
+      duplicateCount: rejectedCounts.duplicate,
+      invalidLocationCount: rejectedCounts.invalid_location,
+      invalidAccuracyCount: rejectedCounts.invalid_accuracy,
+      impossibleJumpCount: gaps.filter((gap) => gap.type === 'impossible_jump').length,
+      gapCount: gaps.filter((gap) => gap.type === 'signal_gap').length,
+      gapMinutes: rounded(gaps.filter((gap) => gap.type === 'signal_gap')
+        .reduce((sum, gap) => sum + gap.durationMinutes, 0), 1),
+      coveragePercent: receivedCount ? rounded(acceptedCount / receivedCount * 100, 1) : null,
+      rejectedByReason: rejectedCounts,
+    },
   };
 }
 
 export function getSupervisorRadar(database = defaultDatabase, now = new Date()) {
   const todayRange = dayRange(undefined, database);
+  const timeZone = getTimeZone(database);
   const { start, end } = todayRange;
   const reps = database.prepare(`
     SELECT user.id, user.username, user.full_name, user.assigned_regions_json, user.is_online,
@@ -139,30 +358,24 @@ export function getSupervisorRadar(database = defaultDatabase, now = new Date())
 
   const result = reps.map((rep) => {
     const points = database.prepare(`
-      SELECT point.latitude, point.longitude, point.accuracy, point.speed,
+      SELECT point.id, point.latitude, point.longitude, point.accuracy, point.speed,
         point.duty_session_id, point.recorded_at AS captured_at
       FROM rep_tracking_breadcrumbs point
-      LEFT JOIN rep_duty_sessions duty ON duty.id = point.duty_session_id
       WHERE point.user_id = ? AND datetime(point.recorded_at) >= datetime(?) AND datetime(point.recorded_at) < datetime(?)
-        AND (point.accuracy IS NULL OR point.accuracy <= 15)
       ORDER BY datetime(point.recorded_at), point.id
     `).all(rep.id, start, end);
+    const tracking = analyzeTrackingPoints(points, { timeZone });
     const savedLocation = parseJson(rep.last_location_json);
     const validSavedLocation = savedLocation && (savedLocation.accuracy === null || savedLocation.accuracy === undefined || Number(savedLocation.accuracy) <= 15) ? savedLocation : null;
-    const latestPoint = points.at(-1);
+    const latestPoint = tracking.normalizedPoints.at(-1);
     const savedLocationTime = validSavedLocation?.updatedAt ? new Date(validSavedLocation.updatedAt).valueOf() : Number.NEGATIVE_INFINITY;
-    const latestPointTime = latestPoint ? new Date(latestPoint.captured_at).valueOf() : Number.NEGATIVE_INFINITY;
+    const latestPointTime = latestPoint?.timestampMs ?? Number.NEGATIVE_INFINITY;
     const useLatestPoint = latestPoint && latestPointTime > savedLocationTime;
     const location = useLatestPoint
-      ? { latitude: Number(latestPoint.latitude), longitude: Number(latestPoint.longitude), accuracy: Number(latestPoint.accuracy), updatedAt: latestPoint.captured_at }
+      ? { latitude: latestPoint.latitude, longitude: latestPoint.longitude, accuracy: latestPoint.accuracy, precision: latestPoint.precision, updatedAt: latestPoint.recordedAt }
       : (validSavedLocation ?? savedLocation);
     const lastSignal = location?.updatedAt ?? null;
     const staleMs = lastSignal ? now.valueOf() - new Date(lastSignal).valueOf() : Number.POSITIVE_INFINITY;
-    const recentPending = database.prepare(`
-      SELECT 1 FROM rep_visits visit JOIN rep_visit_reviews review ON review.visit_id = visit.id
-      WHERE visit.rep_user_id = ? AND review.status = 'pending'
-        AND datetime(visit.created_at) >= datetime('now', '-45 minutes') LIMIT 1
-    `).get(rep.id);
     const activeAttendance = database.prepare(`
       SELECT 1 FROM employee_daily_attendance attendance
       JOIN employees employee ON employee.id = attendance.employee_id
@@ -170,96 +383,56 @@ export function getSupervisorRadar(database = defaultDatabase, now = new Date())
       LIMIT 1
     `).get(rep.id);
     const onDuty = Boolean(rep.duty_session_id || activeAttendance);
-    let status = 'offline';
-    if (onDuty) {
-      if (recentPending) {
-        status = 'onsite';
-      } else if (staleMs <= 5 * 60 * 1000) {
-        status = 'active';
-      } else {
-        status = 'stationary';
-      }
-    } else if (recentPending) {
-      status = 'onsite';
-    } else if (rep.is_online && staleMs <= 10 * 60 * 1000) {
-      status = 'active';
-    } else if (rep.is_online && staleMs <= 30 * 60 * 1000) {
-      status = 'stationary';
-    }
-    const trail = points.map((point) => ({
-      latitude: Number(point.latitude), longitude: Number(point.longitude), accuracy: Number(point.accuracy), updatedAt: point.captured_at,
-    }));
-    const speedPoint = latestPoint?.duty_session_id === rep.duty_session_id ? latestPoint : null;
-    const speedAgeMs = speedPoint ? now.valueOf() - new Date(speedPoint.captured_at).valueOf() : Number.POSITIVE_INFINITY;
+    const signalStatus = !lastSignal ? 'none'
+      : staleMs <= 5 * 60 * 1000 ? 'fresh'
+        : staleMs <= 30 * 60 * 1000 ? 'delayed' : 'stale';
+    const presenceTracked = onDuty || Boolean(rep.is_online);
+    const status = !presenceTracked || signalStatus === 'none' || signalStatus === 'stale' ? 'offline'
+      : signalStatus === 'fresh' ? 'active' : 'stationary';
+    const speedPoint = latestPoint?.dutySessionId === Number(rep.duty_session_id) ? latestPoint : null;
+    const speedAgeMs = speedPoint ? now.valueOf() - speedPoint.timestampMs : Number.POSITIVE_INFINITY;
+    // Stored zero values predate an explicit speed-presence flag; only positive readings are evidence.
     const speedKmh = onDuty && speedAgeMs >= 0 && speedAgeMs <= CURRENT_SPEED_MAX_AGE_MS
-      && Number(speedPoint.accuracy) <= MAX_SPEED_ACCURACY_METERS
-      ? formatSpeedKmh(speedPoint.speed) : null;
-    const speedSummary = summarizeMovingSpeeds(points);
+      && (speedPoint.accuracy === null || speedPoint.accuracy <= MAX_TRACKING_ACCURACY_METERS)
+      ? speedPoint.speedKmh : null;
+    const latestStop = tracking.stops.at(-1);
+    const motionStatus = speedKmh !== null ? (speedKmh > 0 ? 'moving' : 'stationary')
+      : latestStop && Date.parse(latestStop.departedAt) >= (latestPoint?.timestampMs ?? 0) - MAX_TRACKING_GAP_MS
+        ? 'stationary' : 'unknown';
+    const trail = tracking.normalizedPoints.map((point) => ({
+      latitude: point.latitude, longitude: point.longitude, accuracy: point.accuracy,
+      precision: point.precision, updatedAt: point.recordedAt,
+    }));
     return {
       id: Number(rep.id), username: rep.username, fullName: rep.full_name, phone: rep.phone ?? '',
       assignedRegions: parseJson(rep.assigned_regions_json, []).filter((region) => typeof region === 'string'),
-      onDuty, status, lastSignal, lastLocation: location && Number.isFinite(location.latitude) ? location : null,
+      onDuty, dutyStatus: onDuty ? 'on_duty' : 'off_duty', signalStatus, motionStatus,
+      status, lastSignal, lastLocation: location && Number.isFinite(Number(location.latitude)) ? location : null,
       completedToday: approvedByRep.get(Number(rep.id)) ?? 0,
       pendingReview: pendingByRep.get(Number(rep.id)) ?? 0,
       dutyStartedAt: rep.duty_started_at,
       speedKmh,
-      speedCapturedAt: speedKmh === null ? null : speedPoint.captured_at,
-      averageSpeedKmh: speedSummary.averageKmh,
-      speedSampleCount: speedSummary.sampleCount,
-      distanceKm: estimateDistance(points),
+      speedCapturedAt: speedKmh === null ? null : speedPoint.recordedAt,
+      averageSpeedKmh: tracking.speedSummary.averageKmh,
+      movingAverageKmh: tracking.summary.movingAverageKmh,
+      speedSampleCount: tracking.speedSummary.sampleCount,
+      distanceKm: tracking.summary.distanceKm ?? 0,
+      todaySummary: tracking.summary,
+      trackingQuality: tracking.quality,
       trail,
     };
   });
   return { success: true, generatedAt: now.toISOString(), businessDate: todayRange.day, representatives: result };
 }
 
-function detectStopsFromPoints(points) {
-  const accuratePoints = (points || []).filter(
-    (p) => p.accuracy === null || p.accuracy === undefined || Number(p.accuracy) <= 15
-  );
-  const stops = [];
-  let segment = [];
-  const finish = () => {
-    if (segment.length < 2) return;
-    const first = segment[0];
-    const last = segment.at(-1);
-    const durationMinutes = Math.round((Date.parse(last.recorded_at) - Date.parse(first.recorded_at)) / 60000);
-    if (durationMinutes >= 3) {
-      const avgLat = segment.reduce((sum, p) => sum + Number(p.latitude), 0) / segment.length;
-      const avgLng = segment.reduce((sum, p) => sum + Number(p.longitude), 0) / segment.length;
-      stops.push({
-        latitude: Number(avgLat.toFixed(7)),
-        longitude: Number(avgLng.toFixed(7)),
-        arrived_at: first.recorded_at,
-        departed_at: last.recorded_at,
-        duration_minutes: durationMinutes,
-        stop_name: `توقف (${durationMinutes} دقيقة)`,
-      });
-    }
-  };
-  for (const point of accuratePoints) {
-    const anchor = segment[0];
-    const prev = segment.at(-1);
-    const gap = prev ? Date.parse(point.recorded_at) - Date.parse(prev.recorded_at) : 0;
-    const distance = anchor ? calculateDistanceMeters(anchor.latitude, anchor.longitude, point.latitude, point.longitude) : 0;
-    if (segment.length && (gap > 15 * 60 * 1000 || distance > 60)) {
-      finish();
-      segment = [];
-    }
-    segment.push(point);
-  }
-  finish();
-  return stops;
-}
-
 function buildRepDayRoute(repId, day, database) {
   const { start, end } = dayRange(day, database);
-  const points = database.prepare(`SELECT id, latitude, longitude, accuracy, speed, recorded_at,
-      is_stop, stop_duration_minutes, stop_name, stop_arrived_at, stop_departed_at
+  const timeZone = getTimeZone(database);
+  const points = database.prepare(`SELECT id, latitude, longitude, accuracy, speed,
+      duty_session_id, recorded_at
     FROM rep_tracking_breadcrumbs
     WHERE user_id = ?
       AND datetime(recorded_at) >= datetime(?) AND datetime(recorded_at) < datetime(?)
-      AND (accuracy IS NULL OR accuracy <= 15)
     ORDER BY datetime(recorded_at), id`).all(repId, start, end);
   const stopRows = database.prepare(`SELECT stop_arrived_at AS arrived_at,
       stop_departed_at AS departed_at, MAX(stop_duration_minutes) AS duration_minutes,
@@ -268,9 +441,9 @@ function buildRepDayRoute(repId, day, database) {
     WHERE user_id = ?
       AND datetime(recorded_at) >= datetime(?) AND datetime(recorded_at) < datetime(?)
       AND is_stop = 1 AND stop_arrived_at IS NOT NULL
-      AND (accuracy IS NULL OR accuracy <= 15)
+      AND (accuracy IS NULL OR accuracy <= ?)
     GROUP BY stop_arrived_at, stop_departed_at, stop_name
-    ORDER BY datetime(stop_arrived_at)`).all(repId, start, end);
+    ORDER BY datetime(stop_arrived_at)`).all(repId, start, end, MAX_TRACKING_ACCURACY_METERS);
   const visitedRows = database.prepare(`SELECT visit.visit_uuid, visit.machine_code, machine.name_ar AS machine_name,
       visit.region_name, visit.captured_at, review.status AS review_status,
       visit.location_json, machine.latitude AS machine_latitude, machine.longitude AS machine_longitude
@@ -280,7 +453,15 @@ function buildRepDayRoute(repId, day, database) {
     WHERE visit.rep_user_id = ? AND datetime(visit.captured_at) >= datetime(?)
       AND datetime(visit.captured_at) < datetime(?)
     ORDER BY datetime(visit.captured_at), visit.id`).all(repId, start, end);
-  const speedSummary = summarizeMovingSpeeds(points);
+  const storedStops = stopRows.map((stop) => ({
+    latitude: Number(stop.latitude),
+    longitude: Number(stop.longitude),
+    arrivedAt: stop.arrived_at,
+    departedAt: stop.departed_at,
+    durationMinutes: Number(stop.duration_minutes) || Math.max(0, Math.round((Date.parse(stop.departed_at) - Date.parse(stop.arrived_at)) / 60000)),
+    name: stop.stop_name || 'توقف مسجل',
+  }));
+  const tracking = analyzeTrackingPoints(points, { timeZone, storedStops });
   const visitedMachines = visitedRows.map((visit) => {
     const location = parseJson(visit.location_json, {});
     const rawLatitude = location.latitude ?? visit.machine_latitude;
@@ -299,32 +480,67 @@ function buildRepDayRoute(repId, day, database) {
     };
   });
 
+  const stops = tracking.stops.map((stop) => {
+    const arrivedMs = Date.parse(stop.arrivedAt);
+    const departedMs = Date.parse(stop.departedAt);
+    const nearbyVisit = visitedMachines.find((visit) => {
+      const visitMs = Date.parse(visit.capturedAt);
+      return visit.latitude !== null && visit.longitude !== null
+        && Number.isFinite(visitMs) && visitMs >= arrivedMs && visitMs <= departedMs
+        && calculateDistanceMeters(stop.latitude, stop.longitude, visit.latitude, visit.longitude) <= 120;
+    });
+    return {
+      latitude: stop.latitude,
+      longitude: stop.longitude,
+      arrivedAt: stop.arrivedAt,
+      departedAt: stop.departedAt,
+      durationMinutes: stop.durationMinutes,
+      name: stop.name || (nearbyVisit ? `موقع ماكينة ${nearbyVisit.machineCode}` : 'نقطة توقف'),
+      source: stop.source,
+      ...(nearbyVisit ? { visitUuid: nearbyVisit.visitUuid, machineCode: nearbyVisit.machineCode } : {}),
+    };
+  });
+  const segments = tracking.segments.map((segment, index) => ({
+    index,
+    dutySessionId: segment.dutySessionId,
+    businessDate: segment.businessDate,
+    breakReason: segment.startReason,
+    points: segment.points.map((point) => ({
+      latitude: point.latitude,
+      longitude: point.longitude,
+      accuracy: point.accuracy,
+      precision: point.precision,
+      speed: point.speed,
+      speedKmh: point.speedKmh,
+      recordedAt: point.recordedAt,
+    })),
+  }));
+  const invalidTimeCount = Number(database.prepare(`SELECT COUNT(*) AS count
+    FROM rep_tracking_breadcrumbs WHERE user_id = ? AND julianday(recorded_at) IS NULL`).get(repId)?.count ?? 0);
+  const invalidLocationCount = Number(database.prepare(`SELECT COUNT(*) AS count
+    FROM rep_tracking_breadcrumbs WHERE user_id = ?
+      AND datetime(recorded_at) >= datetime(?) AND datetime(recorded_at) < datetime(?)
+      AND (latitude IS NULL OR latitude NOT BETWEEN -90 AND 90
+        OR longitude IS NULL OR longitude NOT BETWEEN -180 AND 180)`).get(repId, start, end)?.count ?? 0);
+  const polyline = segments.flatMap((segment) => segment.points.map((point) => ({ ...point, segmentIndex: segment.index })));
+
   return {
     date: day,
-    polyline: points.map((point) => ({
-      latitude: Number(point.latitude),
-      longitude: Number(point.longitude),
-      accuracy: Number(point.accuracy),
-      speed: Number(point.speed),
-      recordedAt: point.recorded_at,
-    })),
-    speedSummary,
+    dataStatus: tracking.summary.dataStatus,
+    polyline,
+    segments,
+    gaps: tracking.gaps,
+    summary: tracking.summary,
+    quality: {
+      ...tracking.quality,
+      invalidTimestampCount: invalidTimeCount,
+      invalidTimestampScope: 'all_time_unassignable',
+      invalidLocationCount: Math.max(invalidLocationCount, tracking.quality.invalidLocationCount),
+      definition: 'coveragePercent is accepted received points divided by received in-range points; unknown accuracy is retained and reported separately. Invalid timestamps are counted across all history because they cannot be assigned to a requested date.',
+    },
+    speedSummary: tracking.speedSummary,
     visitedMachines,
-    stops: (stopRows.length > 0 ? stopRows : detectStopsFromPoints(points)).map((stop) => {
-      const nearbyVisit = visitedMachines.find((vm) =>
-        vm.latitude !== null && vm.longitude !== null
-        && calculateDistanceMeters(Number(stop.latitude), Number(stop.longitude), vm.latitude, vm.longitude) <= 120
-      );
-      const name = stop.stop_name || (nearbyVisit ? `موقع ماكينة ${nearbyVisit.machineCode}` : `نقطة توقف`);
-      return {
-        latitude: Number(stop.latitude),
-        longitude: Number(stop.longitude),
-        arrivedAt: stop.arrived_at,
-        departedAt: stop.departed_at,
-        durationMinutes: Number(stop.duration_minutes),
-        name,
-      };
-    }),
+    stops,
   };
 }
 
@@ -338,6 +554,12 @@ export function getSupervisorRepRoute(repIdInput, dateInput, database = defaultD
   const dayRoute = buildRepDayRoute(repId, day, database);
   return {
     success: true,
+    analyticsVersion: 'radar-analysis-1',
+    metricDefinitions: {
+      distanceKm: 'sum of accepted adjacent-point distances; no link crosses sessions, business dates, gaps over 15 minutes, or jumps over 200 km/h.',
+      movingAverageKmh: 'accepted distance divided by observed movement time after known stop intervals are removed.',
+      coveragePercent: 'accepted received points divided by received in-range points; unknown accuracy is accepted but reported separately.',
+    },
     representative: { id: Number(rep.id), username: rep.username, fullName: rep.full_name },
     ...dayRoute,
   };
@@ -360,6 +582,40 @@ function enumerateDateRange(fromDay, toDay) {
   return dates;
 }
 
+function aggregateRouteDays(days) {
+  const observedDays = days.filter((day) => day.dataStatus === 'observed');
+  const receivedPoints = days.reduce((sum, day) => sum + day.quality.receivedPoints, 0);
+  const acceptedPoints = days.reduce((sum, day) => sum + day.quality.acceptedPoints, 0);
+  const distanceKm = observedDays.reduce((sum, day) => sum + day.summary.distanceKm, 0);
+  const movingTimeSeconds = observedDays.reduce((sum, day) => sum + day.summary.movingTimeSeconds, 0);
+  const movingAverageKmh = movingTimeSeconds > 0 ? distanceKm / (movingTimeSeconds / 3600) : null;
+  return {
+    dataStatus: observedDays.length ? 'observed' : 'no_data',
+    dataDays: observedDays.length,
+    noDataDays: days.length - observedDays.length,
+    distanceKm: observedDays.length ? rounded(distanceKm) : null,
+    movingAverageKmh: movingAverageKmh === null ? null : rounded(movingAverageKmh, 1),
+    movingTimeSeconds: observedDays.length ? movingTimeSeconds : null,
+    movingTimeMinutes: observedDays.length ? rounded(movingTimeSeconds / 60, 1) : null,
+    stoppedTimeMinutes: observedDays.length
+      ? days.reduce((sum, day) => sum + (day.summary.stoppedTimeMinutes ?? 0), 0) : null,
+    stopCount: observedDays.length ? days.reduce((sum, day) => sum + (day.summary.stopCount ?? 0), 0) : null,
+    quality: {
+      receivedPoints,
+      acceptedPoints,
+      rejectedPoints: days.reduce((sum, day) => sum + day.quality.rejectedPoints, 0),
+      unknownAccuracyCount: days.reduce((sum, day) => sum + day.quality.unknownAccuracyCount, 0),
+      excludedAccuracyCount: days.reduce((sum, day) => sum + day.quality.excludedAccuracyCount, 0),
+      duplicateCount: days.reduce((sum, day) => sum + day.quality.duplicateCount, 0),
+      impossibleJumpCount: days.reduce((sum, day) => sum + day.quality.impossibleJumpCount, 0),
+      gapCount: days.reduce((sum, day) => sum + day.quality.gapCount, 0),
+      gapMinutes: rounded(days.reduce((sum, day) => sum + day.quality.gapMinutes, 0), 1),
+      coveragePercent: receivedPoints ? rounded(acceptedPoints / receivedPoints * 100, 1) : null,
+      invalidTimestampCount: days[0]?.quality.invalidTimestampCount ?? 0,
+    },
+  };
+}
+
 export function getSupervisorRepRouteRange(repIdInput, { from, to } = {}, database = defaultDatabase) {
   const repId = positiveId(Number(repIdInput), 'repId');
   const today = dayRange(undefined, database).day;
@@ -375,9 +631,16 @@ export function getSupervisorRepRouteRange(repIdInput, { from, to } = {}, databa
   const days = dates.map((day) => buildRepDayRoute(repId, day, database));
   return {
     success: true,
+    analyticsVersion: 'radar-analysis-1',
+    metricDefinitions: {
+      distanceKm: 'sum of accepted adjacent-point distances; no link crosses sessions, business dates, gaps over 15 minutes, or jumps over 200 km/h.',
+      movingAverageKmh: 'aggregate accepted distance divided by aggregate observed movement time after known stop intervals are removed.',
+      coveragePercent: 'accepted received points divided by received in-range points; unknown accuracy is accepted but reported separately.',
+    },
     representative: { id: Number(rep.id), username: rep.username, fullName: rep.full_name },
     from: fromDay,
     to: toDay,
+    summary: aggregateRouteDays(days),
     days,
   };
 }

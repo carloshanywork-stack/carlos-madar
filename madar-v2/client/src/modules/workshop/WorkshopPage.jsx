@@ -20,6 +20,7 @@ import Toast from '../../components/ui/Toast.jsx';
 import QuotationEstimatorModal from './QuotationEstimatorModal.jsx';
 import CutPlanPreviewModal from './CutPlanPreviewModal.jsx';
 import ProcurementHub from './ProcurementHub.jsx';
+import { deriveWorkshopBoardEntry } from './workshop-board.js';
 
 const stages = [
   { value: 'in_production', label: 'قيد التشغيل' },
@@ -371,23 +372,33 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
                   <th>المنتج</th>
                   <th>نوع الآلة</th>
                   <th>موعد التسليم</th>
+                  <th>مرحلة الورشة</th>
+                  <th>المسؤول</th>
+                  <th>آخر حركة أو عائق</th>
                   {canViewFinance && <th>السعر</th>}
-                  <th>التصميم</th>
-                  <th>الحالة</th>
                   <th>إجراء</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredOrders.map((order) => (
                   <tr key={order.id}>
+                    {(() => {
+                      const board = deriveWorkshopBoardEntry(order);
+                      return <>
                     <td><Link className="madar-table-link madar-code" to={`/workshop/${order.id}`}>{order.order_code}</Link></td>
                     <td><div className="madar-table-primary">{order.client_name}</div><small className="madar-code">{order.client_code}</small></td>
                     <td>{order.product_name}</td>
                     <td>{machineLabels[order.machine_type] ?? order.machine_type}</td>
                     <td>{formatDate(order.target_delivery_date)}</td>
+                    <td><span className={`madar-workshop-board-stage madar-workshop-board-stage-${board.key}`}>{board.label}</span>
+                      {board.installationRequired && <small className="madar-workshop-board-installation">يتضمن تركيبًا</small>}</td>
+                    <td>{board.owner}</td>
+                    <td className="madar-workshop-board-activity">
+                      {board.activity && <span>{board.activity.label} · {formatDate(board.activity.at)}</span>}
+                      {board.blocker && <small className="madar-workshop-board-blocker">{board.blocker}</small>}
+                      {!board.activity && !board.blocker && <span className="madar-table-muted">لا توجد حركة مسجلة</span>}
+                    </td>
                     {canViewFinance && <td className="madar-money">{formatMoney(order.sale_price_cents)}</td>}
-                    <td>{order.design_file_count}</td>
-                    <td><Badge status={order.status} /></td>
                     <td>
                       {canMutate && order.status === 'in_production' ? (
                         <Button size="small" variant="secondary" icon="check" onClick={() => { setFormError(''); setReadyOrder(order); }}>جاهز</Button>
@@ -397,6 +408,8 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
                         <span className="madar-table-muted">—</span>
                       )}
                     </td>
+                      </>;
+                    })()}
                   </tr>
                 ))}
               </tbody>

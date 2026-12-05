@@ -51,7 +51,11 @@ function postWorkshopMovementLedger(database, movementId, eventKey, amountCents,
 // instead of silently mutating its own schema during a business operation.
 const REQUIRED_WAREHOUSE_COLUMNS = Object.freeze({
   materials: ['is_customer_owned', 'client_id', 'weighted_average_cost_cents', 'replacement_cost_cents'],
-  secondary_warehouse_offcuts: ['is_scrap', 'client_id', 'is_customer_owned', 'location', 'finish'],
+  secondary_warehouse_offcuts: [
+    'is_scrap', 'client_id', 'is_customer_owned', 'location', 'finish', 'tag_code', 'material_kind',
+    'length_mm', 'width_mm', 'section_width_mm', 'section_height_mm', 'thickness_microns', 'color',
+    'valuation_status', 'valuation_reason', 'parent_offcut_id', 'source_design_file_id', 'source_cut_snapshot_id',
+  ],
 });
 
 export function assertWarehouseSchema(database = db) {
@@ -119,6 +123,12 @@ function quantity(value, label, { allowZero = false } = {}) {
     throw new HttpError(400, `${label} must be a ${allowZero ? 'non-negative' : 'positive'} finite quantity.`);
   }
   return value;
+}
+
+function positiveMillimeters(value, label) {
+  const parsed = nonNegativeInteger(value, label);
+  if (parsed < 1) throw new HttpError(400, `${label} must be a positive integer in millimeters.`);
+  return parsed;
 }
 
 function materialCode(value) {
@@ -546,7 +556,7 @@ export function issueMaterial(input, actorId = null, database = db) {
   allowOnlyKeys(body, [
     'workshopOrderId', 'sourceWarehouse', 'materialId', 'offcutId', 'quantity', 'notes',
     'mainWithdrawalMode', 'offcutName', 'offcutDimensions', 'requiredDimensions',
-    'widthMm', 'heightMm', 'widthCm', 'heightCm',
+    'widthMm', 'heightMm', 'widthCm', 'heightCm', 'operationId', 'reservationId',
   ]);
   const workshopOrderId = positiveId(body.workshopOrderId, 'workshopOrderId');
   const sourceWarehouse = body.sourceWarehouse;
@@ -555,6 +565,13 @@ export function issueMaterial(input, actorId = null, database = db) {
   }
   const requestedQuantity = quantity(body.quantity, 'quantity');
   const notes = optionalText(body.notes, 'notes', { maxLength: 2000 });
+  const operationId = body.operationId;
+  if (operationId !== undefined && operationId !== null && (typeof operationId !== 'string'
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId))) {
+    throw new HttpError(400, 'operationId must be a UUID v4.');
+  }
+  const normalizedOperationId = operationId?.toLowerCase() ?? null;
+  const reservationId = body.reservationId === undefined ? null : positiveId(body.reservationId, 'reservationId');
   const fractionalMainWithdrawal = sourceWarehouse === 'main' && !Number.isInteger(requestedQuantity);
   if (sourceWarehouse === 'main') {
     if (body.materialId === undefined || body.offcutId !== undefined) {
@@ -578,12 +595,40 @@ export function issueMaterial(input, actorId = null, database = db) {
   const offcutId = sourceWarehouse === 'secondary' ? positiveId(body.offcutId, 'offcutId') : null;
   const mainWithdrawalQuantity = sourceWarehouse === 'main' ? Math.ceil(requestedQuantity) : requestedQuantity;
   const remainderQuantity = sourceWarehouse === 'main' ? mainWithdrawalQuantity - requestedQuantity : 0;
+  const payloadSha256 = normalizedOperationId
+    ? createHash('sha256').update(JSON.stringify({
+      workshopOrderId, sourceWarehouse, materialId, offcutId, quantity: requestedQuantity, notes,
+      mainWithdrawalMode: body.mainWithdrawalMode ?? null,
+      offcutName: body.offcutName ?? null,
+      offcutDimensions: body.offcutDimensions ?? null,
+      requiredDimensions: body.requiredDimensions ?? null,
+      widthMm: body.widthMm ?? null,
+      heightMm: body.heightMm ?? null,
+      widthCm: body.widthCm ?? null,
+      heightCm: body.heightCm ?? null,
+      reservationId,
+    })).digest('hex')
+    : null;
 
   const result = database.transaction(() => {
     ensureWarehouseSchema(database);
+    if (normalizedOperationId) {
+      const existing = database.prepare(`
+        SELECT actor_id, payload_sha256, response_json
+        FROM inventory_issue_operations WHERE operation_id = ?
+      `).get(normalizedOperationId);
+      if (existing) {
+        if (existing.actor_id !== (actorId ?? null) || existing.payload_sha256 !== payloadSha256) {
+          throw new HttpError(409, 'operationId was already used for different issue content or by another actor.', {
+            apiCode: 'WAREHOUSE_ISSUE_OPERATION_ID_CONFLICT',
+          });
+        }
+        return { ...JSON.parse(existing.response_json), idempotent: true };
+      }
+    }
     const order = activeWorkshopOrder(workshopOrderId, database);
     const productionDesign = order.production_gate_version === 1
-      ? database.prepare('SELECT approved_design_file_id FROM workshop_production_preparations WHERE order_id = ?').get(order.id)
+      ? database.prepare('SELECT approved_design_file_id, cut_snapshot_id FROM workshop_production_preparations WHERE order_id = ?').get(order.id)
       : null;
     assertOperationalLedgerEventReady('material_to_wip', new Date().toISOString().slice(0, 10), database);
     let selectedMaterial = null;
@@ -638,14 +683,37 @@ export function issueMaterial(input, actorId = null, database = db) {
         });
       }
       if (selectedOffcut.is_customer_owned === 1) {
-        if (!order.client_id || (selectedOffcut.client_id && order.client_id !== selectedOffcut.client_id)) {
+        if (!order.client_id || !selectedOffcut.client_id || order.client_id !== selectedOffcut.client_id) {
           throw new HttpError(409, 'Customer-owned stock is strictly separated and cannot be issued to general or other client jobs.', {
             apiCode: 'CUSTOMER_STOCK_SEPARATION',
           });
         }
       }
-      if (selectedOffcut.quantity < requestedQuantity) {
-        throw new HttpError(409, 'Insufficient offcut quantity.');
+      if (selectedOffcut.valuation_status !== 'documented' || selectedOffcut.material_kind === 'unknown') {
+        throw new HttpError(409, 'Offcut identity, geometry, or valuation needs review before issue.', { apiCode: 'OFFCUT_REVIEW_REQUIRED' });
+      }
+      const activeReserved = Number(database.prepare(`SELECT COALESCE(SUM(reserved_quantity), 0) AS quantity
+        FROM inventory_reservations WHERE offcut_id = ? AND status = 'active'`).get(offcutId).quantity);
+      if (reservationId) {
+        const reservation = database.prepare(`SELECT * FROM inventory_reservations
+          WHERE id = ? AND offcut_id = ? AND workshop_order_id = ? AND status = 'active'`).get(reservationId, offcutId, order.id);
+        if (!reservation || Number(reservation.reserved_quantity) < requestedQuantity
+            || (order.production_gate_version === 1 && (Number(reservation.design_file_id) !== Number(productionDesign?.approved_design_file_id)
+              || Number(reservation.cut_snapshot_id) !== Number(productionDesign?.cut_snapshot_id)))) {
+          throw new HttpError(409, 'The active offcut reservation does not match this order, drawing, and approved cut plan.', {
+            apiCode: 'OFFCUT_RESERVATION_STALE',
+          });
+        }
+      } else if (order.production_gate_version === 1) {
+        throw new HttpError(409, 'Production orders must issue the offcut reserved by their approved preparation.', {
+          apiCode: 'OFFCUT_RESERVATION_REQUIRED',
+        });
+      }
+      const availableOffcutQuantity = Number(selectedOffcut.quantity) - activeReserved + (reservationId
+        ? Number(database.prepare('SELECT reserved_quantity FROM inventory_reservations WHERE id = ?').get(reservationId)?.reserved_quantity ?? 0)
+        : 0);
+      if (availableOffcutQuantity < requestedQuantity) {
+        throw new HttpError(409, 'Insufficient unreserved offcut quantity.');
       }
 
       // 2D rectangular fit verification
@@ -726,6 +794,13 @@ export function issueMaterial(input, actorId = null, database = db) {
         unit: selectedMaterial.unit,
       });
     }
+    if (sourceWarehouse === 'secondary' && reservationId) {
+      const fulfilled = database.prepare("UPDATE inventory_reservations SET status = 'fulfilled', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'active'")
+        .run(reservationId);
+      if (fulfilled.changes !== 1) {
+        throw new HttpError(409, 'The offcut reservation changed before issue; review production preparation.');
+      }
+    }
     const issuedCostCents = movementCostCents(requestedQuantity, movementUnitCostCents);
     postWorkshopMovementLedger(
       database,
@@ -770,38 +845,36 @@ export function issueMaterial(input, actorId = null, database = db) {
       returned_offcut_id: remainderQuantity > 0 ? selectedOffcut?.id ?? null : null,
       offcut_movement_id: offcutMovementId,
     });
-    return {
+    const response = {
+      success: true,
       movementId,
+      stampedUnitCostCents: movementUnitCostCents,
+      fits: fitsChecked === null ? true : fitsChecked,
+      movement: database.prepare('SELECT * FROM inventory_movements WHERE id = ?').get(movementId),
+      offcutMovement: offcutMovementId
+        ? database.prepare('SELECT * FROM inventory_movements WHERE id = ?').get(offcutMovementId)
+        : null,
       offcutMovementId,
       material: selectedMaterial ? activeMaterial(materialId, database) : null,
       offcut: selectedOffcut
         ? database.prepare('SELECT * FROM secondary_warehouse_offcuts WHERE id = ?').get(selectedOffcut.id)
         : null,
-      orderCode: order.order_code,
-      requestedQuantity,
-      mainWithdrawalQuantity: sourceWarehouse === 'main' ? mainWithdrawalQuantity : null,
-      remainderQuantity,
-      fits: fitsChecked === null ? true : fitsChecked,
-      movementUnitCostCents,
+      workshop_order_code: order.order_code,
+      requested_quantity: requestedQuantity,
+      main_withdrawal_quantity: sourceWarehouse === 'main' ? mainWithdrawalQuantity : null,
+      remainder_quantity: remainderQuantity,
     };
+    if (normalizedOperationId) {
+      database.prepare(`
+        INSERT INTO inventory_issue_operations
+          (operation_id, actor_id, payload_sha256, response_json)
+        VALUES (?, ?, ?, ?)
+      `).run(normalizedOperationId, actorId ?? null, payloadSha256, JSON.stringify(response));
+    }
+    return response;
   }).immediate();
 
-  return {
-    success: true,
-    movementId: result.movementId,
-    stampedUnitCostCents: result.movementUnitCostCents,
-    fits: result.fits,
-    movement: database.prepare('SELECT * FROM inventory_movements WHERE id = ?').get(result.movementId),
-    offcutMovement: result.offcutMovementId
-      ? database.prepare('SELECT * FROM inventory_movements WHERE id = ?').get(result.offcutMovementId)
-      : null,
-    material: result.material,
-    offcut: result.offcut,
-    workshop_order_code: result.orderCode,
-    requested_quantity: result.requestedQuantity,
-    main_withdrawal_quantity: result.mainWithdrawalQuantity,
-    remainder_quantity: result.remainderQuantity,
-  };
+  return result;
 }
 
 function activeOptionalMaterial(materialId, database) {
@@ -834,7 +907,16 @@ export function listOffcuts(status = 'available', database = db) {
       offcut.name, offcut.dimensions, offcut.quantity, offcut.unit,
       offcut.unit_cost_cents, offcut.origin_workshop_order_id,
       workshop_order.order_code AS origin_workshop_order_code,
-      offcut.status, offcut.notes, offcut.created_at, offcut.updated_at
+      offcut.status, offcut.notes, offcut.created_at, offcut.updated_at,
+      offcut.tag_code, offcut.material_kind, offcut.length_mm, offcut.width_mm,
+      offcut.section_width_mm, offcut.section_height_mm, offcut.thickness_microns,
+      offcut.color, offcut.finish, offcut.valuation_status, offcut.valuation_reason,
+      offcut.parent_offcut_id, offcut.source_design_file_id, offcut.source_cut_snapshot_id,
+      offcut.location, offcut.is_scrap, offcut.is_customer_owned, offcut.client_id,
+      COALESCE((SELECT SUM(reservation.reserved_quantity) FROM inventory_reservations reservation
+        WHERE reservation.offcut_id = offcut.id AND reservation.status = 'active'), 0) AS reserved_quantity,
+      MAX(0, offcut.quantity - COALESCE((SELECT SUM(reservation.reserved_quantity) FROM inventory_reservations reservation
+        WHERE reservation.offcut_id = offcut.id AND reservation.status = 'active'), 0)) AS available_quantity
     FROM secondary_warehouse_offcuts offcut
     LEFT JOIN materials material ON material.id = offcut.material_id
     LEFT JOIN workshop_orders workshop_order ON workshop_order.id = offcut.origin_workshop_order_id
@@ -849,7 +931,9 @@ export function createOffcut(input, actorId = null, database = db) {
   allowOnlyKeys(body, [
     'name', 'dimensions', 'quantity', 'unit', 'materialId', 'unitCostCents', 'notes',
     'isScrap', 'is_scrap', 'status', 'isCustomerOwned', 'is_customer_owned',
-    'clientId', 'client_id', 'location', 'finish',
+    'clientId', 'client_id', 'location', 'finish', 'tagCode', 'materialKind',
+    'lengthMm', 'widthMm', 'sectionWidthMm', 'sectionHeightMm', 'thicknessMicrons', 'color',
+    'valuationStatus', 'valuationReason', 'priceReason', 'parentOffcutId', 'sourceDesignFileId', 'sourceCutSnapshotId',
   ]);
   ensureWarehouseSchema(database);
   const name = requireText(body.name, 'name', { maxLength: 200 });
@@ -864,6 +948,35 @@ export function createOffcut(input, actorId = null, database = db) {
   const clientId = body.clientId || body.client_id ? positiveId(body.clientId || body.client_id, 'clientId') : null;
   const location = optionalText(body.location, 'location', { maxLength: 100 });
   const finish = optionalText(body.finish, 'finish', { maxLength: 100 });
+  const material = materialId ? database.prepare('SELECT family, color, finish, thickness_microns, thickness_mm FROM materials WHERE id = ?').get(materialId) : null;
+  const parsedDimensions = parseDimensionsToCm(dimensions);
+  const inferredWidthMm = parsedDimensions ? Math.round(parsedDimensions.widthCm * 10) : null;
+  const inferredLengthMm = parsedDimensions ? Math.round(parsedDimensions.heightCm * 10) : null;
+  const sectionWidthMm = body.sectionWidthMm === undefined ? null : positiveMillimeters(body.sectionWidthMm, 'sectionWidthMm');
+  const sectionHeightMm = body.sectionHeightMm === undefined ? null : positiveMillimeters(body.sectionHeightMm, 'sectionHeightMm');
+  const materialKind = body.materialKind ?? (sectionWidthMm && sectionHeightMm ? 'profile'
+    : inferredWidthMm && inferredLengthMm ? 'sheet' : 'unknown');
+  if (!['sheet', 'profile', 'unknown'].includes(materialKind)) throw new HttpError(400, 'materialKind must be sheet, profile, or unknown.');
+  const lengthMm = body.lengthMm === undefined ? inferredLengthMm : positiveMillimeters(body.lengthMm, 'lengthMm');
+  const widthMm = body.widthMm === undefined ? inferredWidthMm : positiveMillimeters(body.widthMm, 'widthMm');
+  const thicknessMicrons = body.thicknessMicrons === undefined
+    ? material?.thickness_microns ?? (material?.thickness_mm == null ? null : Number(material.thickness_mm) * 1000)
+    : nonNegativeInteger(body.thicknessMicrons, 'thicknessMicrons');
+  const color = optionalText(body.color, 'color', { maxLength: 100 }) ?? material?.color ?? null;
+  const valuationReason = optionalText(body.valuationReason ?? body.priceReason, 'valuationReason', { maxLength: 500 });
+  const requestedValuationStatus = body.valuationStatus;
+  if (requestedValuationStatus !== undefined && !['documented', 'review_required'].includes(requestedValuationStatus)) {
+    throw new HttpError(400, 'valuationStatus must be documented or review_required.');
+  }
+  const hasUsableGeometry = materialKind === 'sheet' ? Boolean(lengthMm && widthMm)
+    : materialKind === 'profile' ? Boolean(lengthMm && sectionWidthMm && sectionHeightMm) : false;
+  const valuationStatus = requestedValuationStatus === 'review_required' || !hasUsableGeometry || !materialId
+    || body.unitCostCents === undefined || (unitCostCents === 0 && !valuationReason)
+    ? 'review_required' : 'documented';
+  const tagCode = optionalText(body.tagCode, 'tagCode', { maxLength: 100 });
+  const parentOffcutId = body.parentOffcutId === undefined ? null : positiveId(body.parentOffcutId, 'parentOffcutId');
+  const sourceDesignFileId = body.sourceDesignFileId === undefined ? null : positiveId(body.sourceDesignFileId, 'sourceDesignFileId');
+  const sourceCutSnapshotId = body.sourceCutSnapshotId === undefined ? null : positiveId(body.sourceCutSnapshotId, 'sourceCutSnapshotId');
   const initialStatus = isScrap ? 'scrap' : 'available';
 
   const id = database.transaction(() => {
@@ -872,24 +985,34 @@ export function createOffcut(input, actorId = null, database = db) {
       result = database.prepare(`
         INSERT INTO secondary_warehouse_offcuts
           (material_id, name, dimensions, quantity, unit, unit_cost_cents, notes, status,
-           is_scrap, is_customer_owned, client_id, location, finish)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           is_scrap, is_customer_owned, client_id, location, finish, tag_code, material_kind,
+           length_mm, width_mm, section_width_mm, section_height_mm, thickness_microns, color,
+           valuation_status, valuation_reason, parent_offcut_id, source_design_file_id, source_cut_snapshot_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(materialId, name, dimensions, quantityValue, unit, unitCostCents, notes, initialStatus,
-             isScrap, isCustomerOwned, clientId, location, finish);
+             isScrap, isCustomerOwned, clientId, location, finish, tagCode, materialKind,
+             lengthMm, widthMm, sectionWidthMm, sectionHeightMm, thicknessMicrons, color,
+             valuationStatus, valuationReason, parentOffcutId, sourceDesignFileId, sourceCutSnapshotId);
     } catch (err) {
       if (err.message && err.message.includes('CHECK constraint failed')) {
         result = database.prepare(`
           INSERT INTO secondary_warehouse_offcuts
             (material_id, name, dimensions, quantity, unit, unit_cost_cents, notes, status,
-             is_scrap, is_customer_owned, client_id, location, finish)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?)
+             is_scrap, is_customer_owned, client_id, location, finish, tag_code, material_kind,
+             length_mm, width_mm, section_width_mm, section_height_mm, thickness_microns, color,
+             valuation_status, valuation_reason, parent_offcut_id, source_design_file_id, source_cut_snapshot_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(materialId, name, dimensions, quantityValue, unit, unitCostCents, notes,
-               isScrap, isCustomerOwned, clientId, location, finish);
+               isScrap, isCustomerOwned, clientId, location, finish, tagCode, materialKind,
+               lengthMm, widthMm, sectionWidthMm, sectionHeightMm, thicknessMicrons, color,
+               valuationStatus, valuationReason, parentOffcutId, sourceDesignFileId, sourceCutSnapshotId);
       } else {
         throw err;
       }
     }
     const offcutId = Number(result.lastInsertRowid);
+    const printableTag = tagCode ?? `OFFCUT-${offcutId}`;
+    if (!tagCode) database.prepare('UPDATE secondary_warehouse_offcuts SET tag_code = ? WHERE id = ?').run(printableTag, offcutId);
     recordStockAudit(database, actorId, 'warehouse_offcut', offcutId, 'manual_register', null, {
       material_id: materialId,
       name,
@@ -900,6 +1023,11 @@ export function createOffcut(input, actorId = null, database = db) {
       is_scrap: isScrap,
       is_customer_owned: isCustomerOwned,
       client_id: clientId,
+      tag_code: printableTag,
+      material_kind: materialKind,
+      length_mm: lengthMm,
+      width_mm: widthMm,
+      valuation_status: valuationStatus,
     });
     return offcutId;
   }).immediate();
@@ -921,12 +1049,19 @@ export function sellScrap(input, actorId = null, database = db) {
   const treasuryEntryId = database.transaction(() => {
     const placeholders = offcutIds.map(() => '?').join(', ');
     const offcuts = database.prepare(`
-      SELECT id, material_id, name, dimensions, quantity, unit, status
+      SELECT id, material_id, name, dimensions, quantity, unit, status, is_scrap
       FROM secondary_warehouse_offcuts WHERE id IN (${placeholders})
     `).all(...offcutIds);
     if (offcuts.length !== offcutIds.length) throw new HttpError(404, 'One or more offcuts were not found.');
-    if (offcuts.some((offcut) => offcut.status !== 'available')) {
-      throw new HttpError(409, 'Only available offcuts can be included in a scrap sale.');
+    if (offcuts.some((offcut) => offcut.is_scrap !== 1)) {
+      throw new HttpError(409, 'Reusable offcuts cannot be sold as scrap.', {
+        apiCode: 'REUSABLE_OFFCUT_CANNOT_BE_SOLD_AS_SCRAP',
+      });
+    }
+    if (offcuts.some((offcut) => !['available', 'scrap'].includes(offcut.status))) {
+      throw new HttpError(409, 'Only unsold scrap offcuts can be included in a scrap sale.', {
+        apiCode: 'SCRAP_OFFCUT_NOT_AVAILABLE',
+      });
     }
     const treasury = database.prepare(`
       INSERT INTO treasury_entries (kind, category, amount_cents, reference, notes, created_by)
@@ -943,7 +1078,7 @@ export function sellScrap(input, actorId = null, database = db) {
       database.prepare(`
         UPDATE secondary_warehouse_offcuts
         SET status = 'scrapped_sold', updated_at = CURRENT_TIMESTAMP
-        WHERE id = ? AND status = 'available'
+        WHERE id = ? AND is_scrap = 1 AND status IN ('available', 'scrap')
       `).run(offcut.id);
       const movementId = logMovement(database, {
         materialId: offcut.material_id,
@@ -958,7 +1093,7 @@ export function sellScrap(input, actorId = null, database = db) {
         actorId,
       });
       recordStockAudit(database, actorId, 'warehouse_offcut', offcut.id, 'scrap_sale',
-        { status: 'available' }, { status: 'scrapped_sold', movement_id: movementId, treasury_entry_id: entryId });
+        { status: offcut.status }, { status: 'scrapped_sold', movement_id: movementId, treasury_entry_id: entryId });
     }
     recordStockAudit(database, actorId, 'treasury_entry', entryId, 'scrap_sale', null, {
       kind: 'income',
@@ -993,7 +1128,9 @@ export function returnMaterial(input, actorId = null, database = db) {
     'workshopOrderId', 'targetWarehouse', 'materialId', 'quantity', 'notes',
     'offcutName', 'offcutDimensions', 'unit', 'unitCostCents',
     'finish', 'location', 'warehouseLocation', 'isScrap', 'is_scrap',
-    'isCustomerOwned', 'is_customer_owned', 'clientId', 'client_id',
+    'isCustomerOwned', 'is_customer_owned', 'clientId', 'client_id', 'tagCode', 'materialKind',
+    'lengthMm', 'widthMm', 'sectionWidthMm', 'sectionHeightMm', 'thicknessMicrons', 'color',
+    'valuationStatus', 'valuationReason', 'parentOffcutId', 'sourceDesignFileId', 'sourceCutSnapshotId',
   ]);
   const workshopOrderId = positiveId(body.workshopOrderId, 'workshopOrderId');
   const targetWarehouse = body.targetWarehouse;
@@ -1034,11 +1171,11 @@ export function returnMaterial(input, actorId = null, database = db) {
       const offcutName = requireText(body.offcutName, 'offcutName', { maxLength: 200 });
       const offcutDimensions = requireText(body.offcutDimensions, 'offcutDimensions', { maxLength: 200 });
       const unit = body.unit ? requireText(body.unit, 'unit', { maxLength: 50 }) : 'قطعة';
+      if (materialId) selectedMaterial = activeMaterial(materialId, database);
       let unitCostCents = 0;
       if (body.unitCostCents !== undefined) {
         unitCostCents = nonNegativeInteger(body.unitCostCents, 'unitCostCents');
       } else if (materialId) {
-        selectedMaterial = activeMaterial(materialId, database);
         unitCostCents = selectedMaterial.unit_cost_cents;
       }
 
@@ -1068,16 +1205,42 @@ export function returnMaterial(input, actorId = null, database = db) {
         ? (body.clientId || body.client_id ? positiveId(body.clientId || body.client_id, 'clientId') : (order.client_id ?? null))
         : null;
 
+      const parsedDimensions = parseDimensionsToCm(body.offcutDimensions);
+      const inferredWidthMm = parsedDimensions ? Math.round(parsedDimensions.widthCm * 10) : null;
+      const inferredLengthMm = parsedDimensions ? Math.round(parsedDimensions.heightCm * 10) : null;
+      const sectionWidthMm = body.sectionWidthMm === undefined ? null : positiveMillimeters(body.sectionWidthMm, 'sectionWidthMm');
+      const sectionHeightMm = body.sectionHeightMm === undefined ? null : positiveMillimeters(body.sectionHeightMm, 'sectionHeightMm');
+      const materialKind = body.materialKind ?? (sectionWidthMm && sectionHeightMm ? 'profile'
+        : inferredWidthMm && inferredLengthMm ? 'sheet' : 'unknown');
+      const lengthMm = body.lengthMm === undefined ? inferredLengthMm : positiveMillimeters(body.lengthMm, 'lengthMm');
+      const widthMm = body.widthMm === undefined ? inferredWidthMm : positiveMillimeters(body.widthMm, 'widthMm');
+      const thicknessMicrons = body.thicknessMicrons === undefined
+        ? selectedMaterial?.thickness_microns ?? null : nonNegativeInteger(body.thicknessMicrons, 'thicknessMicrons');
+      const color = optionalText(body.color, 'color', { maxLength: 100 }) ?? selectedMaterial?.color ?? null;
+      const valuationReason = optionalText(body.valuationReason, 'valuationReason', { maxLength: 500 });
+      const valuationStatus = body.valuationStatus === 'documented'
+        && (unitCostCents > 0 || Boolean(valuationReason)) && materialId && (lengthMm && (widthMm || (sectionWidthMm && sectionHeightMm)))
+        ? 'documented' : 'review_required';
+      const tagCode = optionalText(body.tagCode, 'tagCode', { maxLength: 100 });
+      const parentOffcutId = body.parentOffcutId === undefined ? null : positiveId(body.parentOffcutId, 'parentOffcutId');
+      const sourceDesignFileId = body.sourceDesignFileId === undefined ? null : positiveId(body.sourceDesignFileId, 'sourceDesignFileId');
+      const sourceCutSnapshotId = body.sourceCutSnapshotId === undefined ? null : positiveId(body.sourceCutSnapshotId, 'sourceCutSnapshotId');
+
       const inserted = database.prepare(`
         INSERT INTO secondary_warehouse_offcuts
           (material_id, name, dimensions, quantity, unit, unit_cost_cents, origin_workshop_order_id, status, notes,
-           finish, location, is_scrap, is_customer_owned, client_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?)
+           finish, location, is_scrap, is_customer_owned, client_id, tag_code, material_kind,
+           length_mm, width_mm, section_width_mm, section_height_mm, thickness_microns, color,
+           valuation_status, valuation_reason, parent_offcut_id, source_design_file_id, source_cut_snapshot_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         materialId, offcutName, offcutDimensions, returnQty, unit, unitCostCents, order.id, notes,
-        finish, location, isScrap, isCustomerOwned, clientId,
+        finish, location, isScrap, isCustomerOwned, clientId, tagCode, materialKind,
+        lengthMm, widthMm, sectionWidthMm, sectionHeightMm, thicknessMicrons, color,
+        valuationStatus, valuationReason, parentOffcutId, sourceDesignFileId, sourceCutSnapshotId,
       );
       const offcutId = Number(inserted.lastInsertRowid);
+      if (!tagCode) database.prepare('UPDATE secondary_warehouse_offcuts SET tag_code = ? WHERE id = ?').run(`OFFCUT-${offcutId}`, offcutId);
       createdOffcut = database.prepare('SELECT * FROM secondary_warehouse_offcuts WHERE id = ?').get(offcutId);
 
       movementId = logMovement(database, {
@@ -1127,7 +1290,7 @@ export function returnMaterial(input, actorId = null, database = db) {
 
 export function reserveMaterial(input, actorId = null, database = db) {
   const body = requireObject(input);
-  allowOnlyKeys(body, ['workshopOrderId', 'materialId', 'offcutId', 'warehouse', 'quantity', 'operationId']);
+  allowOnlyKeys(body, ['workshopOrderId', 'materialId', 'offcutId', 'warehouse', 'quantity', 'operationId', 'designFileId', 'cutSnapshotId']);
   const workshopOrderId = positiveId(body.workshopOrderId, 'workshopOrderId');
   const warehouse = body.warehouse ?? 'main';
   if (!['main', 'secondary'].includes(warehouse)) {
@@ -1142,8 +1305,10 @@ export function reserveMaterial(input, actorId = null, database = db) {
   const normalizedOperationId = operationId?.toLowerCase() ?? null;
   const materialId = warehouse === 'main' ? positiveId(body.materialId, 'materialId') : null;
   const offcutId = warehouse === 'main' ? null : positiveId(body.offcutId, 'offcutId');
+  const designFileId = body.designFileId === undefined ? null : positiveId(body.designFileId, 'designFileId');
+  const cutSnapshotId = body.cutSnapshotId === undefined ? null : positiveId(body.cutSnapshotId, 'cutSnapshotId');
   const payloadSha256 = normalizedOperationId
-    ? createHash('sha256').update(JSON.stringify({ workshopOrderId, warehouse, materialId, offcutId, quantity: reqQuantity })).digest('hex')
+    ? createHash('sha256').update(JSON.stringify({ workshopOrderId, warehouse, materialId, offcutId, quantity: reqQuantity, designFileId, cutSnapshotId })).digest('hex')
     : null;
 
   return database.transaction(() => {
@@ -1173,8 +1338,21 @@ export function reserveMaterial(input, actorId = null, database = db) {
       return reservation;
     };
 
-    const order = database.prepare('SELECT id, order_code FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(workshopOrderId);
+    const order = database.prepare('SELECT id, order_code, client_id FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(workshopOrderId);
     if (!order) throw new HttpError(404, 'Workshop order was not found.');
+
+    const productionGate = database.prepare('SELECT production_gate_version FROM workshop_orders WHERE id = ?').get(workshopOrderId);
+    if (warehouse === 'secondary' && productionGate?.production_gate_version === 1) {
+      const preparation = database.prepare(`SELECT approved_design_file_id, cut_snapshot_id
+        FROM workshop_production_preparations WHERE order_id = ?`).get(workshopOrderId);
+      if (!designFileId || !cutSnapshotId
+          || Number(preparation?.approved_design_file_id) !== designFileId
+          || Number(preparation?.cut_snapshot_id) !== cutSnapshotId) {
+        throw new HttpError(409, 'Offcut reservations must match the saved drawing and approved cut-plan preparation.', {
+          apiCode: 'OFFCUT_RESERVATION_STALE',
+        });
+      }
+    }
 
     if (warehouse === 'main') {
       const material = activeMaterial(materialId, database);
@@ -1187,15 +1365,29 @@ export function reserveMaterial(input, actorId = null, database = db) {
         INSERT INTO inventory_reservations (workshop_order_id, material_id, warehouse, reserved_quantity, status)
         VALUES (?, ?, 'main', ?, 'active')
       `).run(workshopOrderId, materialId, reqQuantity);
-      return finishReservation({ id: Number(res.lastInsertRowid), workshopOrderId, materialId, reservedQuantity: reqQuantity });
+      return finishReservation({ id: Number(res.lastInsertRowid), workshopOrderId, materialId, reservedQuantity: reqQuantity, designFileId, cutSnapshotId });
     } else {
-      const offcut = database.prepare('SELECT * FROM secondary_warehouse_offcuts WHERE id = ?').get(offcutId);
-      if (!offcut || offcut.status !== 'available') throw new HttpError(409, 'Offcut not available for reservation.');
+      const offcut = database.prepare(`SELECT offcut.*, material.code AS material_code
+        FROM secondary_warehouse_offcuts offcut LEFT JOIN materials material ON material.id = offcut.material_id
+        WHERE offcut.id = ?`).get(offcutId);
+      if (!offcut || offcut.status !== 'available' || offcut.is_scrap === 1
+          || offcut.material_kind === 'unknown' || offcut.valuation_status !== 'documented') {
+        throw new HttpError(409, 'Offcut is not eligible for reservation; review its geometry and documented value first.', {
+          apiCode: 'OFFCUT_REVIEW_REQUIRED',
+        });
+      }
+      if (offcut.is_customer_owned === 1 && (!order.client_id || !offcut.client_id || Number(offcut.client_id) !== Number(order.client_id))) {
+        throw new HttpError(409, 'Customer-owned material is available only to its owner client.', { apiCode: 'CUSTOMER_STOCK_SEPARATION' });
+      }
+      const reserved = Number(database.prepare(`SELECT COALESCE(SUM(reserved_quantity), 0) AS quantity
+        FROM inventory_reservations WHERE offcut_id = ? AND status = 'active'`).get(offcutId).quantity);
+      if (Number(offcut.quantity) - reserved < reqQuantity) throw new HttpError(409, 'Insufficient unreserved offcut quantity.');
       const res = database.prepare(`
-        INSERT INTO inventory_reservations (workshop_order_id, offcut_id, warehouse, reserved_quantity, status)
-        VALUES (?, ?, 'secondary', ?, 'active')
-      `).run(workshopOrderId, offcutId, reqQuantity);
-      return finishReservation({ id: Number(res.lastInsertRowid), workshopOrderId, offcutId, reservedQuantity: reqQuantity });
+        INSERT INTO inventory_reservations
+          (workshop_order_id, offcut_id, warehouse, reserved_quantity, design_file_id, cut_snapshot_id, status)
+        VALUES (?, ?, 'secondary', ?, ?, ?, 'active')
+      `).run(workshopOrderId, offcutId, reqQuantity, designFileId, cutSnapshotId);
+      return finishReservation({ id: Number(res.lastInsertRowid), workshopOrderId, offcutId, reservedQuantity: reqQuantity, designFileId, cutSnapshotId });
     }
   }).immediate();
 }

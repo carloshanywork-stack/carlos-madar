@@ -15,7 +15,7 @@ const stageNamesAr = {
   site_installation: 'التركيب الميداني',
 };
 
-export default function OrderTraceStepper({ trace, canViewFinance = false, onReload }) {
+export default function OrderTraceStepper({ trace, canViewFinance = false, onReload, installationRequired = false }) {
   const [selectedStep, setSelectedStep] = useState(null);
 
   if (!trace) return null;
@@ -52,8 +52,13 @@ export default function OrderTraceStepper({ trace, canViewFinance = false, onRel
   // 5. Stage Logs
   const totalMinutes = stageLogs.reduce((sum, log) => sum + (Number(log.duration_minutes) || 0), 0);
   const totalHours = Math.round(totalMinutes / 60 * 10) / 10;
-  const stageStatus = stageLogs.length > 0 ? (order.status === 'in_production' ? 'in_progress' : 'completed') : 'pending';
-  const stageSub = stageLogs.length > 0 ? `${totalHours} س (${stageLogs.length} مرحلة)` : 'بانتظار التسجيل';
+  const latestStageLog = stageLogs.at(-1) ?? null;
+  const stageStatus = order.status === 'ready' || order.status === 'delivered_archived'
+    ? 'completed'
+    : !latestStageLog ? 'pending' : ['start', 'pause'].includes(latestStageLog.action) ? 'in_progress' : 'completed';
+  const stageSub = latestStageLog
+    ? `${stageNamesAr[latestStageLog.stage_name] || latestStageLog.stage_name} · ${latestStageLog.action} · ${totalHours} س`
+    : 'بانتظار تسجيل الفني';
 
   // 6. QA Review
   const lastInspection = inspections.length > 0 ? inspections[inspections.length - 1] : null;
@@ -126,9 +131,21 @@ export default function OrderTraceStepper({ trace, canViewFinance = false, onRel
       status: qaStatus,
       icon: 'shield',
     },
+    ...(installationRequired ? [{
+      id: 'installation',
+      index: 7,
+      title: 'التركيب الميداني',
+      sub: stageLogs.some((log) => log.stage_name === 'site_installation')
+        ? `مسجل · ${stageLogs.filter((log) => log.stage_name === 'site_installation').length} حركة`
+        : 'مطلوب حسب العرض المعتمد',
+      status: stageLogs.some((log) => log.stage_name === 'site_installation')
+        ? (stageLogs.filter((log) => log.stage_name === 'site_installation').at(-1)?.action === 'complete' ? 'completed' : 'in_progress')
+        : 'pending',
+      icon: 'wrench',
+    }] : []),
     {
       id: 'delivery',
-      index: 7,
+      index: installationRequired ? 8 : 7,
       title: 'التسليم والفوترة',
       sub: deliverySub,
       status: deliveryStatus,
@@ -136,7 +153,7 @@ export default function OrderTraceStepper({ trace, canViewFinance = false, onRel
     },
     {
       id: 'variance',
-      index: 8,
+      index: installationRequired ? 9 : 8,
       title: 'التحليل المالي والانحراف',
       sub: varianceSub,
       status: varianceStatus,
@@ -152,7 +169,7 @@ export default function OrderTraceStepper({ trace, canViewFinance = false, onRel
           <span>مسار دورة حياة الأمر المتكاملة (Order Lifecycle Trace)</span>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <span className="madar-badge madar-badge-info">8 محطات تدقيق</span>
+          <span className="madar-badge madar-badge-info">{milestones.length} محطات تدقيق</span>
           {onReload && (
             <Button size="small" variant="ghost" icon="refresh" onClick={onReload}>
               تحديث التتبع
@@ -161,7 +178,7 @@ export default function OrderTraceStepper({ trace, canViewFinance = false, onRel
         </div>
       </div>
 
-      <div className="madar-stepper-track">
+      <div className={`madar-stepper-track ${installationRequired ? 'has-installation' : ''}`}>
         {milestones.map((m) => {
           const isSelected = selectedStep === m.id;
           return (
@@ -365,6 +382,20 @@ export default function OrderTraceStepper({ trace, canViewFinance = false, onRel
                   </table>
                 </div>
               ) : <p className="madar-table-muted">لم يُجرَ فحص جودة رسمي بعد.</p>}
+            </div>
+          )}
+
+          {selectedStep === 'installation' && installationRequired && (
+            <div>
+              <h5 style={{ margin: '0 0 8px 0', fontWeight: 600 }}>التركيب المحدد في العرض المعتمد</h5>
+              {stageLogs.filter((log) => log.stage_name === 'site_installation').length ? (
+                <div className="madar-table-wrap"><table className="madar-table">
+                  <thead><tr><th>الفني</th><th>الإجراء</th><th>التاريخ</th><th>الملاحظات</th></tr></thead>
+                  <tbody>{stageLogs.filter((log) => log.stage_name === 'site_installation').map((log) => (
+                    <tr key={log.id}><td>{log.employee_name || 'فني ورشة'}</td><td>{log.action}</td><td>{formatDate(log.created_at)}</td><td>{log.notes || '—'}</td></tr>
+                  ))}</tbody>
+                </table></div>
+              ) : <p className="madar-table-muted">التركيب مشمول في اللقطة المعتمدة ولم تُسجل له مرحلة ميدانية بعد.</p>}
             </div>
           )}
 

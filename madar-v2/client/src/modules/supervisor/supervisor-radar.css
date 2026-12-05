@@ -1,26 +1,26 @@
 #madar-app .supervisor-page { max-width: 100%; margin: 0 auto; padding: 0; color: var(--madar-text); }
 #madar-app .supervisor-page-head { display: flex; align-items: end; justify-content: space-between; gap: 20px; margin: 0 0 22px; }
-#madar-app .supervisor-eyebrow { display: inline-block; color: #537069; font-size: 9px; font-weight: 900; letter-spacing: .13em; }
-#madar-app .supervisor-page-head h1 { margin: 7px 0 5px; color: #152a40; font-size: clamp(25px, 3vw, 36px); font-weight: 950; letter-spacing: -.035em; }
-#madar-app .supervisor-page-head p { margin: 0; color: #5d6b77; font-size: 12px; }
+#madar-app .supervisor-eyebrow { display: inline-block; color: var(--madar-kicker); font-size: 9px; font-weight: 900; letter-spacing: .13em; }
+#madar-app .supervisor-page-head h1 { margin: 7px 0 5px; color: var(--madar-ink); font-size: clamp(25px, 3vw, 36px); font-weight: 950; letter-spacing: -.035em; }
+#madar-app .supervisor-page-head p { margin: 0; color: var(--madar-muted); font-size: 12px; }
 #madar-app .supervisor-head-actions { display: flex; align-items: center; gap: 8px; }
-#madar-app .supervisor-head-actions a, #madar-app .supervisor-head-actions button { display: inline-flex; min-height: 40px; align-items: center; justify-content: center; padding: 0 13px; border: 1px solid #cad6d9; border-radius: var(--madar-radius-md, 10px); color: #244153; background: #fff; cursor: pointer; font-size: 11px; font-weight: 850; white-space: nowrap; }
-#madar-app .supervisor-head-actions .supervisor-export { border-color: #146b55; color: #fff; background: #146b55; }
-#madar-app .supervisor-alert, #madar-app .supervisor-notice { margin: 0 0 14px; padding: 11px 14px; border: 1px solid #e5bcbc; border-radius: 11px; color: #7a3434; background: #fff2f2; font-size: 12px; font-weight: 700; }
-#madar-app .supervisor-notice { border-color: #9dceb9; color: #145d48; background: #eef8f3; }
-#madar-app .supervisor-overdue-warning { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 0 0 14px; padding: 12px 15px; border: 1px solid #e7c86c; border-radius: 11px; color: #765411; background: #fff8df; font-size: 12px; }
-#madar-app .supervisor-overdue-warning strong { color: #65470b; }
+#madar-app .supervisor-head-actions a, #madar-app .supervisor-head-actions button { display: inline-flex; min-height: 40px; align-items: center; justify-content: center; padding: 0 13px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-md, 10px); color: var(--madar-text); background: var(--madar-surface); cursor: pointer; font-size: 11px; font-weight: 850; white-space: nowrap; }
+#madar-app .supervisor-head-actions .supervisor-export { border-color: var(--madar-accent-strong); color: var(--madar-on-accent, #fff); background: var(--madar-accent-strong); }
+#madar-app .supervisor-alert, #madar-app .supervisor-notice { margin: 0 0 14px; padding: 11px 14px; border: 1px solid var(--madar-danger); border-radius: 11px; color: var(--madar-danger); background: var(--madar-danger-pale); font-size: 12px; font-weight: 700; }
+#madar-app .supervisor-notice { border-color: var(--madar-success); color: var(--madar-success); background: var(--madar-success-pale); }
+#madar-app .supervisor-overdue-warning { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 0 0 14px; padding: 12px 15px; border: 1px solid var(--madar-warning); border-radius: 11px; color: var(--madar-text); background: var(--madar-warning-pale); font-size: 12px; }
+#madar-app .supervisor-overdue-warning strong { color: var(--madar-text); }
 #madar-app .supervisor-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
-#madar-app .supervisor-kpis article { display: grid; min-height: 115px; align-content: center; gap: 4px; padding: 15px 18px; border: 1px solid #d6e0e2; border-radius: 14px; background: #fff; box-shadow: 0 5px 16px rgba(30, 52, 67, .035); }
-#madar-app .supervisor-kpis article > span { color: #536573; font-size: 11px; font-weight: 800; }
-#madar-app .supervisor-kpis article strong { color: #172e43; font-size: 26px; font-weight: 950; line-height: 1.15; }
-#madar-app .supervisor-kpis article small { color: #79858e; font-size: 9px; }
-#madar-app .supervisor-kpis .qa-kpi { border-color: #e7d5a7; background: linear-gradient(145deg, #fff, #fffaf0); }
-#madar-app .supervisor-kpis .qa-kpi strong { color: #9b6b15; }
+#madar-app .supervisor-kpis article { display: grid; min-height: 115px; align-content: center; gap: 4px; padding: 15px 18px; border: 1px solid var(--madar-border); border-radius: 14px; color: var(--madar-text); background: var(--madar-surface); box-shadow: var(--madar-shadow); }
+#madar-app .supervisor-kpis article > span { color: var(--madar-muted); font-size: 11px; font-weight: 800; }
+#madar-app .supervisor-kpis article strong { color: var(--madar-ink); font-size: 26px; font-weight: 950; line-height: 1.15; }
+#madar-app .supervisor-kpis article small { color: var(--madar-muted); font-size: 9px; }
+#madar-app .supervisor-kpis .qa-kpi { border-color: var(--madar-warning); background: var(--madar-surface-alt); }
+#madar-app .supervisor-kpis .qa-kpi strong { color: var(--madar-warning); }
 #madar-app .supervisor-main-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(370px, .8fr); align-items: start; gap: 15px; }
-#madar-app .supervisor-panel { min-width: 0; overflow: hidden; border: 1px solid #d3dddf; border-radius: 15px; background: #fff; box-shadow: 0 8px 24px rgba(26, 48, 63, .04); }
-#madar-app .supervisor-panel-head { display: flex; min-height: 72px; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 17px; border-bottom: 1px solid #e5ebec; }
-#madar-app .supervisor-panel-head h2 { margin: 4px 0 0; color: #192f43; font-size: 16px; font-weight: 900; }
+#madar-app .supervisor-panel { min-width: 0; overflow: hidden; border: 1px solid var(--madar-border); border-radius: 15px; color: var(--madar-text); background: var(--madar-surface); box-shadow: var(--madar-shadow); }
+#madar-app .supervisor-panel-head { display: flex; min-height: 72px; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 17px; border-bottom: 1px solid var(--madar-border); }
+#madar-app .supervisor-panel-head h2 { margin: 4px 0 0; color: var(--madar-ink); font-size: 16px; font-weight: 900; }
 #madar-app .live-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid #b7d9cc; border-radius: var(--madar-radius-full, 999px); color: #276c57; background: #f0f8f4; font-size: 9px; font-weight: 800; white-space: nowrap; }
 #madar-app .live-pill i { width: 7px; height: 7px; border-radius: 50%; background: #17936e; box-shadow: 0 0 0 3px rgba(23, 147, 110, .12); }
 #madar-app .radar-map-wrap { padding: 12px 13px 6px; background: #f6f9f7; }
@@ -646,12 +646,12 @@
 
 /* Leaflet Popup Styling */
 .radar-leaflet-popup .leaflet-popup-content-wrapper {
-  background: #0f172a;
-  color: #f8fafc;
+  background: var(--madar-surface);
+  color: var(--madar-text);
   border-radius: 14px;
   padding: 0;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--madar-border);
 }
 
 .radar-leaflet-popup .leaflet-popup-content {
@@ -660,7 +660,7 @@
 }
 
 .radar-leaflet-popup .leaflet-popup-tip {
-  background: #0f172a;
+  background: var(--madar-surface);
 }
 
 .radar-popup-content {
@@ -673,7 +673,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid var(--madar-border);
   padding-bottom: 8px;
 }
 
@@ -681,8 +681,8 @@
   width: 32px;
   height: 32px;
   border-radius: 10px;
-  background: #3b82f6;
-  color: #fff;
+  background: var(--madar-accent);
+  color: var(--madar-on-accent, #fff);
   display: grid;
   place-items: center;
   font-size: 14px;
@@ -691,7 +691,7 @@
 
 .radar-popup-head strong {
   font-size: 13px;
-  color: #f1f5f9;
+  color: var(--madar-text);
   display: block;
 }
 
@@ -717,18 +717,18 @@
 }
 
 .radar-popup-grid small {
-  color: #94a3b8;
+  color: var(--madar-muted);
 }
 
 .radar-popup-grid b {
-  color: #e2e8f0;
+  color: var(--madar-text);
 }
 
 .radar-popup-grid .coords-line code {
-  color: #38bdf8;
+  color: var(--madar-accent-strong);
   font-family: Consolas, monospace;
   font-size: 10px;
-  background: rgba(56, 189, 248, 0.12);
+  background: var(--madar-accent-pale);
   padding: 1px 5px;
   border-radius: 4px;
 }
@@ -738,7 +738,7 @@
   grid-template-columns: 1fr;
   gap: 6px;
   margin-top: 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 1px solid var(--madar-border);
   padding-top: 8px;
 }
 
@@ -748,8 +748,8 @@
   justify-content: center;
   gap: 6px;
   min-height: 34px;
-  background: #10b981;
-  color: #fff !important;
+  background: var(--madar-success);
+  color: var(--madar-on-success, #fff) !important;
   text-decoration: none;
   font-size: 11px;
   font-weight: 800;
@@ -758,7 +758,7 @@
 }
 
 .btn-popup-gmaps:hover {
-  background: #059669;
+  background: var(--madar-accent-strong);
 }
 
 .btn-popup-streetview {
@@ -767,8 +767,8 @@
   justify-content: center;
   gap: 6px;
   min-height: 34px;
-  background: #3b82f6;
-  color: #fff !important;
+  background: var(--madar-accent);
+  color: var(--madar-on-accent, #fff) !important;
   text-decoration: none;
   font-size: 11px;
   font-weight: 800;
@@ -777,7 +777,7 @@
 }
 
 .btn-popup-streetview:hover {
-  background: #2563eb;
+  background: var(--madar-accent-strong);
 }
 
 /* Prominent Real-Time Address Banner */
@@ -994,7 +994,7 @@
 
 #madar-app[data-theme="dark"] .supervisor-head-actions .supervisor-export {
   border-color: var(--madar-accent-strong);
-  color: #fff;
+  color: var(--madar-on-accent, #fff);
   background: var(--madar-accent);
 }
 
@@ -1284,7 +1284,7 @@
 
 #madar-app[data-theme="dark"] .supervisor-mobile-tab.active {
   background: var(--madar-accent);
-  color: #fff;
+  color: var(--madar-on-accent, #fff);
   border-color: var(--madar-accent);
 }
 
@@ -1411,6 +1411,112 @@
   color: #fff !important;
   font-weight: 900;
   box-shadow: 0 0 10px rgba(220, 38, 38, 0.6);
+}
+
+/* Radar workspace: map, representative selection, and route analysis */
+#madar-app .radar-route-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+#madar-app .radar-option-toggle { display: inline-flex !important; min-height: 34px; align-items: center; gap: 7px !important; padding: 0 8px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm, 8px); color: var(--madar-text); background: var(--madar-surface); }
+#madar-app .radar-option-toggle input { width: 16px; min-width: 16px !important; height: 16px !important; accent-color: var(--madar-accent); }
+#madar-app .radar-dashboard { display: grid; grid-template-columns: minmax(250px, .32fr) minmax(0, 1fr); align-items: start; gap: 12px; padding: 0 13px 14px; }
+#madar-app .radar-representative-panel { min-width: 0; overflow: hidden; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-md, 10px); color: var(--madar-text); background: var(--madar-surface); }
+#madar-app .radar-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 11px 12px; border-bottom: 1px solid var(--madar-border); color: var(--madar-ink); font-size: 12px; font-weight: 900; }
+#madar-app .radar-list-heading span { display: grid; min-width: 24px; height: 24px; place-items: center; border-radius: var(--madar-radius-full, 999px); color: var(--madar-accent-strong); background: var(--madar-accent-pale); font-size: 10px; }
+#madar-app .radar-representative-search { display: grid; gap: 5px; padding: 9px 10px; color: var(--madar-muted); font-size: 10px; font-weight: 800; }
+#madar-app .radar-representative-search input { width: 100%; min-height: 36px; padding: 7px 9px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm, 8px); outline: none; color: var(--madar-text); background: var(--madar-surface-alt); font: inherit; }
+#madar-app .radar-representative-search input:focus-visible { border-color: var(--madar-accent); box-shadow: 0 0 0 3px var(--madar-focus-ring, rgba(22, 133, 105, .18)); }
+#madar-app .radar-representative-list { display: grid; max-height: min(60vh, 510px); gap: 5px; overflow: auto; padding: 0 8px 8px; }
+#madar-app .radar-representative-row { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 9px 8px; border: 1px solid transparent; border-radius: var(--madar-radius-sm, 8px); color: var(--madar-text); background: var(--madar-surface-alt); cursor: pointer; text-align: right; }
+#madar-app .radar-representative-row:hover { background: var(--madar-hover); }
+#madar-app .radar-representative-row.selected { border-color: var(--madar-accent); background: var(--madar-selected); }
+#madar-app .radar-representative-row:focus-visible { outline: 3px solid var(--madar-focus-ring, rgba(22, 133, 105, .28)); outline-offset: 1px; }
+#madar-app .radar-representative-row > i { width: 9px; height: 9px; flex: 0 0 auto; border: 2px solid var(--madar-surface); border-radius: 50%; background: var(--rep-status); box-shadow: 0 0 0 1px var(--rep-status); }
+#madar-app .radar-representative-copy { display: grid; min-width: 0; flex: 1; gap: 3px; }
+#madar-app .radar-representative-copy strong { overflow: hidden; color: var(--madar-ink); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+#madar-app .radar-representative-copy small { overflow: hidden; color: var(--madar-muted); font-size: 10px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+#madar-app .radar-representative-row > b { color: var(--madar-accent-strong); font-size: 10px; white-space: nowrap; }
+#madar-app .radar-list-empty, #madar-app .radar-analysis-empty { padding: 14px; color: var(--madar-muted); font-size: 11px; }
+#madar-app .radar-map-column { min-width: 0; }
+#madar-app .radar-interactive-map-wrapper { height: min(66vh, 620px); min-height: 420px; margin: 0; border-color: var(--madar-border); background: var(--madar-surface-alt); }
+#madar-app .radar-leaflet-container { background: var(--madar-surface-alt); }
+#madar-app .radar-map-floating-bar { pointer-events: none; }
+#madar-app .radar-tile-status { max-width: min(72%, 420px); padding: 7px 10px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm, 8px); color: var(--madar-text); background: var(--madar-surface); box-shadow: 0 2px 9px rgba(15, 23, 42, .16); font-size: 10px; font-weight: 850; pointer-events: auto; }
+#madar-app .radar-tile-status.fallback { border-color: var(--madar-warning, #d3931b); }
+#madar-app .radar-tile-status.failed { border-color: var(--madar-danger, #b54747); color: var(--madar-danger, #b54747); }
+#madar-app .radar-direction-icon { border: 0; background: transparent; }
+#madar-app .radar-direction-icon span { display: grid; width: 20px; height: 20px; place-items: center; color: #075985; filter: drop-shadow(0 1px 1px #fff); font-size: 19px; font-weight: 900; }
+#madar-app .radar-analysis { margin-top: 11px; padding: 0 12px 12px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-md, 10px); color: var(--madar-text); background: var(--madar-surface); }
+#madar-app .radar-analysis > summary { padding: 12px 2px; color: var(--madar-ink); cursor: pointer; font-size: 12px; font-weight: 900; }
+#madar-app .radar-analysis > summary:focus-visible, #madar-app .radar-timeline-events button:focus-visible { outline: 3px solid var(--madar-focus-ring, rgba(22, 133, 105, .28)); outline-offset: 2px; }
+#madar-app .radar-analysis-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+#madar-app .radar-analysis-metrics article { display: grid; min-width: 0; gap: 4px; padding: 9px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm, 8px); background: var(--madar-surface-alt); }
+#madar-app .radar-analysis-metrics article span { color: var(--madar-muted); font-size: 10px; }
+#madar-app .radar-analysis-metrics article strong { overflow-wrap: anywhere; color: var(--madar-ink); font-size: 12px; }
+#madar-app .radar-gap-note { margin-top: 8px; padding: 8px 10px; border-inline-start: 3px solid var(--madar-warning, #d3931b); border-radius: var(--madar-radius-sm, 8px); color: var(--madar-text); background: var(--madar-warning-pale, #fff8e6); font-size: 10px; }
+#madar-app .radar-period-days { display: grid; gap: 7px; margin-top: 9px; }
+#madar-app .radar-period-day { padding: 9px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm, 8px); background: var(--madar-surface); }
+#madar-app .radar-period-day.no-data { background: var(--madar-surface-alt); }
+#madar-app .radar-period-day > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--madar-text); font-size: 10px; }
+#madar-app .radar-period-day > header strong { color: var(--madar-ink); }
+#madar-app .radar-period-day > small { display: block; margin-top: 7px; color: var(--madar-muted); font-size: 10px; }
+#madar-app .radar-timeline-events { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+#madar-app .radar-timeline-events button { min-height: 30px; padding: 4px 8px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-full, 999px); color: var(--madar-accent-strong); background: var(--madar-accent-pale); cursor: pointer; font: inherit; font-size: 10px; }
+#madar-app .radar-timeline-events button:hover { border-color: var(--madar-accent); }
+
+@media (max-width: 900px) {
+  #madar-app .radar-dashboard { grid-template-columns: 1fr; }
+  #madar-app .radar-map-column { order: 1; }
+  #madar-app .radar-representative-panel { order: 2; }
+  #madar-app .radar-representative-list { max-height: 260px; }
+}
+@media (max-width: 600px) {
+  #madar-app .radar-dashboard { padding-inline: 9px; }
+  #madar-app .radar-route-controls { align-items: stretch; flex-direction: column; padding-inline: 10px; }
+  #madar-app .radar-route-controls select, #madar-app .radar-route-controls input { width: 100%; }
+  #madar-app .radar-route-controls > span { margin: 0; padding: 0; }
+  #madar-app .radar-option-toggle { justify-content: flex-start; }
+  #madar-app .radar-interactive-map-wrapper { height: 55vh; min-height: 340px; }
+  #madar-app .radar-analysis-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #madar-app .radar-tile-status { max-width: 62%; font-size: 9px; }
+  #madar-app .radar-map-actions-group .radar-map-tool-btn { min-height: 30px; padding-inline: 6px; font-size: 9px; }
+}
+
+#madar-app[data-theme="dark"] .radar-representative-panel,
+#madar-app[data-theme="dark"] .radar-analysis,
+#madar-app[data-theme="dark"] .radar-period-day {
+  border-color: var(--madar-border);
+  color: var(--madar-text);
+  background: var(--madar-surface);
+}
+#madar-app[data-theme="dark"] .radar-representative-row,
+#madar-app[data-theme="dark"] .radar-period-day.no-data,
+#madar-app[data-theme="dark"] .radar-analysis-metrics article { background: var(--madar-surface-alt); }
+#madar-app[data-theme="dark"] .radar-list-heading,
+#madar-app[data-theme="dark"] .radar-representative-copy strong,
+#madar-app[data-theme="dark"] .radar-analysis > summary,
+#madar-app[data-theme="dark"] .radar-analysis-metrics article strong,
+#madar-app[data-theme="dark"] .radar-period-day > header strong { color: var(--madar-text-bright, #fff); }
+#madar-app[data-theme="dark"] .radar-representative-search input { border-color: var(--madar-border); color: var(--madar-text); background: var(--madar-surface-alt); }
+#madar-app[data-theme="dark"] .radar-analysis-metrics article,
+#madar-app[data-theme="dark"] .radar-period-day { border-color: var(--madar-border); }
+#madar-app[data-theme="dark"] .radar-tile-status { border-color: var(--madar-border); color: var(--madar-text); background: var(--madar-surface); }
+#madar-app[data-theme="dark"] .qa-pending-badge {
+  border-color: var(--madar-warning);
+  color: var(--madar-warning);
+  background: var(--madar-warning-pale);
+}
+#madar-app[data-theme="dark"] .qa-photo-missing small { color: var(--madar-muted); }
+#madar-app[data-theme="dark"] .qa-review-note small { color: var(--madar-gold); }
+#madar-app[data-theme="dark"] .qa-photo-pair button:focus-visible,
+#madar-app[data-theme="dark"] .qa-actions button:focus-visible,
+#madar-app[data-theme="dark"] .location-review-actions button:focus-visible {
+  outline: 3px solid var(--madar-focus-ring);
+  outline-offset: 2px;
 }
 
 

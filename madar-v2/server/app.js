@@ -110,6 +110,11 @@ const apkDownloadLimiter = rateLimit({
 });
 
 let lastDiskAlertAt = 0;
+app.use('/api', (req, res, next) => {
+  res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+  next();
+});
+
 app.get('/api/health', async (req, res) => {
   const storage = await getStorageHealth({
     storagePath: storageMountPath ?? storageRoot,

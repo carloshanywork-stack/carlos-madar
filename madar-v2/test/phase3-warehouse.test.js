@@ -138,6 +138,7 @@ test('Phase 3 warehouse lifecycle preserves Phase 1/2 domains and reconciles phy
   assert.equal(reusableOffcut.status, 'available');
   assert.equal(reusableOffcut.dimensions, '80×40 cm');
   assert.equal(reusableOffcut.origin_workshop_order_id, firstWorkshopOrder.id);
+  assert.equal(reusableOffcut.valuation_status, 'review_required');
 
   const secondWorkshopOrder = await createWorkshopOrder(clientId, 'Second acrylic display stand');
   const excessiveOffcutIssue = await request('/api/warehouse/issue', jsonOptions('POST', {
@@ -155,15 +156,16 @@ test('Phase 3 warehouse lifecycle preserves Phase 1/2 domains and reconciles phy
     offcutId: reusableOffcut.id,
     quantity: 1,
   }));
-  assert.equal(secondaryIssue.response.status, 201);
-  assert.equal(secondaryIssue.body.movement.warehouse, 'secondary');
-  assert.equal(secondaryIssue.body.movement.offcut_id, reusableOffcut.id);
-  assert.equal(secondaryIssue.body.offcut.status, 'consumed');
+  assert.equal(secondaryIssue.response.status, 409);
+  assert.equal(secondaryIssue.body.code, 'OFFCUT_REVIEW_REQUIRED');
+  assert.equal((await request('/api/warehouse/offcuts?status=available')).body
+    .find((offcut) => offcut.id === reusableOffcut.id).quantity, 1);
   const invalidScrapSale = await request('/api/warehouse/offcuts/scrap-sales', jsonOptions('POST', {
     offcutIds: [reusableOffcut.id],
     totalSaleAmountCents: 1000,
   }));
   assert.equal(invalidScrapSale.response.status, 409);
+  assert.equal(invalidScrapSale.body.code, 'REUSABLE_OFFCUT_CANNOT_BE_SOLD_AS_SCRAP');
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM treasury_entries').get().count, 0);
 
   const operationsUser = await request('/api/users', jsonOptions('POST', {
@@ -194,9 +196,12 @@ test('Phase 3 warehouse lifecycle preserves Phase 1/2 domains and reconciles phy
     dimensions: 'small mixed pieces',
     quantity: 1,
     unit: 'kg',
+    isScrap: true,
     notes: 'Manual scrap sale test',
   }));
   assert.equal(scrapOffcut.response.status, 201);
+  assert.equal(scrapOffcut.body.is_scrap, 1);
+  assert.equal(scrapOffcut.body.status, 'available');
   const excessiveScrapSale = await request('/api/warehouse/offcuts/scrap-sales', jsonOptions('POST', {
     offcutIds: [scrapOffcut.body.id],
     totalSaleAmountCents: 5_000_001,
@@ -268,7 +273,7 @@ test('Phase 3 warehouse lifecycle preserves Phase 1/2 domains and reconciles phy
   assert.equal(countStart.body.lines.main[0].material_id, material.id);
   assert.deepEqual(
     countStart.body.lines.offcuts.map((line) => line.offcut_id).sort((a, b) => a - b),
-    [countableOffcut.body.id, foundOffcut.body.id].sort((a, b) => a - b),
+    [reusableOffcut.id, countableOffcut.body.id, foundOffcut.body.id].sort((a, b) => a - b),
   );
 
   const fractionalMainWithoutChoice = await request('/api/warehouse/issue', jsonOptions('POST', {
@@ -310,6 +315,7 @@ test('Phase 3 warehouse lifecycle preserves Phase 1/2 domains and reconciles phy
     jsonOptions('POST', {
       main: [{ materialId: material.id, countedQuantity: 8.5 }],
       offcuts: [
+        { offcutId: reusableOffcut.id, countedQuantity: 1 },
         { offcutId: countableOffcut.body.id, countedQuantity: 0 },
         { offcutId: foundOffcut.body.id, countedQuantity: 2 },
       ],
@@ -322,6 +328,7 @@ test('Phase 3 warehouse lifecycle preserves Phase 1/2 domains and reconciles phy
     jsonOptions('POST', {
       main: [{ materialId: material.id, countedQuantity: 8 }],
       offcuts: [
+        { offcutId: reusableOffcut.id, countedQuantity: 1 },
         { offcutId: countableOffcut.body.id, countedQuantity: 0 },
         { offcutId: foundOffcut.body.id, countedQuantity: 2 },
       ],
@@ -337,7 +344,7 @@ test('Phase 3 warehouse lifecycle preserves Phase 1/2 domains and reconciles phy
   assert.equal(reconciliation.body.session.lines.main[0].variance_quantity, 0);
   assert.deepEqual(
     reconciliation.body.variances.map((variance) => variance.movement_id !== null),
-    [false, true, true],
+    [false, false, true, true],
   );
   const countMovements = db.prepare(`
     SELECT kind, quantity, warehouse FROM inventory_movements
@@ -361,6 +368,7 @@ test('Phase 3 warehouse lifecycle preserves Phase 1/2 domains and reconciles phy
     jsonOptions('POST', {
       main: [{ materialId: material.id, countedQuantity: 8 }],
       offcuts: [
+        { offcutId: reusableOffcut.id, countedQuantity: 1 },
         { offcutId: countableOffcut.body.id, countedQuantity: 0 },
         { offcutId: foundOffcut.body.id, countedQuantity: 2 },
       ],

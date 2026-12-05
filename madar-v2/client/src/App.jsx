@@ -68,7 +68,7 @@ function BusinessRoutes({ user }) {
   return (
     <Suspense fallback={<LoadingState label="جارٍ تحميل الصفحة" />}>
       <Routes>
-        <Route path="/" element={<DashboardPage />} />
+        <Route path="/" element={<DashboardPage canViewFinance={canViewFinance} />} />
         <Route path="/clients" element={<ClientsPage canViewFinancialDetails={canViewFinance} />} />
         <Route path="/maintenance" element={<MaintenancePage isAdmin={user?.role === 'admin'} />} />
         <Route path="/maintenance/:id" element={<MaintenanceOrderDetail />} />

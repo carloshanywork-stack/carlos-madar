@@ -171,6 +171,7 @@ function compatibilityOf(entry, dimensions) {
     text(entry.family),
     text(entry.materialType),
     thicknessOf(entry, dimensions),
+    text(entry.color),
     text(entry.finish),
     text(entry.faceOrientation, 'none'),
   ].join('\u001f');
@@ -201,10 +202,11 @@ function catalogMaterials(catalogSnapshot) {
   return byCode;
 }
 
-function sourcePrice(entry, catalogEntry) {
-  const candidates = [
-    entry.unitValueCents, entry.weightedAverageCostCents, entry.bookValueCents,
-    entry.unitCostCents, entry.priceCents,
+function sourcePrice(entry, catalogEntry, kind) {
+  const sourceValues = [entry.unitValueCents, entry.weightedAverageCostCents, entry.bookValueCents,
+    entry.unitCostCents, entry.priceCents];
+  const candidates = kind === 'remnant' ? sourceValues : [
+    ...sourceValues,
     catalogEntry?.weightedAverageCostCents, catalogEntry?.unitValueCents,
     catalogEntry?.unitCostCents, catalogEntry?.priceCents,
   ];
@@ -256,8 +258,9 @@ function normalizeSources(stockSnapshot, catalogByCode) {
         entry.availableQuantity ?? entry.quantity ?? entry.stock ?? catalogEntry?.stock ?? 0,
         `${code} availableQuantity`,
       ),
-      unitValueCents: sourcePrice(entry, catalogEntry),
-      priceReason: optionalText(entry.priceReason ?? catalogEntry?.priceReason, 'priceReason', { maxLength: 500 }),
+      unitValueCents: sourcePrice(entry, catalogEntry, kind),
+      priceReason: optionalText(kind === 'remnant' ? entry.priceReason : entry.priceReason ?? catalogEntry?.priceReason,
+        'priceReason', { maxLength: 500 }),
     };
   });
 }
@@ -276,7 +279,8 @@ function normalizeParts(itemLines, batchSize, catalogByCode, cutting) {
       ref.dimensions ?? ref.structuredDimensions ?? ref,
       `itemLines[${linePosition}] dimensions`,
     );
-    const compatibility = compatibilityOf(ref.catalogCompatibility ?? catalogEntry ?? ref, dimensions);
+    const partCompatibility = { ...(catalogEntry ?? {}), ...ref };
+    const compatibility = compatibilityOf(ref.catalogCompatibility ?? partCompatibility, dimensions);
     const unitPriceCents = [raw.unitPriceCents, ref.supplierPriceCents].find((v) => v !== undefined && v !== null);
     const expanded = quantity * batchSize;
     if (!Number.isSafeInteger(expanded)) throw new HttpError(400, 'Expanded part quantity exceeds the safe integer range.');
@@ -291,7 +295,8 @@ function normalizeParts(itemLines, batchSize, catalogByCode, cutting) {
         compatibility,
         family: text(ref.family ?? catalogEntry?.family),
         materialType: text(ref.materialType ?? catalogEntry?.materialType),
-        thicknessMicrons: thicknessOf(ref.catalogCompatibility ?? catalogEntry ?? ref, dimensions),
+        thicknessMicrons: thicknessOf(ref.catalogCompatibility ?? partCompatibility, dimensions),
+        color: text(ref.color ?? catalogEntry?.color),
         finish: text(ref.finish ?? catalogEntry?.finish),
         faceOrientation: text(ref.faceOrientation ?? catalogEntry?.faceOrientation, 'none'),
         unitPriceCents: unitPriceCents === undefined ? null : nonNegativeInteger(unitPriceCents, `${code} unit price`),
@@ -490,7 +495,8 @@ function chooseNewSource(available, part, cutting, blockers) {
       || compareText(a.source.code, b.source.code)
       || compareNumber(a.source.index, b.source.index));
   for (const option of options) {
-    if (option.source.unitValueCents === null) {
+    if (option.source.unitValueCents === null
+      || (option.source.unitValueCents === 0 && !option.source.priceReason)) {
       blockers.set(`MISSING_SOURCE_PRICE|${option.source.code}`, {
         code: 'MISSING_SOURCE_PRICE',
         detail: option.source.code,
