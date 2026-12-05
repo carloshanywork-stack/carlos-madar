@@ -269,8 +269,15 @@ test('Phase 3 warehouse lifecycle preserves Phase 1/2 domains and reconciles phy
   }));
   assert.equal(countStart.response.status, 201);
   assert.equal(countStart.body.status, 'open');
-  assert.equal(countStart.body.lines.main.length, 1);
-  assert.equal(countStart.body.lines.main[0].material_id, material.id);
+  assert.equal(
+    countStart.body.lines.main.length,
+    db.prepare('SELECT COUNT(*) AS count FROM materials WHERE active = 1 AND deleted_at IS NULL').get().count,
+  );
+  assert.ok(countStart.body.lines.main.some((line) => line.material_id === material.id));
+  const mainCounts = countStart.body.lines.main.map((line) => ({
+    materialId: line.material_id,
+    countedQuantity: line.material_id === material.id ? 8 : line.snapshot_quantity,
+  }));
   assert.deepEqual(
     countStart.body.lines.offcuts.map((line) => line.offcut_id).sort((a, b) => a - b),
     [reusableOffcut.id, countableOffcut.body.id, foundOffcut.body.id].sort((a, b) => a - b),
@@ -313,7 +320,10 @@ test('Phase 3 warehouse lifecycle preserves Phase 1/2 domains and reconciles phy
   const fractionalMainCount = await request(
     `/api/warehouse/stock-counts/${countStart.body.id}/reconcile`,
     jsonOptions('POST', {
-      main: [{ materialId: material.id, countedQuantity: 8.5 }],
+      main: mainCounts.map((line) => ({
+        ...line,
+        countedQuantity: line.materialId === material.id ? 8.5 : line.countedQuantity,
+      })),
       offcuts: [
         { offcutId: reusableOffcut.id, countedQuantity: 1 },
         { offcutId: countableOffcut.body.id, countedQuantity: 0 },
@@ -326,7 +336,7 @@ test('Phase 3 warehouse lifecycle preserves Phase 1/2 domains and reconciles phy
   const reconciliation = await request(
     `/api/warehouse/stock-counts/${countStart.body.id}/reconcile`,
     jsonOptions('POST', {
-      main: [{ materialId: material.id, countedQuantity: 8 }],
+      main: mainCounts,
       offcuts: [
         { offcutId: reusableOffcut.id, countedQuantity: 1 },
         { offcutId: countableOffcut.body.id, countedQuantity: 0 },
@@ -339,13 +349,11 @@ test('Phase 3 warehouse lifecycle preserves Phase 1/2 domains and reconciles phy
   assert.equal(reconciliation.body.session.status, 'reconciled');
   assert.equal(reconciliation.body.session.closed_by !== null, true);
   assert.equal((await request('/api/warehouse/materials')).body.find((row) => row.id === material.id).stock, 8);
-  assert.equal(reconciliation.body.session.lines.main[0].snapshot_quantity, 9);
-  assert.equal(reconciliation.body.session.lines.main[0].system_quantity_at_reconcile, 8);
-  assert.equal(reconciliation.body.session.lines.main[0].variance_quantity, 0);
-  assert.deepEqual(
-    reconciliation.body.variances.map((variance) => variance.movement_id !== null),
-    [false, false, true, true],
-  );
+  const reconciledMaterialLine = reconciliation.body.session.lines.main.find((line) => line.material_id === material.id);
+  assert.equal(reconciledMaterialLine.snapshot_quantity, 9);
+  assert.equal(reconciledMaterialLine.system_quantity_at_reconcile, 8);
+  assert.equal(reconciledMaterialLine.variance_quantity, 0);
+  assert.equal(reconciliation.body.variances.filter((variance) => variance.movement_id !== null).length, 2);
   const countMovements = db.prepare(`
     SELECT kind, quantity, warehouse FROM inventory_movements
     WHERE source_type = 'stock_count' AND source_id = ? ORDER BY id

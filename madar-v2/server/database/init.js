@@ -3005,8 +3005,8 @@ export function migrateMaterialReferencePrices(database) {
       INSERT OR IGNORE INTO materials (
         code, name, specification, unit, stock, min_stock, unit_cost_cents,
         weighted_average_cost_cents, replacement_cost_cents, family, type, color,
-        width_mm, height_mm, thickness_mm, thickness_microns, face_orientation
-      ) VALUES (?, ?, ?, 'لوح', 0, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, 'none')
+        width_mm, height_mm, thickness_mm, thickness_microns
+      ) VALUES (?, ?, ?, 'لوح', 0, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?)
     `);
     const findMaterial = database.prepare(`
       SELECT id, name, specification, width_mm, height_mm, thickness_microns
@@ -3345,9 +3345,6 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateCostValuationAndOverheadRates(database);
     migrateMaterialsCatalogFields(database);
     migrateWarehouseSchemaFreeze(database);
-    // The reference-price seed inserts materials with face_orientation, so
-    // install that column before the catalog migration seeds the rows.
-    migrateWorkshopJobTemplates(database);
     migrateMaterialReferencePrices(database);
     migrateQuotationCutSnapshots(database);
     migrateWorkshopCostCloseoutMetrics(database);
@@ -3360,6 +3357,7 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateWorkshopExecutionEvidence(database);
     migrateWorkshopMaterialIssueOperations(database);
     migrateWorkshopOffcutEngineering(database);
+    migrateWorkshopJobTemplates(database);
     migratePayrollAdvanceSettlement(database);
     migrateRepCustodyOperations(database);
     migrateMaintenanceCardArchiving(database);
