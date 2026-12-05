@@ -10,6 +10,7 @@ import { schemaPath } from '../config/paths.js';
 import { db } from './connection.js';
 import { syncEmployeeForUser } from '../modules/employees/user-sync.js';
 import { backfillNotificationsFromEvents } from '../modules/notifications/service.js';
+import { materialReferencePriceSeed } from '../modules/warehouse/reference-price-seed.js';
 
 const defaultSettings = [
   ['app_name', 'MADAR V2'],
@@ -2972,6 +2973,95 @@ export function migrateMaterialsCatalogFields(database) {
   })();
 }
 
+export const materialReferencePricesMigration = '20261205-material-reference-grade-prices';
+
+export function migrateMaterialReferencePrices(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(materialReferencePricesMigration)) return;
+  database.transaction(() => {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS material_reference_prices (
+        id INTEGER PRIMARY KEY,
+        material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
+        list_key TEXT NOT NULL CHECK (list_key IN ('consumer', 'economic', 'glass_alternative')),
+        grade_1_price_cents INTEGER CHECK (grade_1_price_cents IS NULL OR grade_1_price_cents >= 0),
+        grade_2_price_cents INTEGER CHECK (grade_2_price_cents IS NULL OR grade_2_price_cents >= 0),
+        grade_3_price_cents INTEGER CHECK (grade_3_price_cents IS NULL OR grade_3_price_cents >= 0),
+        currency TEXT NOT NULL DEFAULT 'EGP' CHECK (currency = 'EGP'),
+        price_unit TEXT NOT NULL DEFAULT 'لوح كامل',
+        effective_date TEXT NOT NULL,
+        sheet_weight_grams INTEGER CHECK (sheet_weight_grams IS NULL OR sheet_weight_grams > 0),
+        source_document TEXT,
+        source_sha256 TEXT,
+        source_page INTEGER CHECK (source_page IS NULL OR source_page > 0),
+        tax_included INTEGER CHECK (tax_included IS NULL OR tax_included IN (0, 1)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (material_id, list_key, effective_date)
+      );
+      CREATE INDEX IF NOT EXISTS idx_material_reference_prices_material_date
+        ON material_reference_prices(material_id, effective_date DESC);
+    `);
+
+    const insertMaterial = database.prepare(`
+      INSERT OR IGNORE INTO materials (
+        code, name, specification, unit, stock, min_stock, unit_cost_cents,
+        weighted_average_cost_cents, replacement_cost_cents, family, type, color,
+        width_mm, height_mm, thickness_mm, thickness_microns, face_orientation
+      ) VALUES (?, ?, ?, 'لوح', 0, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, 'none')
+    `);
+    const findMaterial = database.prepare(`
+      SELECT id, name, specification, width_mm, height_mm, thickness_microns
+      FROM materials WHERE code = ?
+    `);
+    const insertPrice = database.prepare(`
+      INSERT OR IGNORE INTO material_reference_prices (
+        material_id, list_key, grade_1_price_cents, grade_2_price_cents, grade_3_price_cents,
+        effective_date, price_unit, sheet_weight_grams, source_document, source_sha256,
+        source_page, tax_included
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    for (const item of materialReferencePriceSeed) {
+      const existingMaterial = findMaterial.get(item.code);
+      if (existingMaterial && (
+        existingMaterial.name !== item.name
+        || existingMaterial.specification !== item.specification
+        || existingMaterial.width_mm !== item.widthMm
+        || existingMaterial.height_mm !== item.heightMm
+        || existingMaterial.thickness_microns !== item.thicknessMicrons
+      )) {
+        throw new Error(`Material seed code ${item.code} is already assigned to a different material.`);
+      }
+      insertMaterial.run(
+        item.code,
+        item.name,
+        item.specification,
+        item.family,
+        item.type,
+        item.color,
+        item.widthMm,
+        item.heightMm,
+        Math.round(item.thicknessMicrons / 1000),
+        item.thicknessMicrons,
+      );
+      const material = findMaterial.get(item.code);
+      if (!material) throw new Error(`Material seed ${item.code} was not created.`);
+      insertPrice.run(
+        material.id,
+        item.listKey,
+        ...item.gradesCents,
+        item.effectiveDate,
+        item.priceUnit,
+        item.weightGrams,
+        item.sourceDocument,
+        item.sourceSha256,
+        item.sourcePage,
+        item.taxIncluded,
+      );
+    }
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(materialReferencePricesMigration);
+  })();
+}
+
 export const warehouseSchemaFreezeMigration = '20261202-warehouse-schema-freeze';
 
 /**
@@ -3255,6 +3345,7 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateCostValuationAndOverheadRates(database);
     migrateMaterialsCatalogFields(database);
     migrateWarehouseSchemaFreeze(database);
+    migrateMaterialReferencePrices(database);
     migrateQuotationCutSnapshots(database);
     migrateWorkshopCostCloseoutMetrics(database);
     migrateQuotationIssueDocuments(database);

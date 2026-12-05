@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requestActorId } from '../actor.js';
-import { requireFinanceOrAdmin, requireWarehouseMutationAccess } from '../auth/authorization.js';
+import { isFinanceOrAdmin, requireFinanceOrAdmin, requireWarehouseMutationAccess } from '../auth/authorization.js';
 import { financeAware as roleAware } from '../visibility.js';
 import {
   createMaterial,
@@ -23,6 +23,24 @@ import { reconcileStockCount, startStockCount } from './stock-count.service.js';
 import { buildWarehouseWorkbook } from './export.js';
 
 const router = Router();
+
+function requireMaterialReferencePriceAccess(req, res, next) {
+  const referencePriceFields = [
+    'referencePriceListKey', 'referencePriceEffectiveDate', 'referencePriceUnit',
+    'referenceGrade1PriceCents', 'referenceGrade2PriceCents', 'referenceGrade3PriceCents',
+  ];
+  const includesReferencePrices = referencePriceFields.some((key) =>
+    Object.prototype.hasOwnProperty.call(req.body ?? {}, key));
+  if (!includesReferencePrices) {
+    next();
+    return;
+  }
+  if (isFinanceOrAdmin(req)) {
+    next();
+    return;
+  }
+  res.status(403).json({ error: 'صلاحية الإدارة المالية أو مدير النظام مطلوبة لإدارة الأسعار المرجعية.' });
+}
 
 router.get('/export.xlsx', requireFinanceOrAdmin, (req, res) => {
   const buffer = buildWarehouseWorkbook();
@@ -47,7 +65,7 @@ router.get('/materials/low-stock', (req, res) => {
   res.json(roleAware(getLowStockMaterials(), req));
 });
 
-router.post('/materials', requireWarehouseMutationAccess, (req, res) => {
+router.post('/materials', requireWarehouseMutationAccess, requireMaterialReferencePriceAccess, (req, res) => {
   res.status(201).json(roleAware(createMaterial(req.body, requestActorId(req)), req));
 });
 

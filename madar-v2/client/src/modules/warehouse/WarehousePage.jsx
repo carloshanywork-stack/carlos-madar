@@ -23,6 +23,12 @@ const inventoryTabs = [
   { value: 'movements', label: 'حركة المخزون' },
 ];
 
+const referencePriceLists = {
+  consumer: 'المستهلك',
+  economic: 'اقتصادي',
+  glass_alternative: 'بدائل الزجاج',
+};
+
 export default function WarehousePage({ canMutate = false, canViewFinancialDetails = false }) {
   const [tab, setTab] = useState('materials');
   const { data: materials, loading: materialsLoading, error: materialsError, reload: reloadMaterials } = useApi('/api/warehouse/materials');
@@ -59,13 +65,29 @@ export default function WarehousePage({ canMutate = false, canViewFinancialDetai
       const widthMm = form.get('widthMm') ? Number(form.get('widthMm')) : null;
       const heightMm = form.get('heightMm') ? Number(form.get('heightMm')) : null;
       const thicknessMm = form.get('thicknessMm') ? Number(form.get('thicknessMm')) : null;
+      const referencePriceListKey = form.get('referencePriceListKey') || null;
+      const referencePrices = ['1', '2', '3'].map((grade) => {
+        const value = form.get(`referenceGrade${grade}`);
+        return value ? egpToCents(value, { allowZero: true }) : null;
+      });
       if ((widthMm === null) !== (heightMm === null)) throw new Error('أدخل العرض والطول الموثقين معًا، أو اتركهما فارغين.');
+      if (referencePrices.some((price) => price !== null) && !referencePriceListKey) {
+        throw new Error('اختر قائمة الأسعار المرجعية قبل إدخال أسعار الدرجات.');
+      }
       await api.post('/api/warehouse/materials', {
         code: form.get('code'), name: form.get('name'), specification: form.get('specification') || undefined,
         unit: form.get('unit'), minStock: Number(form.get('minStock') || 0), unitCostCents,
         initialStock: Number(form.get('initialStock') || 0),
         family: form.get('family') || undefined, sku: form.get('sku') || undefined,
         type: form.get('type') || undefined, faceOrientation: form.get('faceOrientation') || 'none',
+        ...(referencePriceListKey ? {
+          referencePriceListKey,
+          referencePriceEffectiveDate: form.get('referencePriceEffectiveDate') || undefined,
+          referenceGrade1PriceCents: referencePrices[0],
+          referenceGrade2PriceCents: referencePrices[1],
+          referenceGrade3PriceCents: referencePrices[2],
+          referencePriceUnit: form.get('referencePriceUnit') || 'لوح كامل',
+        } : {}),
         ...(widthMm && heightMm ? { dimensionUnit: 'mm', dimensions: { widthMm, heightMm, ...(thicknessMm ? { thicknessMm } : {}) } } : {}),
       });
       setModal('');
@@ -201,7 +223,7 @@ export default function WarehousePage({ canMutate = false, canViewFinancialDetai
       {currentError && <div className="madar-section"><Alert tone="error">{currentError}</Alert></div>}
       <section className="madar-panel madar-section">
         {currentLoading ? <LoadingState label="جارٍ تحميل سجل المخزون" /> : tab === 'materials' ? (
-          filteredMaterials.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>كود المادة</th><th>المادة والمواصفة</th><th>المقاس الموثق</th><th>اتجاه الخامة</th><th>الرصيد</th><th>حد الطلب</th>{canViewFinancialDetails && <th>تكلفة الوحدة</th>}<th>الحالة</th></tr></thead><tbody>{filteredMaterials.map((item) => <tr key={item.id}><td className="madar-code">{item.code}</td><td><div className="madar-table-primary">{item.name}</div><small className="madar-table-muted">{item.specification || '—'}</small></td><td>{item.dimensions?.widthMm && item.dimensions?.heightMm ? `${item.dimensions.widthMm}×${item.dimensions.heightMm} مم` : 'المقاس غير مسجل'}</td><td>{canMutate ? <select aria-label={`اتجاه خامة ${item.code}`} value={item.face_orientation || 'none'} disabled={saving} onChange={(event) => void updateMaterialOrientation(item.id, event.target.value)}><option value="none">يمكن تدويرها</option><option value="fixed">اتجاه ثابت</option></select> : item.face_orientation === 'fixed' ? 'اتجاه ثابت' : 'غير محدد'}</td><td><strong>{item.stock}</strong> {item.unit}</td><td>{item.min_stock} {item.unit}</td>{canViewFinancialDetails && <td className="madar-money">{formatMoney(item.unit_cost_cents)}</td>}<td>{item.is_low_stock ? <Badge tone="warning">مخزون منخفض</Badge> : <Badge tone="success">متاح</Badge>}</td></tr>)}</tbody></table></div> : <EmptyState icon="boxes" title="لا توجد مواد مسجلة" description="أنشئ بطاقة مادة ثم استخدم فاتورة مشتريات لزيادة الرصيد." action={canMutate && <Button icon="plus" onClick={() => setModal('material')}>إضافة مادة</Button>} />
+          filteredMaterials.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>كود المادة</th><th>المادة والمواصفة</th><th>المقاس الموثق</th><th>اتجاه الخامة</th><th>الرصيد</th><th>حد الطلب</th>{canViewFinancialDetails && <><th>أسعار مرجعية حسب الدرجة</th><th>تكلفة الوحدة الفعلية</th></>}<th>الحالة</th></tr></thead><tbody>{filteredMaterials.map((item) => <tr key={item.id}><td className="madar-code">{item.code}</td><td><div className="madar-table-primary">{item.name}</div><small className="madar-table-muted">{item.specification || '—'}</small></td><td>{item.dimensions?.widthMm && item.dimensions?.heightMm ? `${item.dimensions.widthMm}×${item.dimensions.heightMm} مم` : 'المقاس غير مسجل'}</td><td>{canMutate ? <select aria-label={`اتجاه خامة ${item.code}`} value={item.face_orientation || 'none'} disabled={saving} onChange={(event) => void updateMaterialOrientation(item.id, event.target.value)}><option value="none">يمكن تدويرها</option><option value="fixed">اتجاه ثابت</option></select> : item.face_orientation === 'fixed' ? 'اتجاه ثابت' : 'غير محدد'}</td><td><strong>{item.stock}</strong> {item.unit}</td><td>{item.min_stock} {item.unit}</td>{canViewFinancialDetails && <><td>{item.reference_prices?.length ? item.reference_prices.map((reference) => <div key={`${reference.list_key}-${reference.effective_date}`}><small>{referencePriceLists[reference.list_key] || reference.list_key} · {reference.effective_date}</small><div className="madar-money">أولى {reference.grade_1_price_cents == null ? '—' : formatMoney(reference.grade_1_price_cents)} · ثانية {reference.grade_2_price_cents == null ? '—' : formatMoney(reference.grade_2_price_cents)} · ثالثة {reference.grade_3_price_cents == null ? '—' : formatMoney(reference.grade_3_price_cents)}</div></div>) : '—'}</td><td className="madar-money">{formatMoney(item.unit_cost_cents)}</td></>}<td>{item.is_low_stock ? <Badge tone="warning">مخزون منخفض</Badge> : <Badge tone="success">متاح</Badge>}</td></tr>)}</tbody></table></div> : <EmptyState icon="boxes" title="لا توجد مواد مسجلة" description="أنشئ بطاقة مادة ثم استخدم فاتورة مشتريات لزيادة الرصيد." action={canMutate && <Button icon="plus" onClick={() => setModal('material')}>إضافة مادة</Button>} />
         ) : tab === 'offcuts' ? (
           filteredOffcuts.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>الباقي</th><th>الأبعاد</th><th>الكمية</th><th>المادة المرتبطة</th><th>مصدره</th><th>تاريخ التسجيل</th></tr></thead><tbody>{filteredOffcuts.map((item) => <tr key={item.id}><td><div className="madar-table-primary">{item.name}</div><small className="madar-code">#{item.id}</small></td><td>{item.dimensions}</td><td>{item.quantity} {item.unit}</td><td>{item.material_code || 'غير مصنف'}</td><td>{item.origin_workshop_order_code ? <Link className="madar-code madar-table-link" to={`/workshop/${item.origin_workshop_order_id}`}>{item.origin_workshop_order_code}</Link> : 'تسجيل يدوي'}</td><td>{formatDate(item.created_at)}</td></tr>)}</tbody></table></div> : <EmptyState icon="boxes" title="المخزن الثانوي فارغ" description="سجل بواقي الإنتاج القابلة لإعادة الاستخدام من أوامر الورشة أو يدوياً." action={canMutate && <Button icon="plus" onClick={() => setModal('offcut')}>تسجيل باقي</Button>} />
         ) : (
@@ -209,7 +231,7 @@ export default function WarehousePage({ canMutate = false, canViewFinancialDetai
         )}
       </section>
 
-      <Modal open={modal === 'material'} onClose={() => setModal('')} title="إضافة مادة للمخزن الرئيسي" description="الرصيد الابتدائي يسجل حركة شراء افتتاحية في سجل المخزون." wide>
+      <Modal open={modal === 'material'} onClose={() => setModal('')} title="إضافة مادة للمخزن الرئيسي" description="الرصيد الابتدائي صفر افتراضيًا. أسعار الدرجات مرجعية ولا تُسجل كتكلفة شراء." wide>
         <form onSubmit={createMaterial}><div className="madar-form-grid">
           <Input label="كود المادة *" name="code" required maxLength={64} placeholder="ACR-3MM-WHITE" />
           <Input label="اسم المادة *" name="name" required maxLength={200} />
@@ -225,6 +247,14 @@ export default function WarehousePage({ canMutate = false, canViewFinancialDetai
           <Input label="الرصيد الافتتاحي" name="initialStock" type="number" min="0" step="1" defaultValue="0" />
           <Input label="حد إعادة الطلب" name="minStock" type="number" min="0" step="1" defaultValue="0" />
           <Input label="تكلفة الوحدة (جنيه) *" name="unitCost" type="text" inputMode="decimal" required defaultValue="0.00" />
+          {canViewFinancialDetails && <>
+            <Select className="madar-form-full" label="قائمة السعر المرجعي" name="referencePriceListKey" defaultValue=""><option value="">بدون أسعار مرجعية</option><option value="consumer">أسعار المستهلك</option><option value="economic">أسعار اقتصادي</option><option value="glass_alternative">بدائل الزجاج</option></Select>
+            <Input label="تاريخ السعر المرجعي" name="referencePriceEffectiveDate" type="date" defaultValue={new Date().toISOString().slice(0, 10)} />
+            <Input label="الدرجة الأولى (جنيه/لوح)" name="referenceGrade1" type="text" inputMode="decimal" />
+            <Input label="الدرجة الثانية (جنيه/لوح)" name="referenceGrade2" type="text" inputMode="decimal" />
+            <Input label="الدرجة الثالثة (جنيه/لوح)" name="referenceGrade3" type="text" inputMode="decimal" />
+            <p className="madar-form-full madar-table-muted">الأسعار المرجعية منفصلة عن تكلفة الوحدة التي تتحدد من فواتير الشراء.</p>
+          </>}
         </div>{formError && <div className="madar-form-error"><Alert tone="error">{formError}</Alert></div>}<div className="madar-form-actions"><Button variant="secondary" onClick={() => setModal('')}>إلغاء</Button><Button type="submit" disabled={saving}>{saving ? 'جارٍ الحفظ…' : 'حفظ المادة'}</Button></div></form>
       </Modal>
 

@@ -251,14 +251,33 @@ export function listMaterials(database = db) {
   const weightedCol = hasWeighted ? 'COALESCE(weighted_average_cost_cents, unit_cost_cents, 0) AS weighted_average_cost_cents,' : 'unit_cost_cents AS weighted_average_cost_cents,';
   const hasReplacement = tableCols.some((c) => c.name === 'replacement_cost_cents');
   const replacementCol = hasReplacement ? 'COALESCE(replacement_cost_cents, unit_cost_cents, 0) AS replacement_cost_cents,' : 'unit_cost_cents AS replacement_cost_cents,';
-  return database.prepare(`
+  const materials = database.prepare(`
     SELECT id, code, name, specification, unit, stock, ${reservedCol} ${weightedCol} ${replacementCol} min_stock,
       unit_cost_cents, active, created_at,${['family','sku','type','color','finish','thickness_mm','thickness_microns','width_mm','height_mm','barcode','face_orientation'].map((c)=>`\n      ${tableCols.some((col)=>col.name===c) ? c : `NULL AS ${c}`}`).join(',')}
     FROM materials
     WHERE active = 1 AND deleted_at IS NULL
     ORDER BY name COLLATE NOCASE, code COLLATE NOCASE, id
-  `).all().map((material) => ({
+  `).all();
+  const materialIds = new Set(materials.map((material) => material.id));
+  const referencesByMaterial = new Map();
+  if (materialIds.size) {
+    for (const reference of database.prepare(`
+      SELECT material_id, list_key, grade_1_price_cents, grade_2_price_cents,
+        grade_3_price_cents, currency, price_unit, effective_date, sheet_weight_grams,
+        source_document, source_page, tax_included
+      FROM material_reference_prices
+      WHERE material_id IN (SELECT id FROM materials WHERE active = 1 AND deleted_at IS NULL)
+      ORDER BY effective_date DESC, id DESC
+    `).all()) {
+      if (!materialIds.has(reference.material_id)) continue;
+      const items = referencesByMaterial.get(reference.material_id) ?? [];
+      items.push(reference);
+      referencesByMaterial.set(reference.material_id, items);
+    }
+  }
+  return materials.map((material) => ({
     ...material,
+    reference_prices: referencesByMaterial.get(material.id) ?? [],
     is_low_stock: material.stock <= material.min_stock,
     dimensions: materialDimensionsOf(material),
     dimension_review_required: materialDimensionReviewRequired(material),
@@ -374,6 +393,8 @@ export function createMaterial(input, actorId = null, database = db) {
     'isCustomerOwned', 'is_customer_owned', 'clientId', 'client_id',
     'replacementCostCents', 'replacement_cost_cents', 'weightedAverageCostCents', 'weighted_average_cost_cents',
     'family', 'sku', 'type', 'color', 'finish', 'barcode', 'dimensions', 'dimensionUnit', 'dimension_unit', 'faceOrientation',
+    'referencePriceListKey', 'referencePriceEffectiveDate', 'referencePriceUnit',
+    'referenceGrade1PriceCents', 'referenceGrade2PriceCents', 'referenceGrade3PriceCents',
   ]);
   ensureWarehouseSchema(database);
   const code = materialCode(body.code);
@@ -405,6 +426,36 @@ export function createMaterial(input, actorId = null, database = db) {
   const barcode = catalogIdentity(body.barcode, 'barcode');
   const faceOrientation = body.faceOrientation ?? 'none';
   if (!['none', 'fixed'].includes(faceOrientation)) throw new HttpError(400, 'faceOrientation must be none or fixed.');
+  const referencePriceListKey = body.referencePriceListKey ?? null;
+  if (referencePriceListKey !== null && !['consumer', 'economic', 'glass_alternative'].includes(referencePriceListKey)) {
+    throw new HttpError(400, 'referencePriceListKey is not supported.');
+  }
+  const referencePrices = [
+    body.referenceGrade1PriceCents,
+    body.referenceGrade2PriceCents,
+    body.referenceGrade3PriceCents,
+  ].map((value, index) => value === null || value === undefined || value === ''
+    ? null
+    : nonNegativeInteger(value, `referenceGrade${index + 1}PriceCents`));
+  const hasReferencePrices = referencePrices.some((price) => price !== null);
+  if (hasReferencePrices && !referencePriceListKey) {
+    throw new HttpError(400, 'Choose a reference price list before entering grade prices.');
+  }
+  if (referencePriceListKey && !hasReferencePrices) {
+    throw new HttpError(400, 'Enter at least one reference price for the selected list.');
+  }
+  const referencePriceEffectiveDate = body.referencePriceEffectiveDate ?? new Date().toISOString().slice(0, 10);
+  const parsedReferenceDate = typeof referencePriceEffectiveDate === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(referencePriceEffectiveDate)
+    ? new Date(`${referencePriceEffectiveDate}T00:00:00.000Z`)
+    : null;
+  if (referencePriceListKey && (!parsedReferenceDate
+    || parsedReferenceDate.toISOString().slice(0, 10) !== referencePriceEffectiveDate)) {
+    throw new HttpError(400, 'referencePriceEffectiveDate must use YYYY-MM-DD.');
+  }
+  const referencePriceUnit = body.referencePriceUnit === undefined
+    ? 'لوح كامل'
+    : requireText(body.referencePriceUnit, 'referencePriceUnit', { maxLength: 40 });
   let dims = null;
   if (body.dimensions !== undefined && body.dimensions !== null) {
     // Throws on ambiguous/uncompatible units; never guesses a legacy scale.
@@ -429,6 +480,14 @@ export function createMaterial(input, actorId = null, database = db) {
       `).run(code, name, specification, unit, initialStock, minStock, unitCostCents, weightedAverageCostCents, replacementCostCents, isCustomerOwned, clientId,
         family, sku, materialType, color, finish, barcode, widthMm, heightMm, thicknessMm, thicknessMicrons, faceOrientation);
       const id = Number(result.lastInsertRowid);
+      if (referencePriceListKey) {
+        database.prepare(`
+          INSERT INTO material_reference_prices (
+            material_id, list_key, grade_1_price_cents, grade_2_price_cents, grade_3_price_cents,
+            currency, price_unit, effective_date
+          ) VALUES (?, ?, ?, ?, ?, 'EGP', ?, ?)
+        `).run(id, referencePriceListKey, ...referencePrices, referencePriceUnit, referencePriceEffectiveDate);
+      }
       let movementId = null;
       if (initialStock > 0) {
         movementId = logMovement(database, {
@@ -453,6 +512,14 @@ export function createMaterial(input, actorId = null, database = db) {
         family, sku, type: materialType, color, finish, barcode,
         width_mm: widthMm, height_mm: heightMm, thickness_mm: thicknessMm, thickness_microns: thicknessMicrons,
         face_orientation: faceOrientation,
+        reference_prices: referencePriceListKey ? [{
+          list_key: referencePriceListKey,
+          effective_date: referencePriceEffectiveDate,
+          grade_1_price_cents: referencePrices[0],
+          grade_2_price_cents: referencePrices[1],
+          grade_3_price_cents: referencePrices[2],
+          price_unit: referencePriceUnit,
+        }] : [],
       });
       return id;
     }).immediate();
