@@ -28,17 +28,27 @@ const { generateDailyDigest, formatDailyDigestText } = await import('../server/m
 
 initializeDatabase({ database: db, initialAdminPassword: null });
 
+const firstFixtureMaterialId = db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS id FROM materials').get().id;
+const lowStockMaterialId = firstFixtureMaterialId;
+const atMinimumMaterialId = firstFixtureMaterialId + 1;
+const sufficientStockMaterialId = firstFixtureMaterialId + 2;
+const insertMaterial = db.prepare(`
+  INSERT INTO materials (id, code, name, unit, stock, min_stock, unit_cost_cents)
+  VALUES (?, ?, ?, 'piece', ?, ?, ?)
+`);
+insertMaterial.run(lowStockMaterialId, 'TEST-LOW', 'Low stock fixture', 2, 5, 125);
+insertMaterial.run(atMinimumMaterialId, 'TEST-AT-MIN', 'At minimum fixture', 5, 5, 0);
+insertMaterial.run(sufficientStockMaterialId, 'TEST-ENOUGH', 'Sufficient stock fixture', 6, 5, 0);
+
 db.exec(`
-  INSERT INTO materials (id, code, name, unit, stock, min_stock, unit_cost_cents) VALUES
-    (101, 'TEST-LOW', 'Low stock fixture', 'piece', 2, 5, 125),
-    (102, 'TEST-AT-MIN', 'At minimum fixture', 'piece', 5, 5, 0),
-    (103, 'TEST-ENOUGH', 'Sufficient stock fixture', 'piece', 6, 5, 0);
   INSERT INTO clients (id, code, name) VALUES (101, 'TEST-COSTING', 'Costing fixture');
   INSERT INTO workshop_orders (id, order_code, client_id, product_name, machine_type, sale_price_cents)
     VALUES (101, 'TEST-JOB', 101, 'Costing fixture', 'manual', 1000);
-  INSERT INTO inventory_movements (material_id, kind, quantity, warehouse, source_type, source_id, unit_cost_cents)
-    VALUES (101, 'issue', 2, 'main', 'workshop_order', 101, 125);
 `);
+db.prepare(`
+  INSERT INTO inventory_movements (material_id, kind, quantity, warehouse, source_type, source_id, unit_cost_cents)
+  VALUES (?, 'issue', 2, 'main', 'workshop_order', 101, 125)
+`).run(lowStockMaterialId);
 
 test('generateOffcutBarcode formats valid scan-friendly barcode and label', () => {
   const result = generateOffcutBarcode({
