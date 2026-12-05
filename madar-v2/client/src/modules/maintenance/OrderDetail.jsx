@@ -1345,13 +1345,13 @@ export default function MaintenanceOrderDetail() {
       <div className="madar-reconciliation-toolbar madar-section">
         <div><strong>لوحة فرز ومطابقة الرحلة</strong><span>راجع المجلدات غير المطابقة، ثم استكمل تغطية ماكينات المناطق المحددة.</span></div>
         <div className="madar-inline-wrap">
-          <Button variant="secondary" size="small" onClick={expandAllReconciliationCards}>فرد الكل (Expand All)</Button>
-          <Button variant="secondary" size="small" onClick={collapseAllReconciliationCards}>طي الكل (Collapse All)</Button>
+          <Button variant="secondary" size="small" onClick={expandAllReconciliationCards}>فتح الكل</Button>
+          <Button variant="secondary" size="small" onClick={collapseAllReconciliationCards}>طي الكل</Button>
         </div>
       </div>
 
       <section className="madar-panel madar-section madar-unmatched-review">
-        <div className="madar-panel-header"><div><h2>مجلدات تحتاج مراجعة (Unmatched Folders)</h2><p>اربط كل مجلد بماكينة من منطقة الأمر بعد مراجعة صوره.</p></div><Badge tone="warning">{order.unmatched_folders?.length ?? 0}</Badge></div>
+        <div className="madar-panel-header"><div><h2>مجلدات تحتاج مراجعة</h2><p>اربط كل مجلد بماكينة من منطقة الأمر بعد مراجعة صوره.</p></div><Badge tone="warning">{order.unmatched_folders?.length ?? 0}</Badge></div>
         <div className="madar-panel-body">
           {order.unmatched_folders?.length ? <>
             <Alert tone="warning">توجد {order.unmatched_folders.length} مجلدات لم يتم التعرف عليها تلقائياً</Alert>
@@ -1499,7 +1499,7 @@ export default function MaintenanceOrderDetail() {
       </section>
 
       <section className="madar-panel madar-section madar-reconciliation-section">
-        <div className="madar-panel-header"><div><h2>ماكينات تمت مطابقتها (Matched Machines)</h2><p>الماكينات المرتبطة ببطاقات تحتوي على صور، مع تنبيه للبطاقات التي ينقصها صور بعد الصيانة.</p></div><Badge tone="success">{matchedCards.length}</Badge></div>
+        <div className="madar-panel-header"><div><h2>ماكينات تمت مطابقتها</h2><p>الماكينات المرتبطة ببطاقات تحتوي على صور، مع تنبيه للبطاقات التي تنقصها صور بعد الصيانة.</p></div><Badge tone="success">{matchedCards.length}</Badge></div>
         <div className="madar-panel-body">
           {areaBreakdown.length > 0 && (
             <div className="madar-area-breakdown-box" style={{ padding: '1rem', marginBottom: '1.2rem', borderRadius: '12px', background: 'rgba(255, 255, 255, 0.03)', border: '1px solid var(--madar-border)' }}>
@@ -1539,7 +1539,7 @@ export default function MaintenanceOrderDetail() {
                       onClick={expandAllMatchedCards}
                       title="فرد وتوسيع جميع بطاقات الماكينات المعروضة"
                     >
-                      فرد الكل (Expand All)
+                      فتح الكل
                     </button>
                     <button
                       type="button"
@@ -1547,7 +1547,7 @@ export default function MaintenanceOrderDetail() {
                       onClick={collapseAllMatchedCards}
                       title="طي وقفل جميع بطاقات الماكينات المعروضة"
                     >
-                      طي الكل (Collapse All)
+                      طي الكل
                     </button>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', position: 'relative' }}>
@@ -1650,7 +1650,7 @@ export default function MaintenanceOrderDetail() {
       </section>
 
       <section className="madar-panel madar-section madar-reconciliation-section">
-        <div className="madar-panel-header"><div><h2>ماكينات المناطق غير المشمولة في المجلد (Missing from Trip)</h2><p>ماكينات نشطة ضمن مناطق الأمر لا تملك بطاقة مكتملة بصور قبل وبعد للرحلة الحالية.</p></div><Badge tone={missingMachines.length ? 'warning' : 'success'}>{machinesLoading ? '…' : missingMachines.length}</Badge></div>
+        <div className="madar-panel-header"><div><h2>ماكينات المناطق غير الموجودة في المجلد</h2><p>ماكينات نشطة ضمن مناطق الأمر لا تملك بطاقة مكتملة بصور قبل وبعد للرحلة الحالية.</p></div><Badge tone={missingMachines.length ? 'warning' : 'success'}>{machinesLoading ? '…' : missingMachines.length}</Badge></div>
         <div className="madar-panel-body">
           {machinesLoading ? <LoadingState label="جارٍ تحميل ماكينات المنطقة" /> : missingMachines.length ? <div className="madar-missing-machine-list">
             {missingMachines.map((machine) => {

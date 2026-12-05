@@ -469,7 +469,7 @@ export default function AttendanceDashboardPage({ isAdmin = true, initialTab = '
                             <div>{emp.department}</div>
                             {emp.user_role && (
                               <small className="madar-small madar-muted">
-                                {emp.user_role === 'rep' ? 'مندوب ميداني 🚗' : emp.user_role}
+                                {emp.user_role === 'rep' ? 'مندوب ميداني' : emp.user_role}
                               </small>
                             )}
                           </td>
@@ -504,7 +504,7 @@ export default function AttendanceDashboardPage({ isAdmin = true, initialTab = '
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
                                   {isBiometric ? (
                                     <span style={{ fontSize: 11, color: '#059669', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                                      بصمة حيوية 📱
+                                      بصمة حيوية
                                     </span>
                                   ) : (
                                     <span style={{ fontSize: 11, color: 'var(--madar-muted)' }}>

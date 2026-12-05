@@ -42,7 +42,7 @@ const paths = {
 export default function Icon({ name, size = 18, className = '' }) {
   return (
     <span className={`madar-icon ${className}`} aria-hidden="true" style={{ width: size, height: size }}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
         {paths[name] ?? paths.spark}
       </svg>
     </span>

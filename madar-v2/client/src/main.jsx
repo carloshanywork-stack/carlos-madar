@@ -6,6 +6,7 @@ import { installChunkRecovery } from './lib/chunk-recovery.js';
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/auth.css';
+import './styles/refinements.css';
 
 installChunkRecovery(window);
 

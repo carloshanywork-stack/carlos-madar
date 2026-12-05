@@ -143,9 +143,9 @@
 #madar-app .rep-search { display: flex; width: min(100%, 380px); min-height: 46px; align-items: center; gap: 9px; padding: 0 12px; border: 1px solid #c2cdd5; border-radius: 12px; color: #435768; background: #fff; box-shadow: 0 3px 10px rgba(30,53,73,.035); }
 #madar-app .rep-search > span { color: #2a6358; font-size: 26px; line-height: 1; }
 #madar-app .rep-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: #182e43; background: transparent; font-size: 12px; }
-#madar-app[data-theme="dark"] .rep-search input { color: #182e43; background: transparent; }
-#madar-app[data-theme="dark"] .rep-search input[type="search"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]) { color: #182e43; background-color: transparent; }
-#madar-app[data-theme="dark"] .rep-search input::placeholder { color: #586876; opacity: 1; }
+#madar-app[data-theme="dark"] .rep-search input { color: var(--madar-text); background: transparent; }
+#madar-app[data-theme="dark"] .rep-search input[type="search"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]) { color: var(--madar-text); background-color: transparent; }
+#madar-app[data-theme="dark"] .rep-search input::placeholder { color: var(--madar-muted); opacity: 1; }
 #madar-app .rep-search input::placeholder { color: #586876; opacity: 1; }
 #madar-app .rep-search button { display: grid; width: 28px; height: 28px; place-items: center; border-radius: var(--madar-radius-sm, 8px); color: #3e5262; background: #edf1f2; cursor: pointer; font-size: 19px; }
 #madar-app .rep-route-filters { display: flex; gap: 7px; margin: 0 0 13px; overflow-x: auto; }

@@ -15,6 +15,7 @@ import Toast from '../../components/ui/Toast.jsx';
 import { Input } from '../../components/ui/Field.jsx';
 import OrderTraceStepper from './OrderTraceStepper.jsx';
 import ProductionPreparationPanel from './ProductionPreparationPanel.jsx';
+import WorkshopServiceCostControl from './WorkshopServiceCostControl.jsx';
 import './workshop.css';
 
 function escapeTravelerText(value) {
@@ -36,7 +37,13 @@ function closeoutStatus(line) {
   if (line.status === 'confirmed-issue-movements') return 'من حركات المخزن';
   if (line.status === 'confirmed-machine-time') return 'من زمن الماكينة ومعدل الاعتماد';
   if (line.status === 'confirmed-machine-operation') return 'من عملية الماكينة المعتمدة';
+  if (line.status === 'confirmed-service-expenses') return 'من سندات خزينة فعلية مرتبطة';
+  if (line.status === 'confirmed-no-expense') return 'صفر مؤكد من المالية';
   return 'تقدير مثبت';
+}
+
+function financialAmount(value) {
+  return value === null || value === undefined ? 'غير متاح' : formatMoney(value);
 }
 
 export default function WorkshopOrderDetail({ canMutate = false, canViewFinance = false }) {
@@ -193,7 +200,7 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
   const missingMaterialCosts = useMemo(() => {
     const materials = costing?.materialsUsed || trace?.production?.materialMovements || order?.materialConsumption || [];
     return materials.filter(
-      (m) => (m.kind === 'issue' || !m.kind) && Number(m.stamped_unit_cost_cents ?? m.unit_cost_cents ?? 0) <= 0
+      (m) => (m.kind === 'issue' || !m.kind) && (m.stamped_unit_cost_cents ?? m.unit_cost_cents) == null
     );
   }, [costing, trace, order]);
 
@@ -347,7 +354,7 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
             ))}
             {missingMaterialCosts.map((mat, idx) => (
               <li key={mat.id || idx}>
-                <strong>تكلفة خامة مفقودة:</strong> الخامة "{mat.material_name || 'خامة'}" ({mat.material_code || '—'}) منصرفة بدون تكلفة مسجلة (تُحسب حالياً بـ 0 ج.م للوحدة).
+                <strong>قيمة دفترية غير مسجلة:</strong> الخامة "{mat.material_name || 'خامة'}" ({mat.material_code || '—'}) منصرفة من دون قيمة وقت الحركة؛ لن تدخل في إجمالي التكلفة حتى تُراجع بياناتها.
               </li>
             ))}
           </ul>
@@ -367,41 +374,39 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
       />
 
       {/* Finance & Job Costing Panel */}
-      {canViewFinance && costing && (
+      {canViewFinance && costing && !costing.closeout?.enabled && (
         <section className="madar-panel madar-section madar-job-costing-panel">
           <div className="madar-panel-header">
             <div>
-              <h2>{costing.closeout?.enabled ? 'السجل التقليدي للتكلفة والأجور' : 'التكاليف الفعلية وربحية الأمر (Job Costing & Profitability)'}</h2>
-              <p>{costing.closeout?.enabled
-                ? 'هذا الأساس التاريخي يشمل أجر العامل ومعدل السجل القديم؛ مقارنة الأمر الجديدة تعرض تكلفة التشغيل قبل الأجور أدناه.'
-                : 'حساب تكلفة الخامات المنصرفة، خصم الفضلات، ساعات التشغيل، وهامش الربح.'}</p>
+              <h2>التكاليف الفعلية وربحية الأمر</h2>
+              <p>حساب تكلفة الخامات المنصرفة، خصم الفضلات، ساعات التشغيل، وهامش الربح.</p>
             </div>
           </div>
           <div className="madar-panel-body">
             <div className="madar-job-costing-grid">
               <div className="madar-job-costing-card">
                 <small>تكلفة الخامات الصافية</small>
-                <div style={{ fontWeight: 700, fontSize: '1.05rem', marginTop: 4 }}>{formatMoney(costing.materialCostCents)}</div>
+                <div style={{ fontWeight: 700, fontSize: '1.05rem', marginTop: 4 }}>{financialAmount(costing.materialCostCents)}</div>
                 {costing.offcutCreditsCents > 0 && <small className="madar-job-costing-credit">خصم فضلات: -{formatMoney(costing.offcutCreditsCents)}</small>}
               </div>
               <div className="madar-job-costing-card">
                 <small>أجور عمالة الفنيين</small>
-                <div style={{ fontWeight: 700, fontSize: '1.05rem', marginTop: 4 }}>{formatMoney(costing.laborCostCents)}</div>
-                <small>{Math.round(costing.totalLaborMinutes / 60 * 10) / 10} ساعة</small>
+                <div style={{ fontWeight: 700, fontSize: '1.05rem', marginTop: 4 }}>{financialAmount(costing.laborCostCents)}</div>
+                <small>{costing.totalLaborMinutes === null ? 'غير متاح' : `${Math.round(costing.totalLaborMinutes / 60 * 10) / 10} ساعة`}</small>
               </div>
               <div className="madar-job-costing-card">
                 <small>تشغيل ماكينات CNC</small>
-                <div style={{ fontWeight: 700, fontSize: '1.05rem', marginTop: 4 }}>{formatMoney(costing.machineCostCents)}</div>
-                <small>{Math.round(costing.totalMachineMinutes / 60 * 10) / 10} ساعة</small>
+                <div style={{ fontWeight: 700, fontSize: '1.05rem', marginTop: 4 }}>{financialAmount(costing.machineCostCents)}</div>
+                <small>{costing.totalMachineMinutes === null ? 'غير متاح' : `${Math.round(costing.totalMachineMinutes / 60 * 10) / 10} ساعة`}</small>
               </div>
               <div className="madar-job-costing-card">
                 <small>إجمالي التكلفة الفعلية</small>
-                <div className="madar-job-costing-value-danger">{formatMoney(costing.totalCostCents)}</div>
+                <div className="madar-job-costing-value-danger">{financialAmount(costing.totalCostCents)}</div>
               </div>
               <div className="madar-job-costing-card">
                 <small>صافي ربح الأمر (الهامش)</small>
                 <div className="madar-job-costing-value-success">
-                  {formatMoney(costing.grossProfitCents)} ({costing.marginPercent}%)
+                  {financialAmount(costing.grossProfitCents)} ({costing.marginPercent === null ? 'الهامش غير متاح' : `${costing.marginPercent}%`})
                 </div>
               </div>
             </div>
@@ -459,7 +464,13 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
                         <th scope="row">{referenceLine.label}</th>
                         <td><strong>{closeoutAmount(referenceLine)}</strong><small>{closeoutStatus(referenceLine)}</small></td>
                         <td><strong>{closeoutAmount(estimateLine)}</strong><small>{closeoutStatus(estimateLine)}{referenceLine.code === 'materials' && Number.isSafeInteger(estimateLine?.offcutBookValueCents) ? ` · قيمة البواقي ${formatMoney(estimateLine.offcutBookValueCents)}` : ''}</small></td>
-                        <td><strong>{closeoutAmount(actualLine)}</strong><small>{closeoutStatus(actualLine)}{actualLine?.reason ? ` · ${actualLine.reason}` : ''}</small></td>
+                        <td>
+                          <strong>{closeoutAmount(actualLine)}</strong>
+                          <small>{closeoutStatus(actualLine)}{actualLine?.reason ? ` · ${actualLine.reason}` : ''}</small>
+                          {['finishing', 'transport', 'installation'].includes(referenceLine.code) && actualLine && (
+                            <WorkshopServiceCostControl orderId={id} line={actualLine} onSaved={reloadCosting} />
+                          )}
+                        </td>
                       </tr>;
                     })}
                     <tr className="madar-closeout-total"><th scope="row">الإجمالي قبل أجر العامل</th><td>{closeoutAmount({ amountCents: report.reference.totalCents, status: report.reference.totalCents === null ? 'incomplete' : 'confirmed-estimate' })}</td><td>{closeoutAmount({ amountCents: report.estimate.totalCents, status: report.estimate.totalCents === null ? 'incomplete' : 'confirmed-estimate' })}</td><td>{closeoutAmount({ amountCents: report.actual.totalCents, status: report.actual.complete ? 'confirmed-issue-movements' : 'incomplete' })}</td></tr>
@@ -471,6 +482,9 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
                   <div><small>صافي عرض السعر المعتمد</small><strong>{closeoutAmount({ amountCents: report.estimate.approvedQuoteNetCents, status: report.estimate.approvedQuoteNetCents === null ? 'incomplete' : 'confirmed-estimate' })}</strong></div>
                   <div><small>صافي الفاتورة قبل الضريبة</small><strong>{closeoutAmount({ amountCents: report.invoiceNetSalesCents, status: report.invoiceNetSalesCents === null ? 'incomplete' : 'confirmed-estimate' })}</strong></div>
                   <div><small>نتيجة التشغيل قبل الأجور</small><strong>{closeoutAmount({ amountCents: report.operatingResultCents, status: report.operatingResultCents === null ? 'incomplete' : 'confirmed-estimate' })}</strong></div>
+                  <div><small>هامش التشغيل قبل الأجور</small><strong>{report.operatingMarginBps === null ? 'غير متاح حتى اكتمال التكلفة وصافي البيع' : `${(report.operatingMarginBps / 100).toFixed(2)}%`}</strong></div>
+                  <div><small>المحصّل على الفاتورة</small><strong>{closeoutAmount({ amountCents: report.invoiceCollectedCents, status: report.invoiceCollectedCents === null ? 'not_applicable' : 'confirmed-estimate' })}</strong></div>
+                  <div><small>المتبقي على الفاتورة</small><strong>{closeoutAmount({ amountCents: report.invoiceRemainingCents, status: report.invoiceRemainingCents === null ? 'not_applicable' : 'confirmed-estimate' })}</strong></div>
                   <div><small>فرق التقدير عن الفعلي</small><strong>{closeoutAmount({ amountCents: report.estimateToActualVarianceCents, status: report.estimateToActualVarianceCents === null ? 'incomplete' : 'confirmed-estimate' })}</strong></div>
                   <div><small>صافي وفر البواقي من اللقطة المعتمدة</small><strong>{closeoutAmount({ amountCents: report.offcutSavingsCents, status: report.offcutSavingsCents === null ? 'not_applicable' : 'confirmed-estimate' })}</strong></div>
                 </div>
@@ -482,7 +496,7 @@ export default function WorkshopOrderDetail({ canMutate = false, canViewFinance 
 
       {canViewFinance && order.salesInvoice && (
         <div className="madar-alert madar-alert-success madar-section">
-          <Icon name="file" size={15} /> فاتورة البيع <strong className="madar-code">{order.salesInvoice.code}</strong> · {formatMoney(order.salesInvoice.total_cents)} · <Badge status={order.salesInvoice.payment_status} />
+          <Icon name="file" size={15} /> فاتورة البيع <strong className="madar-code">{order.salesInvoice.code}</strong> · الإجمالي {formatMoney(order.salesInvoice.total_cents)} · المحصّل {formatMoney(order.salesInvoice.paid_total_cents)} · المتبقي {formatMoney(order.salesInvoice.remaining_cents)} · <Badge status={order.salesInvoice.payment_status} />
         </div>
       )}
 

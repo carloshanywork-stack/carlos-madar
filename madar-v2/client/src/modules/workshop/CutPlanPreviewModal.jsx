@@ -47,6 +47,8 @@ function offcutDimensionsMm(dimensions) {
 function catalogEntry(material) {
   const dimensions = material.dimensions ?? {};
   const profile = profileDimensions(material);
+  const availableStock = material.stock == null
+    ? null : Math.max(0, Number(material.stock) - Number(material.reserved_stock ?? 0));
   return {
     code: material.code,
     name: material.name,
@@ -60,7 +62,7 @@ function catalogEntry(material) {
       : undefined,
     ...(profile ? { profile } : {}),
     weightedAverageCostCents: material.weighted_average_cost_cents ?? material.unit_cost_cents ?? null,
-    stock: Math.max(0, Number(material.stock ?? 0) - Number(material.reserved_stock ?? 0)),
+    stock: availableStock,
   };
 }
 
@@ -302,7 +304,17 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
                 <Select label={index === 0 ? 'الصنف / الخامة' : undefined} value={part.materialCode}
                   onChange={(event) => updatePart(index, 'materialCode', event.target.value)}>
                   <option value="">اختر الصنف...</option>
-                  {selectableMaterials.map((option) => <option key={option.id} value={option.code}>{option.name} ({option.code})</option>)}
+                  {selectableMaterials.map((option) => {
+                    const available = option.stock == null
+                      ? 'الرصيد غير متاح'
+                      : `متاح ${Math.max(0, Number(option.stock) - Number(option.reserved_stock ?? 0))} ${option.unit}`;
+                    const reserved = option.reserved_stock == null ? '' : ` · محجوز ${option.reserved_stock} ${option.unit}`;
+                    const unitCost = option.weighted_average_cost_cents ?? option.unit_cost_cents;
+                    const price = canViewFinance
+                      ? ` · ${unitCost == null ? 'سعر غير مسجل' : formatMoney(unitCost)}`
+                      : '';
+                    return <option key={option.id} value={option.code}>{option.name} ({option.code}) · {available}{reserved}{price}</option>;
+                  })}
                 </Select>
                 {profile ? (
                   <Input label={index === 0 ? `طول القص (مم) — مقطع ${profile.sectionWidthMm}×${profile.sectionHeightMm}×${profile.thicknessMicrons / 1000}` : undefined}

@@ -1,0 +1,602 @@
+/* ── MADAR interface system ── */
+#madar-app,
+#madar-app button,
+#madar-app input,
+#madar-app select,
+#madar-app textarea {
+  font-family: var(--madar-font-sans);
+  letter-spacing: 0;
+}
+
+#madar-app { font-size: 15px; line-height: 1.7; }
+#madar-app :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; letter-spacing: 0; line-height: 1.35; }
+#madar-app :is(code, .madar-code, .rep-machine-code, .rep-visit-code) {
+  font-family: var(--madar-font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+#madar-app :is(input, select, textarea, button, a) { -webkit-tap-highlight-color: transparent; }
+#madar-app :is(button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--madar-focus-ring);
+  outline-offset: 2px;
+}
+#madar-app .madar-icon { flex: 0 0 auto; }
+#madar-app .madar-icon svg { stroke-width: 1.6; }
+
+/* Shell and navigation */
+#madar-app .madar-sidebar {
+  box-sizing: border-box;
+  width: 256px;
+  padding: max(20px, var(--madar-safe-top)) 12px max(16px, var(--madar-safe-bottom));
+  border-inline-start: 1px solid var(--madar-border);
+  color: var(--madar-text-secondary);
+  background: var(--madar-sidebar);
+  box-shadow: none;
+}
+#madar-app .madar-brand { gap: 12px; padding: 4px 8px 20px; }
+#madar-app .madar-brand-mark {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--madar-border);
+  border-radius: 10px;
+  color: var(--madar-accent);
+  background: var(--madar-surface-alt);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+#madar-app .madar-brand-name { color: var(--madar-text); font-size: 17px; font-weight: 600; letter-spacing: 0; }
+#madar-app .madar-brand-subtitle { margin-top: 2px; color: var(--madar-muted); font-size: 13px; }
+#madar-app .madar-sidebar-caption,
+#madar-app .madar-nav-group-label {
+  padding: 0 10px;
+  color: var(--madar-muted);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+#madar-app .madar-nav { gap: 3px; margin-top: 8px; }
+#madar-app .madar-nav-link {
+  min-height: 40px;
+  gap: 10px;
+  padding-inline: 10px;
+  border-radius: 8px;
+  color: var(--madar-text-secondary);
+  font-size: 14px;
+  font-weight: 400;
+  transition: color 160ms ease, background-color 160ms ease;
+}
+#madar-app .madar-nav-link:hover { color: var(--madar-text); background: var(--madar-hover); }
+#madar-app .madar-nav-link.active {
+  border-color: var(--madar-border-subtle);
+  color: var(--madar-text);
+  background: var(--madar-selected);
+  font-weight: 500;
+  box-shadow: inset -2px 0 0 var(--madar-accent);
+}
+#madar-app .madar-nav-link.active .madar-icon { color: var(--madar-accent); }
+#madar-app .madar-nav-label { line-height: 1.5; }
+#madar-app .madar-sidebar-bottom { padding-top: 16px; }
+#madar-app .madar-release-card { padding: 12px; border-color: var(--madar-border); border-radius: 10px; background: var(--madar-surface-alt); }
+#madar-app .madar-release-title { color: var(--madar-text); font-size: 13px; font-weight: 500; }
+#madar-app .madar-release-version,
+#madar-app .madar-sidebar-footnote { color: var(--madar-muted); font-size: 12px; }
+#madar-app .madar-release-dot { width: 7px; height: 7px; margin-inline-end: 6px; background: var(--madar-success); }
+#madar-app .madar-workspace { margin-right: 256px; }
+#madar-app .madar-topbar {
+  min-height: 64px;
+  gap: 16px;
+  padding: max(8px, var(--madar-safe-top)) max(24px, var(--madar-safe-right)) 8px max(24px, var(--madar-safe-left));
+  border-color: var(--madar-border);
+  background: color-mix(in srgb, var(--madar-surface) 96%, transparent);
+  backdrop-filter: none;
+}
+#madar-app .madar-topbar-title { color: var(--madar-text); font-size: 17px; font-weight: 500; }
+#madar-app .madar-topbar-context { margin-top: 2px; color: var(--madar-muted); font-size: 13px; }
+#madar-app .madar-topbar-right { gap: 10px; }
+#madar-app .madar-status-pills { gap: 6px; }
+#madar-app .madar-status-pill {
+  min-height: 32px;
+  padding: 4px 8px;
+  border-color: var(--madar-border);
+  border-radius: 8px;
+  color: var(--madar-text-secondary);
+  background: var(--madar-surface-alt);
+  font-size: 12px;
+  font-weight: 400;
+}
+#madar-app .madar-status-indicator.online { background: var(--madar-success); box-shadow: none; }
+#madar-app .madar-user-account { gap: 8px; }
+#madar-app .madar-user-avatar { width: 34px; height: 34px; border: 1px solid var(--madar-border); color: var(--madar-accent); background: var(--madar-accent-pale); font-weight: 500; }
+#madar-app .madar-user-copy strong { color: var(--madar-text); font-size: 13px; font-weight: 500; }
+#madar-app .madar-user-role { color: var(--madar-muted); font-size: 12px; }
+#madar-app .madar-account-actions { gap: 6px; }
+#madar-app .madar-main { box-sizing: border-box; padding: 24px max(var(--madar-page-gutter), var(--madar-safe-right)) max(48px, var(--madar-safe-bottom)) max(var(--madar-page-gutter), var(--madar-safe-left)); }
+#madar-app .madar-footer { padding: 0 24px 16px; color: var(--madar-muted); font-size: 12px; }
+
+/* Page hierarchy and shared controls */
+#madar-app .madar-page-header { align-items: center; gap: 16px; margin-bottom: 24px; }
+#madar-app .madar-page-heading { color: var(--madar-text); font-size: clamp(24px, 2.1vw, 30px); font-weight: 500; letter-spacing: 0; line-height: 1.35; }
+#madar-app .madar-page-description { max-width: 720px; margin-top: 6px; color: var(--madar-text-secondary); font-size: 14px; line-height: 1.7; }
+#madar-app .madar-page-kicker { margin-bottom: 4px; color: var(--madar-muted); font-size: 13px; font-weight: 400; letter-spacing: 0; }
+#madar-app .madar-page-actions { gap: 8px; }
+#madar-app .madar-section { margin-top: 28px; }
+#madar-app .madar-section-head { margin-bottom: 12px; }
+#madar-app .madar-section-title { font-size: 16px; font-weight: 500; }
+#madar-app .madar-section-note { color: var(--madar-muted); font-size: 13px; }
+#madar-app .madar-grid { gap: 16px; }
+#madar-app .madar-panel,
+#madar-app .madar-card {
+  border-color: var(--madar-border);
+  border-radius: 14px;
+  background: var(--madar-surface);
+  box-shadow: none;
+}
+#madar-app .madar-panel-pad { padding: 20px; }
+#madar-app .madar-panel-header { padding: 16px 20px; border-color: var(--madar-border); }
+#madar-app .madar-panel-header :is(h2, h3) { font-size: 15px; font-weight: 500; }
+#madar-app .madar-panel-header p { margin-top: 4px; color: var(--madar-muted); font-size: 13px; }
+#madar-app .madar-panel-body { padding: 16px 20px; }
+#madar-app .madar-kpi { min-height: 112px; padding: 16px 18px; transition: background-color 160ms ease, border-color 160ms ease; }
+#madar-app .madar-kpi-link:hover .madar-kpi { transform: none; border-color: color-mix(in srgb, var(--madar-accent) 35%, var(--madar-border)); box-shadow: none; }
+#madar-app .madar-kpi-icon,
+#madar-app .madar-kpi-blue .madar-kpi-icon,
+#madar-app .madar-kpi-gold .madar-kpi-icon,
+#madar-app .madar-kpi-rose .madar-kpi-icon { width: 32px; height: 32px; border-radius: 8px; color: var(--madar-muted); background: var(--madar-surface-alt); }
+#madar-app .madar-kpi-value { margin: 10px 0 2px; color: var(--madar-text); font-size: 28px; font-weight: 500; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+#madar-app .madar-kpi-label { color: var(--madar-text-secondary); font-size: 13px; font-weight: 400; }
+#madar-app .madar-kpi-foot { margin-top: 4px; color: var(--madar-muted); font-size: 13px; }
+#madar-app .madar-table-wrap { border-radius: 0 0 14px 14px; }
+#madar-app .madar-table { text-align: start; }
+#madar-app .madar-table th { padding: 12px 14px; border-bottom: 1px solid var(--madar-border); color: var(--madar-muted); background: var(--madar-surface-alt); font-size: 13px; font-weight: 500; letter-spacing: 0; }
+#madar-app .madar-table td { padding: 12px 14px; border-color: var(--madar-border); color: var(--madar-text-secondary); font-size: 14px; font-weight: 400; }
+#madar-app .madar-table tbody tr:hover { background: var(--madar-hover); }
+#madar-app .madar-table-link,
+#madar-app .madar-table-primary { color: var(--madar-text); font-weight: 500; }
+#madar-app .madar-table-muted { color: var(--madar-muted); }
+#madar-app .madar-button {
+  min-height: 40px;
+  gap: 8px;
+  padding-inline: 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease;
+}
+#madar-app .madar-button:hover:not(:disabled) { transform: none; }
+#madar-app .madar-button-primary { color: var(--madar-on-accent); background: var(--madar-accent); }
+#madar-app .madar-button-primary:hover:not(:disabled) { background: var(--madar-accent-strong); }
+#madar-app .madar-button-secondary { color: var(--madar-text); border-color: var(--madar-border); background: var(--madar-surface-alt); }
+#madar-app .madar-button-secondary:hover:not(:disabled),
+#madar-app .madar-button-ghost:hover:not(:disabled) { border-color: var(--madar-border); color: var(--madar-text); background: var(--madar-hover); }
+#madar-app .madar-button-ghost { color: var(--madar-text-secondary); }
+#madar-app .madar-button-danger { color: #fff; background: var(--madar-danger); }
+#madar-app .madar-button-small { min-height: 36px; padding-inline: 10px; font-size: 13px; }
+#madar-app .madar-button-icon { width: 40px; min-height: 40px; }
+#madar-app .madar-badge { padding: 3px 8px; border: 1px solid var(--madar-border); border-radius: 6px; color: var(--madar-text-secondary); background: var(--madar-surface-alt); font-size: 13px; font-weight: 400; }
+#madar-app .madar-badge-success { color: var(--madar-success); background: var(--madar-success-pale); }
+#madar-app .madar-badge-warning { color: var(--madar-warning); background: var(--madar-warning-pale); }
+#madar-app .madar-badge-danger { color: var(--madar-danger); background: var(--madar-danger-pale); }
+#madar-app .madar-badge-info { color: var(--madar-text-secondary); background: var(--madar-surface-alt); }
+#madar-app .madar-tabs { gap: 4px; padding: 4px; border-color: var(--madar-border); border-radius: 10px; background: var(--madar-surface-alt); }
+#madar-app .madar-tab { min-height: 36px; padding-inline: 12px; border-radius: 7px; color: var(--madar-text-secondary); font-size: 14px; font-weight: 400; }
+#madar-app .madar-tab.active { border-color: var(--madar-border); color: var(--madar-text); background: var(--madar-surface); box-shadow: none; font-weight: 500; }
+#madar-app .madar-field { gap: 6px; color: var(--madar-text-secondary); font-size: 13px; font-weight: 500; }
+#madar-app .madar-field input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=file]),
+#madar-app .madar-field select,
+#madar-app .madar-field textarea { min-height: 42px; padding-inline: 12px; border-color: var(--madar-border); border-radius: 8px; color: var(--madar-text); background: var(--madar-surface); font-size: 14px; }
+#madar-app .madar-field :is(input, select, textarea)::placeholder { color: var(--madar-muted); opacity: 1; }
+#madar-app .madar-field :is(input, select, textarea):focus { border-color: var(--madar-accent); box-shadow: 0 0 0 2px var(--madar-focus-ring); }
+#madar-app .madar-field textarea { min-height: 104px; }
+#madar-app .madar-field-hint,
+#madar-app .madar-field-error { font-size: 13px; line-height: 1.6; }
+#madar-app .madar-checkbox { accent-color: var(--madar-accent) !important; }
+#madar-app .madar-modal-backdrop { background: rgba(9, 15, 20, .5); backdrop-filter: none; }
+#madar-app .madar-modal { border-color: var(--madar-border); border-radius: 14px; box-shadow: var(--madar-shadow); }
+#madar-app .madar-modal-header { padding: 16px 20px; border-color: var(--madar-border); background: var(--madar-surface); }
+#madar-app .madar-modal-title { font-size: 17px; font-weight: 500; }
+#madar-app .madar-modal-description { color: var(--madar-muted); font-size: 13px; line-height: 1.6; }
+#madar-app .madar-modal-body { padding: 20px; }
+#madar-app .madar-empty-state { color: var(--madar-text-secondary); }
+#madar-app :is(.madar-alert, .madar-toast) { border-radius: 8px; box-shadow: none; }
+#madar-app .madar-list-toolbar { min-width: 0; }
+#madar-app .madar-list-toolbar .madar-tabs { min-width: 0; flex: 1 1 560px; }
+#madar-app .madar-list-toolbar .madar-search { box-sizing: border-box; flex: 0 1 320px; min-width: min(100%, 180px); }
+#madar-app .madar-empty { color: var(--madar-text-secondary); }
+#madar-app .madar-empty-icon { border: 1px solid var(--madar-border); border-radius: 10px; color: var(--madar-muted); background: var(--madar-surface-alt); }
+#madar-app .madar-empty-title { color: var(--madar-text); font-size: 14px; font-weight: 500; }
+#madar-app .madar-empty-description { color: var(--madar-muted); font-size: 13px; }
+#madar-app .madar-table-wrap { max-width: 100%; overscroll-behavior-inline: contain; }
+#madar-app .madar-table { min-width: 100%; }
+#madar-app :is(.madar-form-grid, .madar-form-stack, .madar-card, .madar-panel) { min-width: 0; }
+#madar-app[data-theme] .madar-table th { font-size: 13px; font-weight: 500; letter-spacing: 0; }
+#madar-app[data-theme] .madar-table td { font-size: 14px; font-weight: 400; }
+#madar-app[data-theme] .madar-button { font-size: 14px; font-weight: 500; }
+#madar-app[data-theme] :is(.madar-page-heading, .madar-panel-header h2, .madar-panel-header h3, .madar-section-title) { font-weight: 500; letter-spacing: 0; }
+#madar-app[data-theme] .madar-badge-info { border-color: var(--madar-border) !important; color: var(--madar-accent) !important; background: var(--madar-accent-pale) !important; }
+
+#madar-app[data-theme="dark"] .auth-screen,
+#madar-app[data-theme="dark"] .auth-unavailable {
+  --auth-ink: var(--madar-text);
+  --auth-muted: var(--madar-text-secondary);
+  --auth-border: var(--madar-border);
+  --auth-card: var(--madar-surface);
+  --auth-canvas: var(--madar-canvas);
+  --auth-soft: var(--madar-surface-alt);
+  --auth-green: var(--madar-accent);
+  --auth-green-dark: var(--madar-accent-strong);
+}
+
+#madar-app[data-theme="dark"] .madar-table th { color: var(--madar-muted); background: var(--madar-surface-alt); font-size: 13px; font-weight: 500; letter-spacing: 0; }
+#madar-app[data-theme="dark"] .madar-table td { color: var(--madar-text-secondary); font-size: 14px; font-weight: 400; }
+#madar-app[data-theme="dark"] .madar-table tbody tr:hover { background: var(--madar-hover); }
+#madar-app[data-theme="dark"] .madar-table-primary,
+#madar-app[data-theme="dark"] .madar-table-link { color: var(--madar-text); }
+#madar-app[data-theme="dark"] .madar-code { color: var(--madar-text-secondary); }
+#madar-app[data-theme="dark"] .madar-list-toolbar .madar-tabs,
+#madar-app[data-theme="dark"] .madar-tabs { border-color: var(--madar-border); background: var(--madar-surface-alt); }
+#madar-app[data-theme="dark"] .madar-tab { color: var(--madar-text-secondary); }
+#madar-app[data-theme="dark"] .madar-tab.active { border-color: var(--madar-border); color: var(--madar-text); background: var(--madar-surface); }
+#madar-app[data-theme="dark"] .madar-modal :is(.madar-form-actions, .madar-modal-header) { border-color: var(--madar-border); }
+
+/* Sign in */
+#madar-app .auth-screen,
+#madar-app .auth-unavailable {
+  --auth-ink: var(--madar-text);
+  --auth-muted: var(--madar-text-secondary);
+  --auth-border: var(--madar-border);
+  --auth-card: var(--madar-surface);
+  --auth-canvas: var(--madar-canvas);
+  --auth-soft: var(--madar-surface-alt);
+  --auth-green: var(--madar-accent);
+  --auth-green-dark: var(--madar-accent-strong);
+  padding-inline: max(24px, var(--madar-safe-right)) max(24px, var(--madar-safe-left));
+  color: var(--madar-text);
+  background: var(--madar-canvas);
+  font-family: var(--madar-font-sans);
+  overflow-y: auto;
+}
+#madar-app .auth-header,
+#madar-app .auth-footer { width: min(100%, 1280px); }
+#madar-app .auth-layout { box-sizing: border-box; width: min(100%, 1200px); min-height: 0; margin-block: 24px; border-color: var(--madar-border); border-radius: 16px; box-shadow: none; }
+#madar-app .auth-story {
+  min-height: 600px;
+  padding: clamp(32px, 4vw, 56px);
+  border-radius: 15px 0 0 15px;
+  color: var(--madar-text);
+  background: var(--madar-surface-alt);
+}
+#madar-app .auth-story::after,
+#madar-app .auth-story-orbit { display: none; }
+#madar-app .auth-story-content { max-width: 480px; }
+#madar-app .auth-eyebrow { gap: 8px; color: var(--madar-text-secondary); font-size: 14px; font-weight: 400; letter-spacing: 0; }
+#madar-app .auth-eyebrow-dot { width: 7px; height: 7px; background: var(--madar-accent); box-shadow: none; }
+#madar-app .auth-story h1 { margin-block: 20px 12px; color: var(--madar-text); font-size: clamp(30px, 3.3vw, 40px); font-weight: 500; letter-spacing: 0; line-height: 1.4; }
+#madar-app .auth-story-content > p { color: var(--madar-text-secondary); font-size: 16px; line-height: 1.8; }
+#madar-app .auth-story-points { gap: 12px; margin-top: 28px; }
+#madar-app .auth-story-points span { gap: 10px; color: var(--madar-text-secondary); font-size: 14px; }
+#madar-app .auth-story-points i { width: 28px; height: 28px; border-color: var(--madar-border); border-radius: 8px; color: var(--madar-accent); font-size: 12px; font-weight: 500; }
+#madar-app .auth-story-foot { color: var(--madar-muted); font-size: 12px; font-weight: 400; letter-spacing: 0; }
+#madar-app .auth-story-foot span:last-child { color: var(--madar-muted); }
+#madar-app .auth-card-wrap { padding: clamp(28px, 4vw, 48px); }
+#madar-app .auth-card { width: min(100%, 400px); }
+#madar-app .auth-card-kicker { margin-bottom: 8px; color: var(--madar-muted); font-size: 13px; font-weight: 400; letter-spacing: 0; }
+#madar-app .auth-card h2 { color: var(--madar-text); font-size: 26px; font-weight: 500; letter-spacing: 0; line-height: 1.4; }
+#madar-app .auth-card-description { margin-bottom: 20px; color: var(--madar-text-secondary); font-size: 14px; }
+#madar-app .auth-server-status { min-height: 40px; margin-bottom: 16px; padding-inline: 12px; border-color: var(--madar-border); border-radius: 8px; color: var(--madar-text-secondary); background: var(--madar-surface-alt); font-size: 13px; font-weight: 400; }
+#madar-app .auth-server-status i { background: var(--madar-warning); }
+#madar-app .auth-server-status.online { border-color: var(--madar-border); color: var(--madar-success); background: var(--madar-success-pale); }
+#madar-app .auth-server-status.online i { background: var(--madar-success); box-shadow: none; }
+#madar-app .auth-server-status.checking i { animation: none; }
+#madar-app .auth-form { gap: 16px; }
+#madar-app .auth-field { gap: 7px; color: var(--madar-text-secondary); font-size: 14px; font-weight: 500; }
+#madar-app .auth-field > input,
+#madar-app .auth-password-input input { box-sizing: border-box; min-height: 46px; padding-inline: 12px; border-color: var(--madar-border); border-radius: 8px; color: var(--madar-text); background: var(--madar-surface); font-size: 14px; }
+#madar-app .auth-field input::placeholder { color: var(--madar-muted); }
+#madar-app .auth-password-input input { padding-inline-start: 68px; direction: rtl; text-align: right; }
+#madar-app .auth-password-input button { inset-inline-start: 8px; inset-inline-end: auto; right: auto; min-height: 46px; color: var(--madar-accent); font-size: 13px; font-weight: 500; }
+#madar-app .auth-field small { color: var(--madar-muted); font-size: 13px; }
+#madar-app .auth-error { padding: 10px 12px; border-color: color-mix(in srgb, var(--madar-danger) 32%, var(--madar-border)); border-radius: 8px; color: var(--madar-danger); background: var(--madar-danger-pale); font-size: 14px; }
+#madar-app .auth-submit { min-height: 46px; margin-top: 4px; border: 1px solid var(--madar-accent); border-radius: 8px; color: var(--madar-on-accent); background: var(--madar-accent); box-shadow: none; font-size: 15px; font-weight: 500; transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease; }
+#madar-app .auth-submit:hover:not(:disabled) { transform: none; background: var(--madar-accent-strong); box-shadow: none; }
+#madar-app .auth-security-note { gap: 12px; margin-top: 22px; padding-top: 16px; border-color: var(--madar-border); }
+#madar-app .auth-security-icon { width: 34px; height: 34px; border-radius: 8px; color: var(--madar-accent); background: var(--madar-accent-pale); font-size: 18px; }
+#madar-app .auth-security-note strong { color: var(--madar-text); font-size: 13px; font-weight: 500; }
+#madar-app .auth-security-note small { color: var(--madar-text-secondary); font-size: 13px; }
+#madar-app .auth-local-note { gap: 8px; margin-top: 20px; color: var(--madar-muted); font-size: 13px; font-weight: 400; letter-spacing: 0; }
+#madar-app .auth-local-note > span { background: var(--madar-success); }
+#madar-app .auth-footer { color: var(--madar-muted); font-size: 12px; font-weight: 400; letter-spacing: 0; }
+#madar-app .auth-theme-toggle { min-height: 38px; padding-inline: 12px; border-color: var(--madar-border); border-radius: 8px; color: var(--madar-text-secondary); background: var(--madar-surface); font-size: 13px; font-weight: 400; }
+#madar-app .auth-theme-toggle:hover { transform: none; border-color: var(--madar-accent); color: var(--madar-accent); }
+#madar-app .auth-theme-toggle span { display: inline-grid; place-items: center; color: var(--madar-accent); font-size: 16px; }
+
+/* Workshop data and task surfaces */
+#madar-app :is(.workshop-board, .workshop-column, .workshop-card, .workshop-order-card, .workshop-stage, .workshop-summary-card, .warehouse-card, .finance-card, .accounting-card, .staff-card, .client-card) {
+  border-color: var(--madar-border);
+  border-radius: 12px;
+  box-shadow: none;
+}
+#madar-app :is(.workshop-order-card, .workshop-card, .warehouse-card, .finance-card, .accounting-card, .staff-card, .client-card) {
+  background: var(--madar-surface);
+  color: var(--madar-text);
+}
+
+/* Supervisor radar: give the route and its analysis the visual lead */
+#madar-app :is(.supervisor-panel, .radar-panel, .radar-route-controls, .radar-representative-panel, .radar-analysis, .radar-period-day, .supervisor-review-card) {
+  border-color: var(--madar-border);
+  border-radius: 12px;
+  box-shadow: none;
+}
+#madar-app .radar-route-controls { gap: 12px; padding: 14px 16px; background: var(--madar-surface); }
+#madar-app .radar-dashboard { gap: 12px; }
+#madar-app .radar-representative-row { min-height: 64px; border-color: var(--madar-border); }
+#madar-app .radar-representative-row.selected { background: var(--madar-selected); box-shadow: inset -2px 0 0 var(--madar-accent); }
+#madar-app .radar-map-column { min-width: 0; }
+#madar-app .radar-analysis { margin-top: 12px; padding: 16px; background: var(--madar-surface); }
+#madar-app .radar-analysis-metrics { gap: 8px; }
+#madar-app .radar-analysis-metrics article { min-height: 74px; padding: 12px; border-color: var(--madar-border); border-radius: 8px; background: var(--madar-surface-alt); }
+#madar-app .radar-analysis-metrics article strong { color: var(--madar-text); font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums; }
+#madar-app .radar-analysis-metrics article span { color: var(--madar-text-secondary); font-size: 13px; }
+#madar-app .supervisor-mobile-tab { min-height: 40px; border-radius: 8px; font-size: 14px; font-weight: 400; }
+#madar-app .location-reviews-panel { margin-bottom: 16px; border-radius: 12px; box-shadow: none; }
+#madar-app .location-reviews-eyebrow { color: var(--madar-muted); font-size: 13px; font-weight: 400; letter-spacing: 0; }
+#madar-app .location-reviews-header h2,
+#madar-app .location-review-card h3 { color: var(--madar-text); font-size: 16px; font-weight: 500; }
+#madar-app .location-reviews-count,
+#madar-app .location-review-accuracy { border-radius: 8px; font-size: 13px; font-weight: 400; }
+#madar-app .location-reviews-refresh,
+#madar-app .location-review-actions button { min-height: 38px; font-size: 13px; font-weight: 500; }
+#madar-app .location-review-card p,
+#madar-app .location-review-comparison small,
+#madar-app .location-review-note { font-size: 13px; font-weight: 400; }
+#madar-app .location-review-comparison bdi { font-size: 13px; }
+#madar-app .location-reviews-empty,
+#madar-app .location-reviews-error { font-size: 14px; }
+
+/* Representative web client shares the same neutral surface and theme */
+#madar-app .rep-app {
+  --rep-ink: var(--madar-text);
+  --rep-muted: var(--madar-text-secondary);
+  --rep-border: var(--madar-border);
+  --rep-surface: var(--madar-surface);
+  --rep-canvas: var(--madar-canvas);
+  --rep-green: var(--madar-accent);
+  --rep-green-dark: var(--madar-accent-strong);
+  --rep-green-pale: var(--madar-accent-pale);
+  color: var(--madar-text);
+  background: var(--madar-canvas);
+  color-scheme: inherit;
+  font-family: var(--madar-font-sans);
+}
+#madar-app .rep-live-header { min-height: 64px; border-color: var(--madar-border); background: var(--madar-surface); box-shadow: none; backdrop-filter: none; }
+#madar-app .rep-live-brand strong,
+#madar-app .rep-user-info strong,
+#madar-app .rep-user-info b { color: var(--madar-text); font-weight: 500; letter-spacing: 0; }
+#madar-app .rep-live-brand small,
+#madar-app .rep-user-info span { color: var(--madar-muted); font-size: 13px; }
+#madar-app .rep-brand-mark { width: 40px; height: 40px; border-color: var(--madar-border); border-radius: 9px; color: var(--madar-accent); background: var(--madar-surface-alt); box-shadow: none; font-weight: 600; }
+#madar-app .rep-app :is(.rep-progress-card, .rep-region-folder, .rep-machine-card, .rep-support-dialog, .rep-shift-summary-card, .rep-stat-box, .rep-photo-archive-card, .rep-overtime-state, .rep-overtime-form, .rep-queue-panel, .rep-route-card, .rep-tutorial-card, .rep-checklist-card) {
+  border-color: var(--madar-border);
+  border-radius: 12px;
+  color: var(--madar-text);
+  background: var(--madar-surface);
+  box-shadow: none;
+}
+#madar-app .rep-app :is(.rep-machine-grid, .rep-tab-view, .rep-bottom-nav) { border-color: var(--madar-border); background: var(--madar-surface); }
+#madar-app .rep-app :is(.rep-machine-name, .rep-folder-name strong, .rep-route-heading h2, .rep-progress-copy strong, .rep-shift-summary-card h3) { color: var(--madar-text); font-weight: 500; letter-spacing: 0; }
+#madar-app .rep-app :is(.rep-machine-address, .rep-folder-name small, .rep-progress-foot, .rep-route-heading h2 small, .rep-app-footer) { color: var(--madar-text-secondary); }
+#madar-app .rep-app :is(.rep-overtime-state, .rep-overtime-form, .rep-support-dialog) :is(input, select, textarea) {
+  border-color: var(--madar-border);
+  color: var(--madar-text);
+  background: var(--madar-surface-alt);
+  color-scheme: inherit;
+}
+#madar-app .rep-bottom-nav { border-top: 1px solid var(--madar-border); box-shadow: 0 -4px 16px rgba(17, 28, 36, .04); }
+#madar-app .rep-nav-item { color: var(--madar-text-secondary); }
+#madar-app .rep-nav-item.active { color: var(--madar-accent); background: var(--madar-accent-pale); }
+#madar-app .rep-app-footer { border-color: var(--madar-border); font-size: 13px; }
+#madar-app[data-theme="dark"] .rep-app :is(.rep-assignment-notice, .rep-storage-hint, .rep-review-note, .rep-overtime-state.pending) { color: var(--madar-warning); background: var(--madar-warning-pale); border-color: var(--madar-border); }
+#madar-app[data-theme="dark"] .rep-app :is(.rep-overtime-state.approved, .rep-overtime-state.done, .rep-machine-card.is-complete) { color: var(--madar-success); background: var(--madar-success-pale); border-color: var(--madar-border); }
+#madar-app[data-theme="dark"] .rep-app :is(.rep-overtime-state.rejected, .rep-storage-error) { color: var(--madar-danger); background: var(--madar-danger-pale); border-color: var(--madar-border); }
+#madar-app[data-theme="dark"] .rep-app :is(input, select, textarea) { color-scheme: dark; }
+#madar-app[data-theme="dark"] .rep-app :is(.rep-welcome-row h1, .rep-route-heading h2, .rep-empty-state h3, .rep-progress-copy strong, .rep-shift-summary-card h3, .rep-stat-value, .rep-photo-archive-card strong) { color: var(--madar-text); }
+#madar-app[data-theme="dark"] .rep-app :is(.rep-welcome-row h1 span, .rep-welcome-row p, .rep-route-heading h2 small, .rep-empty-state, .rep-empty-state p, .rep-progress-copy strong small, .rep-progress-foot, .rep-progress-foot small, .rep-stat-label, .rep-eyebrow) { color: var(--madar-text-secondary); }
+#madar-app[data-theme="dark"] .rep-app :is(.rep-empty-state, .rep-search, .rep-route-filters button, .rep-region-folder, .rep-region-folder > summary, .rep-machine-grid, .rep-machine-card, .rep-progress-card, .rep-attendance-card, .rep-stat-box, .rep-photo-archive-card, .rep-shift-summary-card, .rep-icon-button, .rep-logout-button, .rep-search button, .rep-button-light, .rep-map-toggle:not(.active)) {
+  border-color: var(--madar-border);
+  color: var(--madar-text-secondary);
+  background: var(--madar-surface);
+  box-shadow: none;
+}
+#madar-app[data-theme="dark"] .rep-app .rep-machine-card { color: var(--madar-text) !important; }
+#madar-app[data-theme="dark"] .rep-app :is(.rep-route-filters button.active, .rep-nav-item.active) { border-color: var(--madar-accent); color: var(--madar-accent); background: var(--madar-accent-pale); }
+#madar-app[data-theme="dark"] .rep-app :is(.rep-progress-foot b, .rep-folder-name strong, .rep-machine-name, .rep-machine-branch, .rep-machine-open, .rep-machine-status, .rep-search, .rep-search > span) { color: var(--madar-text); }
+#madar-app[data-theme="dark"] .rep-app .rep-route-filters b { color: var(--madar-text-secondary); background: var(--madar-raised); }
+#madar-app[data-theme="dark"] .rep-app :is(.rep-machine-card.is-complete, .rep-overtime-state.approved, .rep-overtime-state.done) { border-color: var(--madar-border); color: var(--madar-success); background: var(--madar-success-pale); }
+#madar-app[data-theme="dark"] .rep-app :is(.rep-machine-card.is-locked) { background: var(--madar-surface-alt); }
+#madar-app[data-theme="dark"] .rep-app :is(.rep-machine-address, .rep-folder-name small, .rep-empty-state p, .rep-progress-foot, .rep-progress-foot small, .rep-stat-label, .rep-shift-summary-card p, .rep-photo-archive-card small) { color: var(--madar-text-secondary); }
+#madar-app[data-theme="dark"] .rep-live-header { background: var(--madar-surface); }
+#madar-app[data-theme="dark"] .rep-search input,
+#madar-app[data-theme="dark"] .rep-search input[type="search"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]) { color: var(--madar-text); background: transparent; }
+#madar-app[data-theme="dark"] .rep-search input::placeholder { color: var(--madar-muted); }
+#madar-app[data-theme="dark"] .rep-search button { color: var(--madar-text-secondary); background: var(--madar-raised); }
+#madar-app[data-theme="dark"] .rep-bottom-nav { background: var(--madar-surface); }
+#madar-app .rep-lazy-loading { display: grid; min-height: 140px; place-items: center; padding: 18px; border: 1px solid var(--madar-border); border-radius: 12px; color: var(--madar-text-secondary); background: var(--madar-surface); font-size: 14px; }
+#madar-app .rep-lazy-loading-sheet { position: fixed; z-index: 80; inset: 0; min-height: 100dvh; border: 0; border-radius: 0; background: color-mix(in srgb, var(--madar-canvas) 90%, transparent); backdrop-filter: blur(3px); }
+
+/* Dark theme for map controls and data review surfaces; keep map tiles untouched */
+#madar-app[data-theme="dark"] :is(.supervisor-panel, .radar-panel, .radar-route-controls, .radar-representative-panel, .radar-analysis, .radar-period-day, .supervisor-review-card, .machine-map-card, .machine-directory-panel) {
+  border-color: var(--madar-border);
+  color: var(--madar-text);
+  background: var(--madar-surface);
+  box-shadow: none;
+}
+#madar-app[data-theme="dark"] :is(.radar-route-controls, .radar-representative-panel, .radar-analysis, .radar-period-day) :is(label, strong, span, small, summary) { color: var(--madar-text-secondary); }
+#madar-app[data-theme="dark"] .radar-analysis-metrics article { border-color: var(--madar-border); background: var(--madar-surface-alt); }
+#madar-app[data-theme="dark"] .radar-analysis-metrics article strong { color: var(--madar-text); }
+#madar-app[data-theme="dark"] :is(.radar-route-controls, .radar-representative-panel) :is(input, select) { border-color: var(--madar-border); color: var(--madar-text); background: var(--madar-surface-alt); color-scheme: dark; }
+#madar-app[data-theme="dark"] .madar-topbar .madar-notification-trigger { border-color: var(--madar-border); color: var(--madar-text-secondary); background: var(--madar-surface-alt); }
+
+/* Narrow layouts */
+@media (max-width: 1120px) {
+  #madar-app .madar-status-pills { display: none; }
+  #madar-app .madar-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  #madar-app .madar-sidebar { width: min(288px, calc(100vw - 44px)); transform: translateX(105%); }
+  #madar-app .madar-sidebar.open { transform: translateX(0); }
+  #madar-app .madar-workspace { margin-right: 0; }
+  #madar-app .madar-mobile-menu { display: inline-flex; }
+  #madar-app .madar-topbar { min-height: 60px; padding-inline: 16px; }
+  #madar-app .madar-topbar-context { display: none; }
+  #madar-app .madar-main { padding: 20px 20px 40px; }
+  #madar-app .auth-layout { grid-template-columns: 1fr; max-width: 640px; }
+  #madar-app .auth-story { min-height: 280px; border-radius: 15px 15px 0 0; }
+  #madar-app .auth-card-wrap { padding: 32px; }
+}
+@media (max-width: 640px) {
+  #madar-app { font-size: 15px; }
+  #madar-app .madar-main { padding: 16px 16px 32px; }
+  #madar-app .madar-topbar { gap: 8px; padding-inline: 12px; }
+  #madar-app .madar-topbar-title { font-size: 15px; }
+  #madar-app .madar-user-copy { display: none; }
+  #madar-app .madar-account-actions { gap: 4px; }
+  #madar-app .madar-logout-button { width: 40px; min-width: 40px; padding: 0; }
+  #madar-app .madar-logout-button > span:not(.madar-icon) { display: none; }
+  #madar-app .madar-page-header { align-items: flex-start; flex-direction: column; margin-bottom: 20px; }
+  #madar-app .madar-page-actions { width: 100%; flex-wrap: wrap; }
+  #madar-app .madar-page-heading { font-size: 24px; }
+  #madar-app .madar-grid-2,
+  #madar-app .madar-grid-3,
+  #madar-app .madar-grid-4 { grid-template-columns: 1fr; }
+  #madar-app .madar-panel-pad { padding: 16px; }
+  #madar-app .madar-panel-header { padding: 14px 16px; }
+  #madar-app .madar-panel-body { padding: 14px 16px; }
+  #madar-app .madar-table th,
+  #madar-app .madar-table td { padding: 10px 12px; }
+  #madar-app .madar-list-toolbar { align-items: stretch; flex-direction: column; }
+  #madar-app .madar-list-toolbar .madar-tabs,
+  #madar-app .madar-list-toolbar .madar-search { width: 100%; flex: 0 1 auto; }
+  #madar-app .auth-screen { padding-inline: 16px; }
+  #madar-app .auth-header { gap: 12px; }
+  #madar-app .auth-brand-copy strong { font-size: 22px; }
+  #madar-app .auth-layout { margin-block: 18px; border-radius: 12px; }
+  #madar-app .auth-story { min-height: 236px; padding: 24px; border-radius: 11px 11px 0 0; }
+  #madar-app .auth-story h1 { margin-block: 12px 8px; font-size: 27px; }
+  #madar-app .auth-story-content > p { font-size: 14px; }
+  #madar-app .auth-story-points { grid-template-columns: 1fr; gap: 8px; margin-top: 16px; }
+  #madar-app .auth-story-points span { align-items: center; }
+  #madar-app .auth-story-foot { display: none; }
+  #madar-app .auth-card-wrap { padding: 24px 20px; }
+  #madar-app .auth-card h2 { font-size: 23px; }
+  #madar-app .auth-footer { gap: 8px; font-size: 11px; }
+  #madar-app .rep-live-header { flex-wrap: wrap; gap: 8px 12px; }
+  #madar-app .rep-live-brand { min-width: 0; }
+  #madar-app .radar-dashboard { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #madar-app *, #madar-app *::before, #madar-app *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+
+#madar-app .madar-nav-group + .madar-nav-group { margin-top: 16px; }
+#madar-app .madar-nav-group-items { display: grid; gap: 3px; margin-top: 6px; }
+#madar-app .auth-brand-copy strong { color: var(--madar-text); font-size: 24px; font-weight: 500; letter-spacing: 0; }
+#madar-app .auth-brand-copy small { color: var(--madar-muted); font-size: 13px; font-weight: 400; }
+#madar-app .auth-process { display: flex; align-items: center; gap: 10px; margin-top: 28px; padding: 16px; border: 1px solid var(--madar-border); border-radius: 10px; background: var(--madar-surface); }
+#madar-app .auth-process-stop { display: grid; flex: 0 0 auto; justify-items: center; gap: 8px; color: var(--madar-text-secondary); font-size: 13px; }
+#madar-app .auth-process-stop i { display: block; width: 12px; height: 12px; border: 2px solid var(--madar-accent); border-radius: 50%; background: var(--madar-surface); }
+#madar-app .auth-process-stop i.end { border-radius: 3px; background: var(--madar-accent); }
+#madar-app .auth-process-line { min-width: 20px; height: 1px; flex: 1; background: var(--madar-border); }
+#madar-app .auth-password-input input { padding-right: 12px; padding-left: 68px; }
+#madar-app .auth-password-input button { right: auto; left: 8px; }
+
+@media (max-width: 640px) {
+  #madar-app .auth-process { gap: 6px; margin-top: 18px; padding: 12px 8px; }
+  #madar-app .auth-process-stop { gap: 6px; font-size: 12px; text-align: center; }
+  #madar-app .auth-process-line { min-width: 8px; }
+}
+
+/* Representative visit sheet */
+#madar-app .rep-sheet-backdrop { z-index: 110; }
+#madar-app[data-theme="dark"] :is(.rep-visit-sheet, .rep-sheet-header, .rep-sheet-footer, .rep-wrong-machine-report, .rep-photo-card, .rep-muted-box) {
+  border-color: var(--madar-border);
+  color: var(--madar-text);
+  background: var(--madar-surface);
+  box-shadow: none;
+}
+#madar-app[data-theme="dark"] .rep-sheet-header { background: var(--madar-surface-alt); }
+#madar-app[data-theme="dark"] .rep-sheet-header :is(h2, p) { color: var(--madar-text); }
+#madar-app[data-theme="dark"] .rep-sheet-header p,
+#madar-app[data-theme="dark"] .rep-section-title > small,
+#madar-app[data-theme="dark"] .rep-photo-preview > small,
+#madar-app[data-theme="dark"] .rep-watermark-note,
+#madar-app[data-theme="dark"] .rep-notes-field > span small { color: var(--madar-text-secondary); }
+#madar-app[data-theme="dark"] .rep-machine-mark { border-color: var(--madar-border); color: var(--madar-accent); background: var(--madar-accent-pale); }
+#madar-app[data-theme="dark"] :is(.rep-gps-strip, .rep-geofence-status, .rep-machine-verification, .rep-captured-pending-list li) {
+  border-color: var(--madar-border);
+  color: var(--madar-warning);
+  background: var(--madar-warning-pale);
+}
+#madar-app[data-theme="dark"] .rep-gps-strip.has-fix,
+#madar-app[data-theme="dark"] .rep-geofence-status:not(.outside),
+#madar-app[data-theme="dark"] .rep-machine-verification.verified { color: var(--madar-success); background: var(--madar-success-pale); }
+#madar-app[data-theme="dark"] .rep-geofence-status.outside,
+#madar-app[data-theme="dark"] .rep-inline-error { color: var(--madar-danger); background: var(--madar-danger-pale); }
+#madar-app[data-theme="dark"] .rep-machine-verification :is(strong, small) { color: inherit; }
+#madar-app[data-theme="dark"] .rep-correction-form { border-color: var(--madar-border); }
+#madar-app[data-theme="dark"] .rep-correction-form :is(p, label, input[type="file"], .rep-correction-file) { color: var(--madar-text-secondary); }
+#madar-app[data-theme="dark"] .rep-correction-form input:not([type="file"]),
+#madar-app[data-theme="dark"] .rep-correction-form textarea,
+#madar-app[data-theme="dark"] .rep-notes-field textarea,
+#madar-app[data-theme="dark"] .rep-map-pack-row select {
+  border-color: var(--madar-border);
+  color: var(--madar-text);
+  background: var(--madar-surface-alt);
+  color-scheme: dark;
+}
+#madar-app[data-theme="dark"] .rep-notes-field { color: var(--madar-text); }
+#madar-app[data-theme="dark"] .rep-notes-field textarea::placeholder { color: var(--madar-muted); }
+#madar-app[data-theme="dark"] .rep-condition-option,
+#madar-app[data-theme="dark"] .rep-reason-chip,
+#madar-app[data-theme="dark"] .rep-camera-button {
+  border-color: var(--madar-border) !important;
+  color: var(--madar-text) !important;
+  background: var(--madar-surface-alt) !important;
+}
+#madar-app[data-theme="dark"] .rep-condition-option.selected,
+#madar-app[data-theme="dark"] .rep-reason-chip.selected {
+  border-color: var(--madar-accent) !important;
+  color: var(--madar-accent) !important;
+  background: var(--madar-selected) !important;
+}
+#madar-app[data-theme="dark"] .rep-condition-option > span,
+#madar-app[data-theme="dark"] .rep-reason-chip > span { border-color: var(--madar-border); color: var(--madar-text-secondary); background: var(--madar-raised); }
+#madar-app[data-theme="dark"] .rep-condition-option.selected > span,
+#madar-app[data-theme="dark"] .rep-reason-chip.selected > span { border-color: var(--madar-accent); color: var(--madar-on-accent); background: var(--madar-accent); }
+#madar-app[data-theme="dark"] .rep-camera-button:not(:disabled):hover { border-color: var(--madar-accent) !important; background: var(--madar-selected) !important; }
+#madar-app[data-theme="dark"] .rep-camera-icon { border-color: var(--madar-border); color: var(--madar-accent); background: var(--madar-accent-pale); }
+#madar-app[data-theme="dark"] .rep-photo-card-head h3,
+#madar-app[data-theme="dark"] .rep-section-title h3 { color: var(--madar-text); }
+#madar-app[data-theme="dark"] .rep-photo-state { color: var(--madar-warning); background: var(--madar-warning-pale); }
+#madar-app[data-theme="dark"] .rep-photo-state.is-ready { color: var(--madar-success); background: var(--madar-success-pale); }
+#madar-app[data-theme="dark"] .rep-phase-tab { border-color: var(--madar-border); color: var(--madar-text-secondary); background: var(--madar-surface-alt); }
+#madar-app[data-theme="dark"] .rep-phase-tab.active { border-color: var(--madar-accent); color: var(--madar-accent); background: var(--madar-selected); }
+#madar-app[data-theme="dark"] .rep-phase-tab.active b { color: var(--madar-on-accent); background: var(--madar-accent); }
+#madar-app[data-theme="dark"] .rep-sheet-footer { border-top-color: var(--madar-border); }
+#madar-app[data-theme="dark"] .rep-sheet-footer .rep-button-light,
+#madar-app[data-theme="dark"] .rep-wrong-machine-report .rep-button-light,
+#madar-app[data-theme="dark"] .rep-machine-verification .rep-button-light {
+  border-color: var(--madar-border);
+  color: var(--madar-text) !important;
+  background: var(--madar-surface-alt);
+}
+#madar-app[data-theme="dark"] .rep-app .rep-visit-sheet .rep-button-light {
+  border-color: var(--madar-border);
+  color: var(--madar-text) !important;
+  background: var(--madar-surface-alt);
+}
+#madar-app[data-theme="dark"] .rep-inline-error { border-color: var(--madar-border); }
+#madar-app[data-theme="dark"] .rep-photo-preview img { border-color: var(--madar-border); background: var(--madar-surface-alt); }

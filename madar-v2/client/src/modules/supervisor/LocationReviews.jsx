@@ -43,7 +43,7 @@ export default function LocationReviews() {
     finally { setBusy(null); }
   };
   return <section className="location-reviews-panel" aria-label="مراجعة مواقع الماكينات">
-    <header className="location-reviews-header"><div><span className="location-reviews-eyebrow">LOCATION QA · GEOFENCE APPROVALS</span><h2>مراجعة مواقع الماكينات</h2></div><span className="location-reviews-count">{requests.length}</span><button type="button" className="location-reviews-refresh" onClick={() => void refresh()}>تحديث الطلبات</button></header>
+    <header className="location-reviews-header"><div><span className="location-reviews-eyebrow">مراجعة المواقع · اعتماد التغييرات</span><h2>مراجعة مواقع الماكينات</h2></div><span className="location-reviews-count">{requests.length}</span><button type="button" className="location-reviews-refresh" onClick={() => void refresh()}>تحديث الطلبات</button></header>
     {error && <p className="location-reviews-error" role="alert">{error}</p>}
     {!requests.length && <p className="location-reviews-empty">لا توجد مقترحات موقع معلقة.</p>}
     <div className="location-review-list">{requests.map((request) => <article className="location-review-card" key={request.id}>

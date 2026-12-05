@@ -443,6 +443,10 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
       <QuotationEstimatorModal
         open={estimatorOpen}
         onClose={() => setEstimatorOpen(false)}
+        onRequestCutPlan={() => {
+          setEstimatorOpen(false);
+          setCutPlanOpen(true);
+        }}
         clients={clients ?? []}
         cutPlan={cutPlanDraft}
         onClearCutPlan={() => setCutPlanDraft(null)}

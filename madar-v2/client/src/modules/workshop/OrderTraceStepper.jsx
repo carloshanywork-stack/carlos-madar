@@ -423,8 +423,8 @@ export default function OrderTraceStepper({ trace, canViewFinance = false, onRel
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
                   <div><strong>سعر البيع الصافي:</strong> {canViewFinance ? formatMoney(costing.salePriceCents) : '—'}</div>
                   <div><strong>تكلفة الخامات:</strong> {canViewFinance ? formatMoney(costing.materialCostCents) : '—'}</div>
-                  <div><strong>أجور الفنيين:</strong> {canViewFinance ? formatMoney(costing.laborCostCents) : '—'}</div>
-                  <div><strong>تشغيل الماكينات:</strong> {canViewFinance ? formatMoney(costing.machineCostCents) : '—'}</div>
+                  <div><strong>أجور الفنيين:</strong> {canViewFinance ? (costing.laborCostCents == null ? 'غير متاح' : formatMoney(costing.laborCostCents)) : '—'}</div>
+                  <div><strong>تشغيل الماكينات:</strong> {canViewFinance ? (costing.machineCostCents == null ? 'غير متاح' : formatMoney(costing.machineCostCents)) : '—'}</div>
                   <div><strong>إجمالي التكلفة الفعلية:</strong> <strong style={{ color: '#e11d48' }}>{canViewFinance ? formatMoney(costing.totalCostCents) : '—'}</strong></div>
                   <div><strong>مجمل الربح الفعلي:</strong> <strong style={{ color: '#16a34a' }}>{canViewFinance ? formatMoney(costing.grossProfitCents) : '—'}</strong></div>
                   <div><strong>هامش الربح الفعلي:</strong> <strong>{costing.marginPercent}%</strong></div>

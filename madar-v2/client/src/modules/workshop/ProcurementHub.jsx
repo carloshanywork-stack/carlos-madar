@@ -345,9 +345,9 @@ export default function ProcurementHub({ canMutate = false, canViewFinance = fal
       <div className="madar-list-toolbar" style={{ marginBottom: 16 }}>
         <Tabs
           items={[
-            { value: 'orders', label: 'أوامر الشراء (PO)', count: orders?.length },
-            { value: 'receipts', label: 'أذون استلام البضاعة (GRN)', count: receipts?.length },
-            { value: 'requests', label: 'طلبات الشراء (PR)', count: requests?.length },
+            { value: 'orders', label: 'أوامر الشراء', count: orders?.length },
+            { value: 'receipts', label: 'أذون استلام البضاعة', count: receipts?.length },
+            { value: 'requests', label: 'طلبات الشراء', count: requests?.length },
           ]}
           value={subTab}
           onChange={(val) => { setSubTab(val); setStatusFilter('all'); setSearch(''); }}

@@ -90,7 +90,7 @@ export default function CustomerSignatureModal({
       <div className="rep-signature-modal-card">
         <div className="rep-signature-modal-header">
           <div>
-            <h3>✍️ توقيع مسؤول العميل على الاستلام</h3>
+            <h3>توقيع مسؤول العميل على الاستلام</h3>
             <p>تأكيد إتمام أعمال الصيانة وتسليم الماكينة {machineCode ? `(#${machineCode})` : ''}</p>
           </div>
           <button type="button" className="btn-close-modal" onClick={onClose}>✕</button>
@@ -132,7 +132,7 @@ export default function CustomerSignatureModal({
 
         <div className="rep-signature-footer">
           <button type="button" className="btn-clear-sig" onClick={clearCanvas}>
-            🔄 مسح التوقيع
+            مسح التوقيع
           </button>
           <div className="action-buttons">
             <button type="button" className="btn-cancel" onClick={onClose}>

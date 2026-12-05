@@ -1,45 +1,49 @@
 #madar-app {
-  font-family: "Cairo", "IBM Plex Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+  font-family: "Noto Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   color-scheme: light;
-  --madar-ink: #15243a;
-  --madar-ink-soft: #213550;
-  --madar-accent: #187b68;
-  --madar-accent-strong: #116754;
+  --madar-canvas: #f5f7fa;
+  --madar-surface: #ffffff;
+  --madar-surface-alt: #eef1f4;
+  --madar-surface-subtle: #f8f9fb;
+  --madar-raised: #e7ebef;
+  --madar-sidebar: #ffffff;
+  --madar-ink: #202a32;
+  --madar-ink-soft: #35424b;
+  --madar-text: #202a32;
+  --madar-text-bright: #151c21;
+  --madar-text-secondary: #4f5b63;
+  --madar-muted: #64717a;
+  --madar-text-muted: var(--madar-muted);
+  --madar-border: #d9e0e5;
+  --madar-border-subtle: rgba(32, 42, 50, 0.08);
+  --madar-accent: #176d58;
+  --madar-accent-strong: #105542;
   --madar-on-accent: #ffffff;
   --madar-on-success: #ffffff;
-  --madar-accent-pale: #e7f4ef;
-  --madar-gold: #dcaa52;
-  --madar-kicker: #187b68;
-  --madar-text: #17263c;
-  --madar-text-bright: #15243a;
-  --madar-text-muted: var(--madar-muted);
-  --madar-muted: #748197;
-  --madar-border: #e4e9ef;
-  --madar-surface: #ffffff;
-  --madar-surface-alt: #f5f7fa;
-  --madar-surface-subtle: var(--madar-surface-alt);
-  --madar-canvas: #f2f5f8;
+  --madar-accent-pale: #e8f2ee;
   --madar-primary: var(--madar-accent);
-  --madar-selected: #e8f2ff;
-  --madar-danger: #bd4e51;
-  --madar-danger-pale: #fff2f2;
-  --madar-warning: #ae741d;
-  --madar-warning-pale: #fff8e6;
-  --madar-success: #27866d;
-  --madar-success-pale: #e7f4ef;
-  --madar-focus-ring: rgba(24, 123, 104, 0.28);
-  --madar-shadow: 0 16px 42px rgba(24, 43, 69, 0.08);
-  --madar-page-gutter: clamp(14px, 2.5vw, 42px);
+  --madar-selected: #e9f2ee;
+  --madar-hover: #f0f3f5;
+  --madar-gold: #946513;
+  --madar-kicker: var(--madar-muted);
+  --madar-danger: #b13e42;
+  --madar-danger-pale: #f9ebeb;
+  --madar-warning: #855e0c;
+  --madar-warning-pale: #f6f0df;
+  --madar-success: #216e4b;
+  --madar-success-pale: #e9f2ec;
+  --madar-focus-ring: rgba(23, 109, 88, 0.32);
+  --madar-shadow: 0 8px 24px rgba(18, 30, 38, 0.07);
+  --madar-page-gutter: clamp(20px, 2.4vw, 32px);
   --madar-safe-top: env(safe-area-inset-top, 0px);
   --madar-safe-right: env(safe-area-inset-right, 0px);
   --madar-safe-bottom: env(safe-area-inset-bottom, 0px);
   --madar-safe-left: env(safe-area-inset-left, 0px);
 
-  /* Typography Scale */
-  --madar-font-sans: "Cairo", "IBM Plex Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
-  --madar-font-mono: Consolas, "SFMono-Regular", Menlo, monospace;
+  --madar-font-sans: "Noto Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+  --madar-font-mono: "IBM Plex Mono", Consolas, "SFMono-Regular", Menlo, monospace;
   --madar-text-2xs: 10px;
   --madar-text-xs: 11px;
   --madar-text-sm: 12px;
@@ -50,66 +54,58 @@
   --madar-text-3xl: 28px;
   --madar-weight-normal: 500;
   --madar-weight-medium: 650;
+  --madar-weight-semibold: 600;
   --madar-weight-bold: 800;
   --madar-weight-heavy: 900;
 
-  /* Radius Scale */
   --madar-radius-sm: 8px;
   --madar-radius-md: 10px;
   --madar-radius-lg: 14px;
   --madar-radius-xl: 16px;
   --madar-radius-full: 999px;
 
-  /* Component Accent Bridges */
   --rep-green: var(--madar-accent);
   --rep-green-dark: var(--madar-accent-strong);
   --rep-green-pale: var(--madar-accent-pale);
   min-height: 100vh;
   min-height: 100dvh;
+  overflow-x: clip;
   color: var(--madar-text);
   background: var(--madar-canvas);
 }
 
 #madar-app[data-theme="dark"] {
   color-scheme: dark;
-  --madar-canvas: #0b0f17;
-  --madar-surface: #131b27;
-  --madar-surface-alt: #1a2434;
-  --madar-ink: #0d1624;
-  --madar-ink-soft: #172232;
-  --madar-border: #233044;
-  --madar-border-subtle: rgba(255, 255, 255, 0.07);
-  --madar-accent: #14b8a6;
-  --madar-accent-strong: #0d9488;
-  --madar-on-accent: #05231f;
-  --madar-on-success: #05231f;
-  --madar-accent-pale: rgba(20, 184, 166, 0.14);
-  --madar-gold: #fbbf24;
-  --madar-kicker: #e5b869;
-  --madar-text: #f1f5f9;
-  --madar-text-bright: #ffffff;
-  --madar-text-muted: var(--madar-muted);
-  --madar-muted: #94a3b8;
-  --madar-surface-subtle: var(--madar-surface-alt);
+  --madar-canvas: #0d1117;
+  --madar-surface: #141a21;
+  --madar-surface-alt: #1b232b;
+  --madar-surface-subtle: #11171e;
+  --madar-raised: #242e37;
+  --madar-sidebar: #11171e;
+  --madar-ink: #eef1f3;
+  --madar-ink-soft: #d4dbe0;
+  --madar-text: #e9eef1;
+  --madar-text-bright: #f5f7f8;
+  --madar-text-secondary: #bbc5cc;
+  --madar-muted: #9ba7af;
+  --madar-border: #303a42;
+  --madar-border-subtle: rgba(235, 241, 244, 0.08);
+  --madar-accent: #69c8a8;
+  --madar-accent-strong: #8ad8bc;
+  --madar-on-accent: #11211a;
+  --madar-on-success: #102219;
+  --madar-accent-pale: #1d302a;
   --madar-primary: var(--madar-accent);
-  --madar-selected: #1e3048;
-  --madar-hover: #1c2738;
-  --madar-danger: #f87171;
-  --madar-danger-pale: rgba(248, 113, 113, 0.14);
-  --madar-warning: #fbbf24;
-  --madar-warning-pale: rgba(251, 191, 36, 0.14);
-  --madar-success: #34d399;
-  --madar-success-pale: rgba(52, 211, 153, 0.14);
-  --madar-focus-ring: rgba(20, 184, 166, 0.38);
-  --madar-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.05);
-}
-
-#madar-app, #madar-app *, #madar-app *::before, #madar-app *::after { box-sizing: border-box; }
-#madar-app { font-size: 14px; line-height: 1.55; }
-#madar-app button, #madar-app input, #madar-app select, #madar-app textarea { font: inherit; }
-#madar-app button { color: inherit; }
-#madar-app button:focus-visible, #madar-app a:focus-visible, #madar-app input:focus-visible,
-#madar-app select:focus-visible, #madar-app textarea:focus-visible {
-  outline: 3px solid var(--madar-focus-ring, rgba(24, 123, 104, 0.24));
-  outline-offset: 2px;
+  --madar-selected: #20302b;
+  --madar-hover: #202a31;
+  --madar-gold: #e1bb69;
+  --madar-kicker: #bac4c9;
+  --madar-danger: #ee8786;
+  --madar-danger-pale: #3a2527;
+  --madar-warning: #e6c477;
+  --madar-warning-pale: #352f21;
+  --madar-success: #80d0a7;
+  --madar-success-pale: #21372b;
+  --madar-focus-ring: rgba(105, 200, 168, 0.42);
+  --madar-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
 }

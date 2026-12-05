@@ -3,7 +3,7 @@ import RepSupportPanel from './RepSupportPanel.jsx';
 import RepCustodyPanel from './RepCustodyPanel.jsx';
 import { getNativePhotoArchiveStatus, chooseNativePhotoArchiveFolder } from './native-bridges.js';
 import { subscribeNativeOperations } from './native-bridges.js';
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, apiUrl } from '../../lib/api.js';
 import { distanceBetweenGpsPointsMeters, getAdaptiveGpsInterval, GPS_POLLING } from './gps-adaptive.js';
 import {
@@ -68,6 +68,7 @@ import {
 } from './native-bridges.js';
 import { mergeMachineActions } from './queue-recovery.js';
 import NotificationBell from '../../components/notifications/NotificationBell.jsx';
+import Icon from '../../components/ui/Icon.jsx';
 import './rep.css';
 
 const MachineVisitSheet = lazy(() => import('./MachineVisitSheet.jsx'));
@@ -292,7 +293,7 @@ function Tutorial({ onFinish, nativeApp }) {
             {tutorials.map((item, index) => <span key={item.number} className={index === slide ? 'active' : ''} />)}
           </div>
           {slide === tutorials.length - 1 ? (
-            <button className="rep-button rep-button-primary rep-tutorial-next" onClick={onFinish} type="button">ابدأ العمل الآن 🚀</button>
+          <button className="rep-button rep-button-primary rep-tutorial-next" onClick={onFinish} type="button">ابدأ العمل الآن</button>
           ) : (
             <button className="rep-button rep-button-primary rep-tutorial-next" onClick={() => setSlide((value) => value + 1)} type="button">التالي <span aria-hidden="true">←</span></button>
           )}
@@ -2055,7 +2056,7 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
           </span>
           {pendingQueueCount > 0 && (
             <button className="rep-queue-count" type="button" onClick={() => void handleFullRefresh()} disabled={routeLoading} aria-label="مزامنة العناصر المعلقة" title="مزامنة فورية">
-              <span>⏳</span><b>{pendingQueueCount}</b><small>معلق · مزامنة ↻</small>
+              <Icon name="clock" size={15} /><b>{pendingQueueCount}</b><small>معلق · مزامنة</small>
             </button>
           )}
           <NotificationBell user={user} online={serverState === 'online' && networkOnline && !offlineOnly} variant="rep" />
@@ -2174,7 +2175,7 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
               </div>
               <div className="rep-stat-box">
                 <span className="rep-stat-label">حالة الدوام</span>
-                <span className="rep-stat-value">{attendanceIsOpen ? '🟢 نشط' : attendanceIsClosed ? '⚪ مغلق' : '⏳ لم يبدأ'}</span>
+                <span className={`rep-stat-value ${attendanceIsOpen ? 'is-active' : attendanceIsClosed ? 'is-closed' : 'is-pending'}`}>{attendanceIsOpen ? 'نشط' : attendanceIsClosed ? 'مغلق' : 'لم يبدأ'}</span>
               </div>
               <div className="rep-stat-box">
                 <span className="rep-stat-label">ماكينات اليوم</span>
@@ -2199,7 +2200,7 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
         <div className="rep-tab-view rep-tab-route">
           {!attendance?.clock_in_time && !attendanceIsClosed && (
             <div className="rep-shift-banner-alert" onClick={() => setActiveTab('shift')}>
-              <span>⏱️ <strong>تنبيه:</strong> لم يتم تسجيل حضور الوردية بعد.</span>
+              <span><Icon name="clock" size={16} /> <strong>تنبيه:</strong> لم يتم تسجيل حضور الوردية بعد.</span>
               <b>سجّل البصمة الآن ←</b>
             </div>
           )}
@@ -2249,20 +2250,24 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
             </div>
 
             {storageError && <p className="rep-storage-error" role="alert">{storageError}</p>}
-            {showOfflineMap && <OfflineMapPanel
-              route={route}
-              gps={gps}
-              online={serverState === 'online' && networkOnline}
-              offlineOnly={offlineOnly}
-              onMachineSelect={(machine) => setSelectedMachine(machine)}
-            />}
+            {showOfflineMap && (
+              <Suspense fallback={<div className="rep-lazy-loading" role="status">جارٍ تحميل خريطة الماكينات…</div>}>
+                <OfflineMapPanel
+                  route={route}
+                  gps={gps}
+                  online={serverState === 'online' && networkOnline}
+                  offlineOnly={offlineOnly}
+                  onMachineSelect={(machine) => setSelectedMachine(machine)}
+                />
+              </Suspense>
+            )}
 
             {filteredRegions.length ? (
               <div className="rep-region-list">
                 {filteredRegions.map((region) => {
                   const done = region.machines.filter((machine) => machine.isCompleted).length;
                   return (
-                    <details className="rep-region-folder" key={`${region.regionName}-${query.trim() ? 'search' : 'browse'}`} defaultOpen={Boolean(query.trim())}>
+                    <details className="rep-region-folder" key={`${region.regionName}-${query.trim() ? 'search' : 'browse'}`} open={query.trim() ? true : undefined}>
                       <summary>
                         <span className="rep-folder-icon" aria-hidden="true">▰</span>
                         <span className="rep-folder-name"><strong>{region.regionName}</strong><small>{region.machines.length} ماكينة · {done} مكتملة</small></span>
@@ -2278,7 +2283,7 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
                               onClick={() => setSelectedMachine({ ...machine, regionName: region.regionName })}
                               disabled={machine.canVisit === false}
                             >
-                              <div className="rep-machine-card-top"><span className="rep-machine-code" dir="ltr">{machine.machineCode}</span><span className="rep-machine-status">{machine.reviewStatus === 'pending' ? '🟣 بانتظار مراجعة الصور' : machine.workStatus === 'done' ? '✅ تم' : machine.workStatus === 'in_progress' ? '🟠 قيد التنفيذ' : machine.correctionPending ? '⚠️ بلاغ تصحيح قيد المراجعة' : machine.reviewStatus === 'reshoot' ? '🔁 إعادة تصوير' : machine.canVisit === false ? 'مغلقة' : '⏳ متبقية'}</span></div>
+                              <div className="rep-machine-card-top"><span className="rep-machine-code" dir="ltr">{machine.machineCode}</span><span className="rep-machine-status">{machine.reviewStatus === 'pending' ? 'بانتظار مراجعة الصور' : machine.workStatus === 'done' ? 'تم' : machine.workStatus === 'in_progress' ? 'قيد التنفيذ' : machine.correctionPending ? 'بلاغ تصحيح قيد المراجعة' : machine.reviewStatus === 'reshoot' ? 'إعادة تصوير' : machine.canVisit === false ? 'مغلقة' : 'متبقية'}</span></div>
                               <small className="rep-work-order-code">أمر الصيانة · {machine.workOrderCode}</small>
                               {machine.clientName && <strong className="rep-machine-branch">{machine.clientName}</strong>}
                               <span className="rep-machine-name">{machine.arabicName || `ماكينة ${machine.machineCode}`}</span>
@@ -2325,7 +2330,7 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
           onClick={() => { setShowQueue(false); setActiveTab('shift'); }}
           aria-label="تبويب الوردية"
         >
-          <span className="rep-nav-icon">{attendanceIsOpen ? '🟢' : '⏱️'}</span>
+          <Icon name="clock" size={20} className="rep-nav-icon" />
           <span className="rep-nav-label">الوردية</span>
         </button>
         <button
@@ -2334,7 +2339,7 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
           onClick={() => { setShowQueue(false); setActiveTab('route'); }}
           aria-label="تبويب خط السير"
         >
-          <span className="rep-nav-icon">📋</span>
+          <Icon name="map" size={20} className="rep-nav-icon" />
           <span className="rep-nav-label">خط السير</span>
           {routeFilterCounts.remaining > 0 && (
             <span className="rep-nav-badge">{routeFilterCounts.remaining}</span>
@@ -2346,7 +2351,7 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
           onClick={() => { setShowQueue(false); setActiveTab('tickets'); }}
           aria-label="تبويب البلاغات"
         >
-          <span className="rep-nav-icon">💬</span>
+          <Icon name="file" size={20} className="rep-nav-icon" />
           <span className="rep-nav-label">البلاغات</span>
         </button>
         <button
@@ -2355,7 +2360,7 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
           onClick={() => { setShowQueue(false); setActiveTab('custody'); }}
           aria-label="تبويب عهدة الصيانة"
         >
-          <span className="rep-nav-icon">🧰</span>
+          <Icon name="wallet" size={20} className="rep-nav-icon" />
           <span className="rep-nav-label">العهدة</span>
         </button>
       </nav>
@@ -2365,7 +2370,11 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
         <span>{gps ? `آخر GPS: ${formatGps(gps)}` : visibleGpsError || (nativeApp ? 'جاري تحديد موقع GPS...' : 'يُسجّل GPS مع الحضور والانصراف والزيارة')}</span>
       </footer>
 
-      {selectedMachine && <MachineVisitSheet machine={{ ...selectedMachine, ...(route?.regions ?? []).flatMap((region) => region.machines).find((machine) => machine.cardId === selectedMachine.cardId) }} repId={userId} repName={user.fullName} reasons={reasons} gps={gps} gpsError={visibleGpsError} captureLocation={captureVisitLocation} onStartWork={startMachineWork} onStopWork={stopMachineWork} onClose={() => setSelectedMachine(null)} onSave={saveVisit} onConfirmLocation={confirmSelectedMachineLocation} onReportCorrection={submitSelectedMachineCorrection} onRequestLocationChange={submitSelectedMachineLocationChange} />}
+      {selectedMachine && (
+        <Suspense fallback={<div className="rep-lazy-loading rep-lazy-loading-sheet" role="status">جارٍ فتح بطاقة الماكينة…</div>}>
+          <MachineVisitSheet machine={{ ...selectedMachine, ...(route?.regions ?? []).flatMap((region) => region.machines).find((machine) => machine.cardId === selectedMachine.cardId) }} repId={userId} repName={user.fullName} reasons={reasons} gps={gps} gpsError={visibleGpsError} captureLocation={captureVisitLocation} onStartWork={startMachineWork} onStopWork={stopMachineWork} onClose={() => setSelectedMachine(null)} onSave={saveVisit} onConfirmLocation={confirmSelectedMachineLocation} onReportCorrection={submitSelectedMachineCorrection} onRequestLocationChange={submitSelectedMachineLocationChange} />
+        </Suspense>
+      )}
       {tutorialOpen && <Tutorial nativeApp={nativeApp} onFinish={finishTutorial} />}
       {toast && <div className="rep-toast" role="status">✓ {toast}</div>}
     </main>

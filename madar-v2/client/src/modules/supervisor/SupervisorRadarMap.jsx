@@ -91,7 +91,7 @@ function createStopMarkerHtml(stop) {
   return `
     <div class="radar-leaflet-stop-marker ${isLoitering ? 'is-loitering' : ''}">
       <div class="radar-stop-pin-dot"></div>
-      <div class="radar-stop-pin-badge">${isLoitering ? '⚠️ ' : ''}${stop.durationMinutes || 0} د</div>
+      <div class="radar-stop-pin-badge">${isLoitering ? 'توقف طويل · ' : ''}${stop.durationMinutes || 0} د</div>
     </div>
   `;
 }
@@ -109,7 +109,7 @@ function createMachineMarkerHtml(machine) {
   const badgeColor = isApproved ? '#10b981' : '#f59e0b';
   return `
     <div class="radar-leaflet-machine-marker" style="--machine-color: ${badgeColor};" title="ماكينة: ${machine.machineCode}">
-      <div class="radar-machine-icon">⚙️</div>
+      <div class="radar-machine-icon" aria-hidden="true">م</div>
       <div class="radar-machine-code">${formatMachineLabel(machine.machineCode)}</div>
     </div>
   `;
@@ -395,7 +395,7 @@ export default function SupervisorRadarMap({
           </div>
           <div class="radar-popup-grid">
             <div class="address-row">
-              <small>📍 الموقع الحالي:</small>
+              <small>الموقع الحالي:</small>
               <b id="popup-addr-val">${selectedAddress?.display || 'جارٍ تحديد اسم الشارع...'}</b>
             </div>
             <div><small>آخر إشارة GPS:</small> <b>${formatTime(rep.lastSignal)} (${timeSince(rep.lastSignal)})</b></div>
@@ -408,17 +408,17 @@ export default function SupervisorRadarMap({
           </div>
           <div class="radar-popup-actions">
             <a href="${googleMapsUrl}" target="_blank" rel="noopener noreferrer" class="btn-popup-gmaps">
-              🗺️ فتح الموقع على Google Maps ↗
+              فتح الموقع على Google Maps ↗
             </a>
             <a href="${streetViewUrl}" target="_blank" rel="noopener noreferrer" class="btn-popup-streetview">
-              🚶 رؤية الشارع ثلاثية الأبعاد (Street View) ↗
+              عرض Street View ↗
             </a>
             <div class="popup-sub-actions">
               <button type="button" class="btn-popup-copy" onclick="window.__madar_copy_coords(${rep.lat}, ${rep.lng})">
-                📋 نسخ الإحداثيات
+                نسخ الإحداثيات
               </button>
               <button type="button" class="btn-popup-focus" onclick="window.__madar_focus_rep(${rep.lat}, ${rep.lng})">
-                🔍 تكبير الشارع (Zoom 19)
+                تكبير الشارع (19)
               </button>
             </div>
           </div>
@@ -628,7 +628,7 @@ export default function SupervisorRadarMap({
         iconAnchor: [14, 14],
       });
       const stopMarker = L.marker([lat, lng], { icon: stopIcon, zIndexOffset: 400 });
-      stopMarker.bindTooltip(`🛑 توقف: ${duration} دقيقة<br/>من ${formatTime(stop.arrivedAt)} إلى ${formatTime(stop.departedAt)}`, {
+      stopMarker.bindTooltip(`توقف لمدة ${duration} دقيقة<br/>من ${formatTime(stop.arrivedAt)} إلى ${formatTime(stop.departedAt)}`, {
         direction: 'top',
         className: 'radar-stop-tooltip',
       });
@@ -701,7 +701,7 @@ export default function SupervisorRadarMap({
       className: 'custom-replay-runner-icon',
       html: `
         <div class="radar-replay-runner">
-          <div class="runner-dot">🚗</div>
+          <div class="runner-dot" aria-label="المندوب">م</div>
           <div class="runner-tag">${formatTime(currentPoint.recordedAt)} · ${Math.round(currentPoint.speed || 0)} كم/س</div>
         </div>
       `,
@@ -755,7 +755,7 @@ export default function SupervisorRadarMap({
             onClick={fitAllReps}
             title="إظهار كل المناديب وتوسيط الخريطة"
           >
-            🎯 إظهار كل المناديب
+            إظهار كل المناديب
           </button>
           <button
             type="button"
@@ -763,7 +763,7 @@ export default function SupervisorRadarMap({
             onClick={toggleFullscreen}
             title={isFullscreen ? 'إلغاء ملء الشاشة' : 'ملء الشاشة'}
           >
-            {isFullscreen ? '⛶ تصغير' : '⛶ ملء الشاشة'}
+            {isFullscreen ? 'تصغير' : 'ملء الشاشة'}
           </button>
         </div>
       </div>
@@ -772,7 +772,7 @@ export default function SupervisorRadarMap({
       {selectedRepObj && (
         <div className="radar-map-address-banner" dir="rtl">
           <div className="address-banner-content">
-            <span className="address-pin-icon">📍</span>
+            <span className="address-pin-icon" aria-hidden="true" />
             <div className="address-text-block">
               <strong>{selectedRepObj.fullName} واقف في:</strong>
               <span className="street-highlight">
@@ -791,7 +791,7 @@ export default function SupervisorRadarMap({
               className="btn-banner-gmaps"
               title="عرض الموقع على Google Maps"
             >
-              🗺️ خرائط Google ↗
+              فتح Google Maps ↗
             </a>
             <a
               href={`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${selectedRepObj.lat.toFixed(6)},${selectedRepObj.lng.toFixed(6)}`}
@@ -800,7 +800,7 @@ export default function SupervisorRadarMap({
               className="btn-banner-streetview"
               title="فتح رؤية الشارع البانورامية ثلاثية الأبعاد (Google Street View)"
             >
-              🚶 رؤية الشارع 360° ↗
+              عرض Street View ↗
             </a>
             <button
               type="button"
@@ -808,7 +808,7 @@ export default function SupervisorRadarMap({
               onClick={() => handleCopyCoords(selectedRepObj.lat, selectedRepObj.lng)}
               title="نسخ الإحداثيات للحافظة"
             >
-              📋 نسخ
+              نسخ الإحداثيات
             </button>
             <button
               type="button"
@@ -816,7 +816,7 @@ export default function SupervisorRadarMap({
               onClick={() => mapInstanceRef.current?.flyTo([selectedRepObj.lat, selectedRepObj.lng], 19, { duration: 1.0 })}
               title="تكبير لأقصى دقة شارع ومبنى"
             >
-              🔍 أقصى تكبير (19)
+              أقصى تكبير (19)
             </button>
           </div>
         </div>
@@ -838,7 +838,7 @@ export default function SupervisorRadarMap({
             onClick={() => setIsPlaying(!isPlaying)}
             title={isPlaying ? 'إيقاف مؤقت' : 'تشغيل مسار اليوم'}
           >
-            {isPlaying ? '⏸ إيقاف' : '▶ تشغيل اليوم'}
+            {isPlaying ? 'إيقاف مؤقت' : 'تشغيل اليوم'}
           </button>
           <input
             type="range"
@@ -851,10 +851,10 @@ export default function SupervisorRadarMap({
           />
           <div className="replay-stats">
             <span className="replay-time">
-              ⏱️ {formatTime(replayPoints[Math.min(replayIndex, replayPoints.length - 1)]?.recordedAt)}
+              الوقت · {formatTime(replayPoints[Math.min(replayIndex, replayPoints.length - 1)]?.recordedAt)}
             </span>
             <span className="replay-speed">
-              🚗 {formatSpeed(replayPoints[Math.min(replayIndex, replayPoints.length - 1)]?.speedKmh)}
+              السرعة · {formatSpeed(replayPoints[Math.min(replayIndex, replayPoints.length - 1)]?.speedKmh)}
             </span>
             <span className="replay-progress">
               {Math.round(((replayIndex + 1) / replayPoints.length) * 100)}%

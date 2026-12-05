@@ -12,9 +12,9 @@ import './MonthlyAttendanceMatrix.css';
 const STATUS = {
   present: { label: 'حاضر', icon: '✔', className: 'badge-present' },
   absent: { label: 'غائب', icon: '✖', className: 'badge-absent' },
-  leave: { label: 'إجازة', icon: '🏖️', className: 'badge-leave' },
-  late: { label: 'متأخر / نصف يوم', icon: '⏰', className: 'badge-late' },
-  cancelled: { label: 'ملغى بواسطة الإدارة', icon: '❌', className: 'badge-cancelled' },
+  leave: { label: 'إجازة', icon: 'إ', className: 'badge-leave' },
+  late: { label: 'متأخر / نصف يوم', icon: 'ت', className: 'badge-late' },
+  cancelled: { label: 'ملغى بواسطة الإدارة', icon: 'م', className: 'badge-cancelled' },
 };
 const WEEKDAY = ['ح', 'ن', 'ث', 'ر', 'خ', 'ج', 'س'];
 const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -240,8 +240,8 @@ export default function MonthlyAttendanceMatrix() {
             <input aria-label="الشهر المحدد" type="month" value={month} onChange={(event) => chooseMonth(event.target.value)} />
             <Button variant="secondary" size="small" aria-label="الشهر التالي" onClick={() => changeMonth(1)}>▶</Button>
           </div>
-          {todayDate.startsWith(`${month}-`) && <Button variant="secondary" size="small" disabled={saving || Boolean(dirtyCount)} title={dirtyCount ? 'احفظ التعديلات قبل التحضير الجماعي' : ''} onClick={markAllForToday}>⚡ تحضير كل موظفي اليوم</Button>}
-          <Button variant="secondary" size="small" disabled={saving || Boolean(dirtyCount)} title={dirtyCount ? 'احفظ التعديلات قبل التصدير' : ''} onClick={exportMonthly}>📥 تصدير كشف الحضور (Excel)</Button>
+          {todayDate.startsWith(`${month}-`) && <Button variant="secondary" size="small" disabled={saving || Boolean(dirtyCount)} title={dirtyCount ? 'احفظ التعديلات قبل التحضير الجماعي' : ''} onClick={markAllForToday}>تحضير كل موظفي اليوم</Button>}
+          <Button variant="secondary" size="small" disabled={saving || Boolean(dirtyCount)} title={dirtyCount ? 'احفظ التعديلات قبل التصدير' : ''} onClick={exportMonthly}>تصدير كشف الحضور (Excel)</Button>
           <Button icon="check" disabled={saving || !dirtyCount} onClick={saveChanges}>{saving ? 'جارٍ الحفظ…' : dirtyCount ? `حفظ كشف الحضور (${dirtyCount})` : 'حفظ كشف الحضور'}</Button>
         </div>
       </div>
@@ -256,7 +256,7 @@ export default function MonthlyAttendanceMatrix() {
                 {days.map((day) => <th key={day.date} className={day.weekend ? 'madar-day-weekend' : ''}>
                   <span className="madar-attendance-weekday">{day.label}</span>
                   <strong>{day.number}</strong>
-                  {day.date === todayDate && <button type="button" className="madar-attendance-bulk" disabled={saving || Boolean(dirtyCount)} title="تحضير جميع الموظفين النشطين" onClick={markAllForToday}>⚡ الكل</button>}
+                  {day.date === todayDate && <button type="button" className="madar-attendance-bulk" disabled={saving || Boolean(dirtyCount)} title="تحضير جميع الموظفين النشطين" onClick={markAllForToday}>الكل</button>}
                 </th>)}
                 <th className="madar-attendance-summary-head">حضور</th>
                 <th className="madar-attendance-summary-head">غياب</th>
@@ -279,10 +279,10 @@ export default function MonthlyAttendanceMatrix() {
                       const record = records[key];
                       const badge = record ? STATUS[record.status] : null;
                       return <td key={day.date} className={`madar-attendance-cell ${day.weekend ? 'madar-day-weekend' : ''} ${dirty.has(key) ? 'is-dirty' : ''}`}>
-                        <button type="button" className={`madar-attendance-cell-status ${badge?.className ?? 'badge-empty'}`} title={`${employee.name} · ${day.date}${badge ? ` · ${badge.label}` : ' · غير مسجل'}`} disabled={saving} onClick={() => toggleAttendance(employee.employee_id, day.date)}>
+                        <button type="button" className={`madar-attendance-cell-status ${badge?.className ?? 'badge-empty'}`} aria-label={`${employee.name} · ${day.date}${badge ? ` · ${badge.label}` : ' · غير مسجل'}`} title={`${employee.name} · ${day.date}${badge ? ` · ${badge.label}` : ' · غير مسجل'}`} disabled={saving} onClick={() => toggleAttendance(employee.employee_id, day.date)}>
                           {badge?.icon ?? '—'}
                         </button>
-                        {day.date === todayDate && ['present', 'late'].includes(record?.status) && <button type="button" className="madar-attendance-cell-edit" title="إلغاء الحضور لهذا اليوم" aria-label={`إلغاء حضور ${employee.name} اليوم`} disabled={saving || Boolean(dirtyCount)} onClick={() => void cancelTodayAttendance(employee, record)}>❌</button>}
+                        {day.date === todayDate && ['present', 'late'].includes(record?.status) && <button type="button" className="madar-attendance-cell-edit" title="إلغاء الحضور لهذا اليوم" aria-label={`إلغاء حضور ${employee.name} اليوم`} disabled={saving || Boolean(dirtyCount)} onClick={() => void cancelTodayAttendance(employee, record)}>×</button>}
                         <button type="button" className="madar-attendance-cell-edit" aria-label={`خيارات حضور ${employee.name} بتاريخ ${day.date}`} title="الحالة والإضافي والملاحظات" disabled={saving} onClick={(event) => openEditor(event, employee.employee_id, day.date)}>⋯</button>
                       </td>;
                     })}

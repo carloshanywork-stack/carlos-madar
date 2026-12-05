@@ -403,6 +403,12 @@
 .madar-closeout-price-grid > div { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm); background: var(--madar-surface-alt); }
 .madar-closeout-price-grid small { color: var(--madar-muted); }
 .madar-closeout-price-grid strong { overflow-wrap: anywhere; }
+.madar-service-cost-control { display: grid; gap: 7px; min-width: min(340px, 100%); margin-top: 8px; }
+.madar-service-cost-actions { gap: 6px; }
+.madar-service-cost-source { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm); background: var(--madar-surface-alt); }
+.madar-service-cost-source > span { color: var(--madar-text-secondary); font-size: var(--madar-text-xs); overflow-wrap: anywhere; }
+.madar-service-cost-form { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm); background: var(--madar-surface-alt); }
+.madar-service-cost-form .madar-field { min-width: 0; }
 .madar-job-variance-panel { padding: 14px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm); color: var(--madar-text); background: var(--madar-surface-alt); }
 .madar-job-variance-panel > div:first-child { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .madar-job-variance-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; text-align: center; font-size: .85rem; }

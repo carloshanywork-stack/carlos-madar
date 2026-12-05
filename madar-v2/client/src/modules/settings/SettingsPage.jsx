@@ -319,11 +319,11 @@ export default function SettingsPage() {
         </section>
 
         <section className="madar-panel madar-section">
-          <div className="madar-panel-header"><div><h2>تنزيل تطبيقات MADAR</h2><p>اختر تطبيق المندوب الميداني أو الإدارة والسيستم الكامل.</p></div><Button variant="secondary" size="small" icon="refresh" disabled={apkStatusLoading || managerApkLoading} onClick={() => { void reloadApkStatus(); void reloadManagerApkStatus(); }}>تحديث الحالة</Button></div>
+          <div className="madar-panel-header"><div><h2>تنزيل تطبيقات مدار</h2><p>اختر تطبيق المندوب الميداني أو تطبيق الإدارة.</p></div><Button variant="secondary" size="small" icon="refresh" disabled={apkStatusLoading || managerApkLoading} onClick={() => { void reloadApkStatus(); void reloadManagerApkStatus(); }}>تحديث الحالة</Button></div>
           <div className="madar-panel-body madar-stack">
             {[
-              { label: 'تطبيق المندوب الميداني (MADAR Rep APK)', target: 'rep', status: apkStatus, loading: apkStatusLoading, error: apkStatusError },
-              { label: 'تطبيق الإدارة والسيستم الكامل (MADAR Manager APK)', target: 'system', status: managerApkStatus, loading: managerApkLoading, error: managerApkError },
+              { label: 'تطبيق المندوب الميداني لأندرويد', target: 'rep', status: apkStatus, loading: apkStatusLoading, error: apkStatusError },
+              { label: 'تطبيق الإدارة لأندرويد', target: 'system', status: managerApkStatus, loading: managerApkLoading, error: managerApkError },
             ].map((item) => <article key={item.target} className="madar-panel madar-panel-pad">
               <div className="madar-panel-header"><div><h3>{item.label}</h3><p>حالة الإصدار والحجم ورقم البناء</p></div>{item.status?.available && (
                 isNativeApp() && item.target === 'system' ? (
@@ -458,7 +458,7 @@ export default function SettingsPage() {
         <section className="madar-panel madar-section">
           <div className="madar-panel-header">
             <div>
-              <h2>جودة العرض والذاكرة المؤقتة للصور (Adaptive Media Cache)</h2>
+              <h2>جودة العرض والذاكرة المؤقتة للصور</h2>
               <p>تكييف أبعاد الصور ودقتها تلقائياً حسب قدرات جهازك وشاشتك مع تخزين مؤقت محمي يمنع تكرار التحميل.</p>
             </div>
             <div className="madar-inline-wrap">

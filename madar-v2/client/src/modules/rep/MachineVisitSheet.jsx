@@ -713,7 +713,7 @@ export default function MachineVisitSheet({ machine, repId, repName = '', reason
               onClick={() => setQrModalOpen(true)}
               style={{ flex: 1, fontSize: '11px', fontWeight: 800 }}
             >
-              {machineQrVerified ? '✓ تم مسح كود الماكينة' : '📷 مسح QR الماكينة'}
+              {machineQrVerified ? '✓ تم مسح كود الماكينة' : 'مسح QR الماكينة'}
             </button>
             <button
               type="button"
@@ -721,7 +721,7 @@ export default function MachineVisitSheet({ machine, repId, repName = '', reason
               onClick={() => setSignatureModalOpen(true)}
               style={{ flex: 1, fontSize: '11px', fontWeight: 800 }}
             >
-              {customerSignature ? '✓ تم توقيع العميل' : '✍️ توقيع العميل'}
+              {customerSignature ? '✓ تم توقيع العميل' : 'توقيع العميل'}
             </button>
           </section>
 
@@ -763,7 +763,7 @@ export default function MachineVisitSheet({ machine, repId, repName = '', reason
 
           <section className="rep-form-section">
             <div className="rep-section-title">
-              <div><span className="rep-eyebrow">PHOTO PROOF</span><h3>توثيق وصور الزيارة</h3></div>
+              <div><span className="rep-eyebrow">توثيق الزيارة</span><h3>توثيق وصور الزيارة</h3></div>
               <small>{activePhase === 'before' ? 'المرحلة 1 من 2 · صور قبل الصيانة' : 'المرحلة 2 من 2 · صور بعد الصيانة'}</small>
             </div>
             <div className="rep-phase-selector-tabs" role="tablist" aria-label="اختيار مرحلة التصوير">
@@ -774,7 +774,7 @@ export default function MachineVisitSheet({ machine, repId, repName = '', reason
                 className={`rep-phase-tab ${activePhase === 'before' ? 'active' : ''}`}
                 onClick={() => setActivePhase('before')}
               >
-                <span>📸 01 · قبل الصيانة</span>
+                <span>01 · قبل الصيانة</span>
                 <b>{photos.before.length > 0 ? `✓ ${photos.before.length}` : 'مطلوب'}</b>
               </button>
               <button
@@ -784,7 +784,7 @@ export default function MachineVisitSheet({ machine, repId, repName = '', reason
                 className={`rep-phase-tab ${activePhase === 'after' ? 'active' : ''}`}
                 onClick={() => setActivePhase('after')}
               >
-                <span>✨ 02 · بعد الصيانة</span>
+                <span>02 · بعد الصيانة</span>
                 <b>{photos.after.length > 0 ? `✓ ${photos.after.length}` : 'مطلوب'}</b>
               </button>
             </div>
@@ -819,7 +819,7 @@ export default function MachineVisitSheet({ machine, repId, repName = '', reason
         <footer className="rep-sheet-footer">
           <button type="button" className="rep-button rep-button-light" onClick={onClose} disabled={visitBusy}>إلغاء</button>
           <button type="button" className="rep-button rep-button-primary rep-save-visit" onClick={save} disabled={saving || !canAttemptCapture || photos.before.length < 1 || photos.after.length < 1 || pendingCaptures.before.length > 0 || pendingCaptures.after.length > 0 || Boolean(processingPhase) || (nativeApp && /تزييف الموقع/.test(gpsError ?? ''))}>
-            {saving ? 'جارٍ تحديد الموقع وحفظ الزيارة…' : '💾 إنهاء الزيارة وحفظ صور قبل وبعد'}
+            {saving ? 'جارٍ تحديد الموقع وحفظ الزيارة…' : 'إنهاء الزيارة وحفظ صور قبل وبعد'}
           </button>
         </footer>
       </section>

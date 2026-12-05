@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api.js';
 import { isNativeRepApp, saveNativeSession } from '../rep/native-session.js';
+import Icon from '../../components/ui/Icon.jsx';
 
 export default function SignInPage({ setupRequired, initialError = '', onLoginSuccess, theme, onThemeToggle }) {
   const [form, setForm] = useState({ fullName: '', username: '', password: '', confirmPassword: '' });
@@ -97,34 +98,39 @@ export default function SignInPage({ setupRequired, initialError = '', onLoginSu
           className="auth-theme-toggle"
           type="button"
           onClick={onThemeToggle}
-          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+          aria-label={theme === 'dark' ? 'التبديل إلى المظهر الفاتح' : 'التبديل إلى المظهر الداكن'}
         >
-          <span aria-hidden="true">{theme === 'dark' ? '☼' : '☾'}</span>
-          {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+          <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} />
+          {theme === 'dark' ? 'المظهر الفاتح' : 'المظهر الداكن'}
         </button>
       </header>
 
       <section className="auth-layout" aria-label={setupRequired ? 'Administrator setup' : 'Sign in'}>
         <div className="auth-story">
-          <div className="auth-story-orbit auth-story-orbit-one" />
-          <div className="auth-story-orbit auth-story-orbit-two" />
           <div className="auth-story-content">
-            <span className="auth-eyebrow"><span className="auth-eyebrow-dot" /> LOCAL-FIRST OPERATIONS</span>
-            <h1>إدارة أوضح لكل أعمالك.</h1>
-            <p>مساحة واحدة لمتابعة الزيارات والصيانة والعمليات اليومية.</p>
+            <span className="auth-eyebrow"><span className="auth-eyebrow-dot" /> نظام إدارة التشغيل والصيانة</span>
+            <h1>الصيانة الميدانية وأعمال الورشة</h1>
+            <p>تابع أوامر العمل والماكينات والمخزون من مساحة تشغيل واحدة.</p>
             <div className="auth-story-points">
-              <span><i>01</i> متابعة العمل الميداني</span>
-              <span><i>02</i> أوامر الصيانة وسجل الماكينات</span>
-              <span><i>03</i> بياناتك تبقى على نظامك</span>
+              <span><i>1</i> أوامر الصيانة وسجل الماكينات</span>
+              <span><i>2</i> متابعة خط سير المندوب</span>
+              <span><i>3</i> أوامر التشغيل والمخزون</span>
+            </div>
+            <div className="auth-process" aria-label="مسار الصيانة الميدانية">
+              <div className="auth-process-stop"><i /><span>موقع الماكينة</span></div>
+              <span className="auth-process-line" aria-hidden="true" />
+              <div className="auth-process-stop"><i /><span>المندوب</span></div>
+              <span className="auth-process-line" aria-hidden="true" />
+              <div className="auth-process-stop"><i className="end" /><span>سجل الصيانة</span></div>
             </div>
           </div>
-          <div className="auth-story-foot"><span>BUILT FOR THE WORK BEHIND THE WORK</span><span>V2.0</span></div>
+          <div className="auth-story-foot"><span>MADAR V2</span><span>نظام محلي لإدارة التشغيل</span></div>
         </div>
 
         <div className="auth-card-wrap">
           <div className="auth-card">
             <div className="auth-card-kicker">{setupRequired ? 'الإعداد لأول مرة' : 'مساحة عمل آمنة'}</div>
-            <h2>{setupRequired ? 'إنشاء حساب المدير' : 'مرحباً بك في MADAR'}</h2>
+            <h2>{setupRequired ? 'إنشاء حساب المدير' : 'تسجيل الدخول إلى مدار'}</h2>
             <p className="auth-card-description" dir="rtl">
               {setupRequired
                 ? 'أنشئ حساب المدير لتأمين مساحة عمل MADAR.'
@@ -236,7 +242,7 @@ export default function SignInPage({ setupRequired, initialError = '', onLoginSu
         </div>
       </section>
 
-      <footer className="auth-footer"><span>© MADAR OPERATIONS</span><span>مصمم لفريقك</span></footer>
+      <footer className="auth-footer"><span>MADAR V2</span><span>نظام إدارة التشغيل والصيانة</span></footer>
     </main>
   );
 }

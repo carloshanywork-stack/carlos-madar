@@ -116,13 +116,13 @@ export default function MaintenancePage({ isAdmin = false }) {
         kicker="الخدمة الميدانية · الصيانة"
         title={view === 'reasons' ? 'أسباب الأعطال' : view === 'machines' ? 'قاعدة الماكينات' : view === 'area_notes' ? 'صيانات المناطق' : 'أوامر الصيانة'}
         description={view === 'reasons' ? 'إدارة أسباب الأعطال التي تظهر في بطاقات فحص الصيانة.' : view === 'machines' ? 'دليل الماكينات النشطة ومناطق الخدمة والاستيراد.' : view === 'area_notes' ? 'عرض أحدث الملاحظات الفنية المسجلة لكل ماكينة حسب المنطقة.' : 'من إنشاء أمر الخدمة حتى فحص الآلات، التوثيق بالصور، والمراجعة والأرشفة.'}
-        actions={view === 'orders' && <div className="madar-inline-wrap"><Button variant="secondary" onClick={() => { setFormError(''); setMockRepresentativeId(''); setMockOrderOpen(true); }}>🧪 إنشاء أمر صيانة تجريبي</Button><Button icon="plus" onClick={() => { setFormError(''); setEmployeeIds([]); setRepUserIds([]); setSelectedAreas([]); setAutoPopulate(true); setCreateOpen(true); }}>إنشاء أمر صيانة</Button></div>}
+        actions={view === 'orders' && <div className="madar-inline-wrap"><Button icon="spark" variant="secondary" onClick={() => { setFormError(''); setMockRepresentativeId(''); setMockOrderOpen(true); }}>إنشاء أمر صيانة تجريبي</Button><Button icon="plus" onClick={() => { setFormError(''); setEmployeeIds([]); setRepUserIds([]); setSelectedAreas([]); setAutoPopulate(true); setCreateOpen(true); }}>إنشاء أمر صيانة</Button></div>}
       />
       <div className="madar-section"><Tabs items={[
-        { value: 'orders', label: 'أوامر الصيانة (Orders)' },
-        { value: 'machines', label: 'قاعدة الماكينات (Machines Directory)' },
-        { value: 'reasons', label: 'أسباب الأعطال (Maintenance Reasons)' },
-        { value: 'area_notes', label: 'صيانات المناطق (Area Maintenance)' },
+        { value: 'orders', label: 'أوامر الصيانة' },
+        { value: 'machines', label: 'دليل الماكينات' },
+        { value: 'reasons', label: 'أسباب الأعطال' },
+        { value: 'area_notes', label: 'صيانات المناطق' },
       ]} value={view} onChange={setView} ariaLabel="مساحات الصيانة" /></div>
       {view === 'area_notes' ? <AreaMaintenanceDirectory /> : view === 'machines' ? <MachinesDirectory isAdmin={isAdmin} initialCorrections={initialCorrections} /> : view === 'reasons' ? <MaintenanceReasonsDirectory /> : <>
       <div className="madar-list-toolbar madar-section">

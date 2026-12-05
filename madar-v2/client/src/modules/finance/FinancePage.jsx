@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import PaymentTermsPreview from './PaymentTermsPreview.jsx';
 import { Link } from 'react-router-dom';
 import { api } from '../../lib/api.js';
 import { egpToCents, errorMessage, formatDate, formatMoney } from '../../lib/format.js';
@@ -388,7 +389,7 @@ export default function FinancePage() {
       </Modal>
 
       <Modal open={modal === 'receipt' || modal === 'payment'} onClose={() => { setModal(''); setSelectedInvoice(null); }} title={modal === 'payment' ? 'سند صرف' : 'سند قبض'} description={selectedInvoice ? `${selectedInvoice.code} · ${selectedInvoice.kind === 'purchase' ? selectedInvoice.supplier : selectedInvoice.client_name}` : ''}>
-        {selectedInvoice && <form onSubmit={settleInvoice}><div className="madar-form-stack"><div className="madar-receipt-due"><span>المبلغ المتبقي</span><strong className="madar-money">{formatMoney(selectedInvoice.remaining_cents)}</strong></div><Input label={modal === 'payment' ? 'المبلغ المصروف (جنيه) *' : 'المبلغ المستلم (جنيه) *'} name="amount" type="text" inputMode="decimal" required placeholder="0.00" /><Textarea label={modal === 'payment' ? 'ملاحظات سند الصرف' : 'ملاحظات سند القبض'} name="notes" maxLength={2000} /></div>{formError && <div className="madar-form-error"><Alert tone="error">{formError}</Alert></div>}<div className="madar-form-actions"><Button variant="secondary" onClick={() => setModal('')}>إلغاء</Button><Button type="submit" disabled={saving}>{saving ? 'جارٍ التسجيل…' : modal === 'payment' ? 'تسجيل سند الصرف' : 'تسجيل سند القبض'}</Button></div></form>}
+        {selectedInvoice && <form onSubmit={settleInvoice}><div className="madar-form-stack"><PaymentTermsPreview key={selectedInvoice.id} invoice={selectedInvoice} /><div className="madar-receipt-due"><span>المبلغ المتبقي</span><strong className="madar-money">{formatMoney(selectedInvoice.remaining_cents)}</strong></div><Input label={modal === 'payment' ? 'المبلغ المصروف (جنيه) *' : 'المبلغ المستلم (جنيه) *'} name="amount" type="text" inputMode="decimal" required placeholder="0.00" /><Textarea label={modal === 'payment' ? 'ملاحظات سند الصرف' : 'ملاحظات سند القبض'} name="notes" maxLength={2000} /></div>{formError && <div className="madar-form-error"><Alert tone="error">{formError}</Alert></div>}<div className="madar-form-actions"><Button variant="secondary" onClick={() => setModal('')}>إلغاء</Button><Button type="submit" disabled={saving}>{saving ? 'جارٍ التسجيل…' : modal === 'payment' ? 'تسجيل سند الصرف' : 'تسجيل سند القبض'}</Button></div></form>}
       </Modal>
 
       <Toast notice={notice} onClose={clearToast} />

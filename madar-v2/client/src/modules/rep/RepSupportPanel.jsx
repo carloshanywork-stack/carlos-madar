@@ -129,7 +129,7 @@ export default function RepSupportPanel({ onClose, inline = false, repId = 0 }) 
         {error && <p role="alert" className="rep-support-error">{error}</p>}{message && <p role="status" className="rep-support-success">{message}</p>}
         <div className="rep-support-actions">
           {onClose && <button type="button" onClick={onClose}>رجوع لخط السير</button>}
-          <button type="submit" disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'حفظ وإرسال البلاغ 🚀'}</button>
+          <button type="submit" disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'حفظ وإرسال البلاغ'}</button>
         </div>
       </form>
       {(pendingReports.length > 0 || reports.length > 0) && (
@@ -139,7 +139,7 @@ export default function RepSupportPanel({ onClose, inline = false, repId = 0 }) 
             {pendingReports.map((item) => (
               <li key={item.reportUuid} style={{ borderRight: '3px solid #d97706' }}>
                 <span>{item.report?.description || 'بلاغ محلي'}</span>
-                <b style={{ color: '#d97706' }}>بانتظار المزامنة ⏳</b>
+                <b style={{ color: '#d97706' }}>بانتظار المزامنة</b>
               </li>
             ))}
             {reports.slice(0, 5).map((report) => (

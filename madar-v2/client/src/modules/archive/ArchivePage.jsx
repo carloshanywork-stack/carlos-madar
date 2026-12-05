@@ -79,7 +79,7 @@ export default function ArchivePage({ isAdmin = false }) {
       <div className="madar-section"><Tabs items={[
         { value: 'maintenance', label: 'أرشيف الصيانة', count: maintenance?.length },
         { value: 'workshop', label: 'أوامر الورشة المسلّمة', count: workshop?.length },
-        { value: 'analysis', label: 'تحليل الأرشيف والمناطق (Archive & Area Analysis)' },
+        { value: 'analysis', label: 'تحليل الأرشيف والمناطق' },
       ]} value={tab} onChange={setTab} ariaLabel="أقسام الأرشيف" /></div>
       {tab === 'analysis' ? <MaintenanceAreaAnalysis month={month} /> : <>
         {error && <div className="madar-section"><Alert tone="error">{error}</Alert></div>}

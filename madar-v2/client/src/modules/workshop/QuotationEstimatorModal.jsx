@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api.js';
 import { egpToCents, errorMessage, formatMoney } from '../../lib/format.js';
-import { useApi } from '../../lib/useApi.js';
 import Button from '../../components/ui/Button.jsx';
+import Icon from '../../components/ui/Icon.jsx';
 import Modal from '../../components/ui/Modal.jsx';
 import { Input, Select } from '../../components/ui/Field.jsx';
 
-export default function QuotationEstimatorModal({ open, onClose, onCreated, clients = [], cutPlan = null, onClearCutPlan, canViewFinance = false }) {
-  const { data: materialsData } = useApi('/api/warehouse/materials', { enabled: open });
-  const catalogMaterials = materialsData?.materials ?? materialsData ?? [];
+function materialPriceLabel(material) {
+  const cents = material.weighted_average_cost_cents ?? material.unit_cost_cents;
+  return cents == null ? 'سعر غير مسجل' : formatMoney(cents);
+}
 
+export default function QuotationEstimatorModal({ open, onClose, onCreated, clients = [], cutPlan = null, onClearCutPlan, onRequestCutPlan, canViewFinance = false }) {
   const [productType, setProductType] = useState('dimension_pricing');
   const [clientId, setClientId] = useState('');
   const [title, setTitle] = useState('');
@@ -18,19 +20,12 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
   const [manualPriceEgp, setManualPriceEgp] = useState('');
   const [taxRateBps, setTaxRateBps] = useState('0');
 
-  // Dimension pricing specs (mm + piece count + multi-material + separated costs)
-  const [widthMm, setWidthMm] = useState('1000');
-  const [heightMm, setHeightMm] = useState('500');
-  const [pieceCount, setPieceCount] = useState('1');
-  const [selectedMaterials, setSelectedMaterials] = useState([{ materialId: '', quantityOverride: '' }]);
-  const [finishingCostEgp, setFinishingCostEgp] = useState('');
+  // Geometry and stock sources for dimension pricing are frozen in the cut plan.
   const [finishingQuantity, setFinishingQuantity] = useState('0');
   const [finishingUnitCostEgp, setFinishingUnitCostEgp] = useState('');
   const [finishingType, setFinishingType] = useState('دهان');
   const [finishingUnit, setFinishingUnit] = useState('m2');
   const [laborHours, setLaborHours] = useState('0');
-  const [laborHourlyRateEgp, setLaborHourlyRateEgp] = useState('100');
-  const [machineCostEgp, setMachineCostEgp] = useState('0');
   const [machineMinutes, setMachineMinutes] = useState('0');
   const [machineHourlyRateEgp, setMachineHourlyRateEgp] = useState('');
   const [machinePricingMode, setMachinePricingMode] = useState('time');
@@ -79,24 +74,7 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
 
     let specifications = {};
     if (productType === 'dimension_pricing') {
-      specifications = {
-        widthMm: widthMm === '' ? 0 : Number(widthMm),
-        heightMm: heightMm === '' ? 0 : Number(heightMm),
-        pieceCount: pieceCount === '' ? 1 : Number(pieceCount),
-        materials: selectedMaterials
-          .filter((item) => item.materialId)
-          .map((item) => ({
-            materialId: Number(item.materialId),
-            ...(item.quantityOverride !== '' ? { quantityOverride: Number(item.quantityOverride) } : {}),
-          })),
-        finishingCostCents: finishingCostEgp === '' ? 0 : egpToCents(finishingCostEgp),
-        laborHours: laborHours === '' ? 0 : Number(laborHours),
-        laborHourlyRateCents: laborHourlyRateEgp === '' ? 0 : egpToCents(laborHourlyRateEgp),
-        machineCostCents: machineCostEgp === '' ? 0 : egpToCents(machineCostEgp),
-        transportCostCents: transportCostEgp === '' ? 0 : egpToCents(transportCostEgp),
-        installCostCents: installCostEgp === '' ? 0 : egpToCents(installCostEgp),
-        overheadCostCents: overheadCostEgp === '' ? 0 : egpToCents(overheadCostEgp),
-      };
+      specifications = {};
     } else if (productType === 'channel_letters') {
       specifications = {
         letterHeightCm: Number(letterHeightCm),
@@ -119,7 +97,7 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
       };
     }
 
-    const comparisonCutPlan = cutPlan ? {
+    const comparisonCutPlan = productType === 'dimension_pricing' && cutPlan ? {
       ...cutPlan,
       rateSnapshot: {
         ...(cutPlan.rateSnapshot ?? {}),
@@ -186,14 +164,20 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
     };
   }, [
     acrylicSheetCost, bannerHeight, bannerQty, bannerWidth, claddingHeight, claddingWidth,
-    cutPlan, depthCm, estimatedTransportCostEgp, finishingCostEgp, forexSheetCost, heightMm, installCostEgp,
-    finishingQuantity, finishingUnitCostEgp, finishingType, finishingUnit, installEnabled, laborHourlyRateEgp, laborHours, ledModuleCost, letterCount, letterHeightCm,
-    machineCostEgp, machineHourlyRateEgp, machineMinutes, machineOperationCostEgp, machinePricingMode, manualPriceEgp, overheadCostEgp, pieceCount, pricingMode,
-    productType, ratePercent, selectedMaterials, taxRateBps, transportCostEgp, widthMm,
+    cutPlan, depthCm, estimatedTransportCostEgp, forexSheetCost, installCostEgp,
+    finishingQuantity, finishingUnitCostEgp, finishingType, finishingUnit, installEnabled, laborHours, ledModuleCost, letterCount, letterHeightCm,
+    machineHourlyRateEgp, machineMinutes, machineOperationCostEgp, machinePricingMode, manualPriceEgp, overheadCostEgp, pricingMode,
+    productType, ratePercent, taxRateBps, transportCostEgp,
   ]);
 
   const runServerPreview = useCallback(async (overrideMode = null) => {
     const seq = ++previewSeqRef.current;
+    if (productType === 'dimension_pricing' && !cutPlan) {
+      setPreview(null);
+      setPreviewLoading(false);
+      setError('');
+      return;
+    }
     setPreviewLoading(true);
     setError('');
     setPreview(null);
@@ -209,7 +193,7 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
     } finally {
       if (seq === previewSeqRef.current) setPreviewLoading(false);
     }
-  }, [buildPayload]);
+  }, [buildPayload, cutPlan, productType]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -219,16 +203,15 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
     return () => window.clearTimeout(timer);
   }, [open, runServerPreview]);
 
-  const usedMaterialIds = useMemo(
-    () => new Set(selectedMaterials.map((item) => String(item.materialId)).filter(Boolean)),
-    [selectedMaterials],
-  );
-
   async function handleSaveQuotation(event) {
     event.preventDefault();
     if (!clientId) { setError('اختر العميل أولاً.'); return; }
     if (!title.trim()) { setError('اكتب عنواناً أو وصفاً مختصراً لعرض السعر.'); return; }
-    if (cutPlan && (!preview || preview.ready !== true)) {
+    if (productType === 'dimension_pricing' && !cutPlan) {
+      setError('أنشئ خطة القص أولاً حتى يُحسب سعر التصنيع من خامات المخزن والبواقي.');
+      return;
+    }
+    if (productType === 'dimension_pricing' && (!preview || preview.ready !== true)) {
       setError('أكمل مدخلات التكلفة الناقصة وأعد حساب السعر قبل حفظ عرض السعر.');
       return;
     }
@@ -258,7 +241,7 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
       <form onSubmit={handleSaveQuotation} className="madar-stack">
         {error && <div className="madar-alert madar-alert-error">{error}</div>}
 
-        {cutPlan && (
+        {cutPlan && productType === 'dimension_pricing' && (
           <div className="madar-alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
             <span>
               خطة قص مرفقة: ستُجمَّد مدخلاتها ونتيجتها مع هذا العرض ولن تُحتسب خامتها مرتين.
@@ -302,71 +285,11 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
           <h4 style={{ margin: '0 0 10px 0', fontSize: '0.9rem' }}>المحددات الهندسية وخامات المخزن</h4>
 
           {productType === 'dimension_pricing' && !cutPlan && (
-            <div className="madar-stack" style={{ gap: 10 }}>
-              <div className="madar-quotation-spec-grid madar-quotation-spec-grid-three">
-                <Input label="الطول (ملّيمتر)" type="number" min="0" value={widthMm} onChange={(e) => setWidthMm(e.target.value)} />
-                <Input label="العرض (ملّيمتر)" type="number" min="0" value={heightMm} onChange={(e) => setHeightMm(e.target.value)} />
-                <Input label="عدد القطع" type="number" min="1" value={pieceCount} onChange={(e) => setPieceCount(e.target.value)} />
-              </div>
-
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <strong style={{ fontSize: '0.85rem' }}>خامات كتالوج المخزن</strong>
-                  <Button
-                    type="button"
-                    size="small"
-                    variant="secondary"
-                    onClick={() => setSelectedMaterials((prev) => [...prev, { materialId: '', quantityOverride: '' }])}
-                  >+ إضافة خامة</Button>
-                </div>
-                {selectedMaterials.map((row, idx) => (
-                  <div key={idx} className="madar-quotation-material-row">
-                    <Select
-                      label={idx === 0 ? 'الخامة' : undefined}
-                      value={row.materialId}
-                      onChange={(e) => setSelectedMaterials((prev) => prev.map((item, i) => i === idx ? { ...item, materialId: e.target.value } : item))}
-                    >
-                      <option value="">-- اختر خامة --</option>
-                      {catalogMaterials.map((m) => (
-                        <option
-                          key={m.id}
-                          value={m.id}
-                          disabled={usedMaterialIds.has(String(m.id)) && String(row.materialId) !== String(m.id)}
-                        >
-                          {m.code} - {m.name} ({m.unit} · {formatMoney(m.unit_cost_cents ?? 0)})
-                        </option>
-                      ))}
-                    </Select>
-                    <Input
-                      label={idx === 0 ? 'كمية صريحة (اختياري)' : undefined}
-                      type="number"
-                      step="any"
-                      min="0"
-                      placeholder="تلقائي بالمقاس"
-                      value={row.quantityOverride}
-                      onChange={(e) => setSelectedMaterials((prev) => prev.map((item, i) => i === idx ? { ...item, quantityOverride: e.target.value } : item))}
-                    />
-                    {selectedMaterials.length > 1 && (
-                      <Button
-                        type="button"
-                        size="small"
-                        variant="ghost"
-                        onClick={() => setSelectedMaterials((prev) => prev.filter((_, i) => i !== idx))}
-                      >حذف</Button>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              <div className="madar-quotation-spec-grid madar-quotation-spec-grid-three">
-                <Input label="التشطيب (ج.م)" type="number" step="0.01" min="0" placeholder="اختياري (فارغ)" value={finishingCostEgp} onChange={(e) => setFinishingCostEgp(e.target.value)} />
-                <Input label="ساعات العمالة" type="number" step="0.5" min="0" value={laborHours} onChange={(e) => setLaborHours(e.target.value)} />
-                <Input label="أجر ساعة العمالة (ج.م)" type="number" step="1" min="0" value={laborHourlyRateEgp} onChange={(e) => setLaborHourlyRateEgp(e.target.value)} />
-                <Input label="التشغيل والماكينات (ج.م)" type="number" step="0.01" min="0" value={machineCostEgp} onChange={(e) => setMachineCostEgp(e.target.value)} />
-                <Input label="النقل (ج.م)" type="number" step="0.01" min="0" value={transportCostEgp} onChange={(e) => setTransportCostEgp(e.target.value)} />
-                <Input label="التركيب (ج.م)" type="number" step="0.01" min="0" value={installCostEgp} onChange={(e) => setInstallCostEgp(e.target.value)} />
-                <Input label="مصاريف إضافية (ج.م)" type="number" step="0.01" min="0" value={overheadCostEgp} onChange={(e) => setOverheadCostEgp(e.target.value)} />
-              </div>
+            <div className="madar-alert madar-alert-warning">
+              <span>يلزم إدخال المقاسات والخامات في خطة القص. ستُراجع الكميات والبواقي قبل حساب السعر.</span>
+              <Button type="button" variant="secondary" icon="calculator" onClick={onRequestCutPlan} disabled={!onRequestCutPlan}>
+                فتح خطة القص
+              </Button>
             </div>
           )}
 
@@ -469,7 +392,7 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
                 <input
                   type="number"
                   min="0"
-                  max={pricingMode === 'margin' ? '100' : '500'}
+                  max={pricingMode === 'margin' ? '99.5' : '500'}
                   step="0.5"
                   value={ratePercent}
                   onChange={(e) => setRatePercent(e.target.value)}
@@ -547,7 +470,9 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
               </div>
               <div className="madar-quotation-preview-card">
                 <small>الهامش / الإضافة</small>
-                <div style={{ fontSize: '0.95rem', fontWeight: 700, marginTop: 4 }}>{preview.marginPercent}% / {preview.markupPercent}%</div>
+                <div style={{ fontSize: '0.95rem', fontWeight: 700, marginTop: 4 }}>
+                  {preview.netSalePriceCents > 0 ? `${preview.marginPercent}% / ${preview.markupPercent}%` : 'غير قابل للحساب'}
+                </div>
               </div>
             </div>
           )}
@@ -558,9 +483,14 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
             </div>
           )}
 
+          {canViewFinance && preview && Number(preview.expectedProfitCents) < 0 && (
+            <div className="madar-alert madar-alert-error" role="alert">
+              سعر البيع أقل من التكلفة؛ القيمة المعروضة خسارة قبل الضريبة.
+            </div>
+          )}
           {preview?.needsApproval && (
             <div className="madar-quotation-approval-warning" role="status">
-              ⚠️ تنبيه: هامش الربح أقل من 20%. سيتطلب عرض السعر اعتماداً خاصاً من الإدارة قبل إصداره.
+              <Icon name="alert" size={16} /> تنبيه: هامش الربح أقل من 20%. سيتطلب عرض السعر اعتماداً خاصاً من الإدارة قبل إصداره.
             </div>
           )}
           {previewLoading && <div className="madar-quotation-loading" role="status">جارٍ التحديث من الخادم…</div>}
@@ -568,7 +498,8 @@ export default function QuotationEstimatorModal({ open, onClose, onCreated, clie
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
           <Button variant="secondary" type="button" onClick={onClose} disabled={saving}>إلغاء</Button>
-          <Button variant="primary" type="submit" disabled={saving || previewLoading || (Boolean(cutPlan) && preview?.ready !== true)}>
+          <Button variant="primary" type="submit" disabled={saving || previewLoading
+            || (productType === 'dimension_pricing' && (!cutPlan || preview?.ready !== true))}>
             {saving ? 'جارٍ الحفظ…' : 'حفظ عرض السعر وتجميد اللقطة'}
           </Button>
         </div>

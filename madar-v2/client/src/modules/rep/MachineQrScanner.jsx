@@ -91,7 +91,7 @@ export default function MachineQrScanner({
       <div className="rep-qr-modal-card">
         <div className="rep-qr-modal-header">
           <div>
-            <h3>📷 التحقق من هوية الماكينة</h3>
+            <h3>التحقق من هوية الماكينة</h3>
             <p>امسح QR Code الماكينة لضمان عدم الخلط بين الماكينات</p>
           </div>
           <button type="button" className="btn-close-modal" onClick={onClose}>✕</button>
@@ -118,7 +118,7 @@ export default function MachineQrScanner({
           ) : (
             <div className="rep-qr-options">
               <button type="button" className="btn-open-cam" onClick={startCamera}>
-                📸 تشغيل كاميرا المسح
+                تشغيل كاميرا المسح
               </button>
               <div className="rep-qr-divider">أو أدخل الكود المطبوع على الماكينة</div>
               <div className="rep-qr-input-row">

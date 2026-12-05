@@ -544,13 +544,13 @@ export default function OfflineRouteMap({
 
         {!routeLoading && routeData?.summary?.pointCount > 0 && (
           <div className="rep-map-route-summary" style={{ position: 'absolute', top: '12px', right: '12px', background: 'rgba(255, 255, 255, 0.95)', padding: '6px 12px', borderRadius: '8px', fontSize: '11px', fontWeight: 800, color: '#0369a1', border: '1px solid #bae6fd', boxShadow: '0 2px 6px rgba(0,0,0,0.06)' }}>
-            📍 مسار مسجل: {routeData.summary.distanceMeters > 1000 ? `${(routeData.summary.distanceMeters / 1000).toFixed(1)} كم` : `${routeData.summary.distanceMeters} م`} · {routeData.summary.averageSpeedKph} كم/س · {routeData.summary.pointCount} نقطة ({routeData.context.representativeName || 'المندوب'})
+            مسار مسجل: {routeData.summary.distanceMeters > 1000 ? `${(routeData.summary.distanceMeters / 1000).toFixed(1)} كم` : `${routeData.summary.distanceMeters} م`} · {routeData.summary.averageSpeedKph} كم/س · {routeData.summary.pointCount} نقطة ({routeData.context.representativeName || 'المندوب'})
           </div>
         )}
 
         {!routeLoading && selectedMachine && (!routeData || routeData.summary?.pointCount === 0) && (
           <div className="rep-map-route-summary" style={{ position: 'absolute', top: '12px', right: '12px', background: 'rgba(255, 251, 235, 0.95)', padding: '6px 12px', borderRadius: '8px', fontSize: '11px', fontWeight: 700, color: '#92400e', border: '1px solid #fde68a', boxShadow: '0 2px 6px rgba(0,0,0,0.06)' }}>
-            {routeData?.arrivalPoint ? '✓ تم تسجيل موقع الوصول للزيارة · لا يوجد مسار GPS مسجل' : '📍 موقع الماكينة محدد · لا توجد زيارات مسجلة بمسار GPS'}
+            {routeData?.arrivalPoint ? '✓ تم تسجيل موقع الوصول للزيارة · لا يوجد مسار GPS مسجل' : 'موقع الماكينة محدد · لا توجد زيارات مسجلة بمسار GPS'}
           </div>
         )}
 

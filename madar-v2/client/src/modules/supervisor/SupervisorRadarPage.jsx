@@ -7,6 +7,7 @@ import SupervisorRadarMap from './SupervisorRadarMap.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import Button from '../../components/ui/Button.jsx';
+import Icon from '../../components/ui/Icon.jsx';
 import Modal from '../../components/ui/Modal.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import OperationalImageViewer from '../../components/ui/OperationalImageViewer.jsx';
@@ -318,7 +319,7 @@ export default function SupervisorRadarPage() {
   return (
     <div className="supervisor-page" dir="rtl">
       <PageHeader
-        kicker="FIELD OPERATIONS · SUPERVISOR"
+        kicker="التشغيل الميداني · الإشراف"
         title="رادار الإشراف الميداني"
         description="متابعة مسارات المندوبين على الخريطة ومراجعة واعتماد صور الزيارات."
         actions={
@@ -346,7 +347,7 @@ export default function SupervisorRadarPage() {
           className={`supervisor-mobile-tab ${activeTab === 'route' ? 'active' : ''}`}
           onClick={() => setActiveTab('route')}
         >
-          🗺️ الخريطة ومسارات المندوبين
+          <Icon name="map" size={16} /> الخريطة ومسارات المندوبين
         </button>
         <button
           type="button"
@@ -355,7 +356,7 @@ export default function SupervisorRadarPage() {
           className={`supervisor-mobile-tab ${activeTab === 'reviews' ? 'active' : ''}`}
           onClick={() => setActiveTab('reviews')}
         >
-          📋 المراجعات والتصحيحات ({visits.length})
+          <Icon name="image" size={16} /> المراجعات والتصحيحات ({visits.length})
         </button>
       </div>
 
@@ -493,7 +494,7 @@ export default function SupervisorRadarPage() {
           <LocationReviews />
           <section className="supervisor-panel qa-panel">
           <div className="supervisor-panel-head">
-            <div><span className="supervisor-eyebrow">QUALITY ASSURANCE · BEFORE REPORTS</span><h2>طابور اعتماد الزيارات</h2></div>
+            <div><span className="supervisor-eyebrow">مراجعة الصور قبل التقارير</span><h2>طابور اعتماد الزيارات</h2></div>
             <span className="queue-count">{visits.length}</span>
           </div>
           {!visits.length ? <div className="supervisor-qa-empty"><span>✓</span><strong>لا توجد زيارات تنتظر المراجعة</strong><small>ستظهر هنا الزيارات بعد مزامنتها من تطبيق المندوب.</small></div> : (

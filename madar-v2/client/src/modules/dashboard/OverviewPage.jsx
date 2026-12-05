@@ -132,7 +132,7 @@ export default function OverviewPage({ canViewFinance = false }) {
       const margin = order.closeout?.enabled
         ? (order.closeout.actual.complete && Number(order.closeout.invoiceNetSalesCents) > 0
           ? Math.round(order.closeout.operatingResultCents / order.closeout.invoiceNetSalesCents * 1000) / 10 : null)
-        : (order.marginPercent || 0);
+        : (order.marginPercent ?? null);
       let matchHealth = true;
       if (profHealthFilter !== 'all' && margin === null) matchHealth = false;
       else if (profHealthFilter === 'target') matchHealth = margin >= 20;
@@ -146,13 +146,19 @@ export default function OverviewPage({ canViewFinance = false }) {
   const filteredSummary = useMemo(() => {
     const list = filteredProfOrders.filter((order) => !order.closeout?.enabled);
     const revenue = list.reduce((s, o) => s + (Number(o.salePriceCents) || 0), 0);
-    const cogs = list.reduce((s, o) => s + (Number(o.totalCostCents) || 0), 0);
-    const mat = list.reduce((s, o) => s + (Number(o.materialCostCents) || 0), 0);
-    const lab = list.reduce((s, o) => s + (Number(o.laborCostCents) || 0), 0);
-    const mac = list.reduce((s, o) => s + (Number(o.machineCostCents) || 0), 0);
-    const profit = revenue - cogs;
-    const margin = revenue > 0 ? Math.round((profit / revenue) * 1000) / 10 : 0;
-    const markup = cogs > 0 ? Math.round((profit / cogs) * 1000) / 10 : 0;
+    const sumKnownAmounts = (key) => {
+      const amounts = list.map((order) => order[key]);
+      if (amounts.some((amount) => amount === null || amount === undefined)) return null;
+      const total = amounts.reduce((sum, amount) => sum + Number(amount), 0);
+      return Number.isSafeInteger(total) ? total : null;
+    };
+    const cogs = sumKnownAmounts('totalCostCents');
+    const mat = sumKnownAmounts('materialCostCents');
+    const lab = sumKnownAmounts('laborCostCents');
+    const mac = sumKnownAmounts('machineCostCents');
+    const profit = cogs === null ? null : revenue - cogs;
+    const margin = profit !== null && revenue > 0 ? Math.round((profit / revenue) * 1000) / 10 : null;
+    const markup = profit !== null && cogs > 0 ? Math.round((profit / cogs) * 1000) / 10 : null;
     return { revenue, cogs, mat, lab, mac, profit, margin, markup, count: list.length };
   }, [filteredProfOrders]);
 
@@ -204,8 +210,8 @@ export default function OverviewPage({ canViewFinance = false }) {
           {canViewFinance && <section className="madar-panel madar-section">
             <div className="madar-panel-header">
               <div>
-                <h2>مؤشرات ربحية الورشة وتكاليف الأوامر (Job Costing & Profitability)</h2>
-                <p>متابعة صافي المبيعات، تكاليف الإنتاج الفعلية (COGS)، مجمل الأرباح، ونسب الهامش والمارك آب.</p>
+                <h2>مؤشرات ربحية الورشة وتكاليف الأوامر</h2>
+                <p>متابعة صافي المبيعات، تكاليف الإنتاج الفعلية، مجمل الأرباح، ونسب الهامش والزيادة على التكلفة.</p>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <Link to="/workshop">
@@ -232,25 +238,25 @@ export default function OverviewPage({ canViewFinance = false }) {
                   <div className="madar-profitability-kpi-card" style={{ '--card-accent': '#e11d48' }}>
                     <div className="madar-profitability-kpi-label">تكلفة السجل التقليدي · شاملة الأجور</div>
                     <div className="madar-profitability-kpi-value madar-money" style={{ color: '#e11d48' }}>
-                      {formatMoney(filteredSummary.cogs)}
+                      {filteredSummary.cogs === null ? '—' : formatMoney(filteredSummary.cogs)}
                     </div>
                     <div className="madar-profitability-kpi-foot">
-                      خامات: {formatMoney(filteredSummary.mat)} · أجور: {formatMoney(filteredSummary.lab)}
+                      خامات: {filteredSummary.mat === null ? '—' : formatMoney(filteredSummary.mat)} · أجور: {filteredSummary.lab === null ? '—' : formatMoney(filteredSummary.lab)}
                     </div>
                   </div>
 
                   <div className="madar-profitability-kpi-card" style={{ '--card-accent': '#16a34a' }}>
-                    <div className="madar-profitability-kpi-label">مجمل الأرباح (Gross Profit)</div>
-                    <div className="madar-profitability-kpi-value madar-money" style={{ color: filteredSummary.profit >= 0 ? '#16a34a' : '#ef4444' }}>
-                      {formatMoney(filteredSummary.profit)}
+                    <div className="madar-profitability-kpi-label">مجمل الأرباح</div>
+                    <div className="madar-profitability-kpi-value madar-money" style={{ color: filteredSummary.profit === null ? undefined : filteredSummary.profit >= 0 ? '#16a34a' : '#ef4444' }}>
+                      {filteredSummary.profit === null ? '—' : formatMoney(filteredSummary.profit)}
                     </div>
                     <div className="madar-profitability-kpi-foot">الفرق وفق أساس السجل التقليدي</div>
                   </div>
 
                   <div className="madar-profitability-kpi-card" style={{ '--card-accent': '#3b82f6' }}>
                     <div className="madar-profitability-kpi-label">الهامش وفق السجل التقليدي</div>
-                    <div className="madar-profitability-kpi-value" style={{ color: filteredSummary.margin >= 20 ? '#16a34a' : '#f59e0b' }}>
-                      {filteredSummary.margin}%
+                    <div className="madar-profitability-kpi-value" style={{ color: filteredSummary.margin === null ? undefined : filteredSummary.margin >= 20 ? '#16a34a' : '#f59e0b' }}>
+                      {filteredSummary.margin === null ? '—' : `${filteredSummary.margin}%`}
                     </div>
                     <div className="madar-profitability-kpi-foot">الربح ÷ المبيعات (المستهدف &gt;= 20%)</div>
                   </div>
@@ -258,9 +264,9 @@ export default function OverviewPage({ canViewFinance = false }) {
                   <div className="madar-profitability-kpi-card" style={{ '--card-accent': '#8b5cf6' }}>
                     <div className="madar-profitability-kpi-label">العلامة على التكلفة · السجل التقليدي</div>
                     <div className="madar-profitability-kpi-value">
-                      {filteredSummary.markup}%
+                      {filteredSummary.markup === null ? '—' : `${filteredSummary.markup}%`}
                     </div>
-                    <div className="madar-profitability-kpi-foot">الربح ÷ التكلفة الفعلية (On Cost)</div>
+                    <div className="madar-profitability-kpi-foot">الربح ÷ التكلفة الفعلية</div>
                   </div>
                 </div>
 

@@ -79,7 +79,7 @@ export default function RepCustodyPanel({ repId, offlineOnly = false }) {
   return (
     <section className="rep-custody-panel" aria-labelledby="rep-custody-title">
       <header className="rep-custody-head">
-        <div><span className="rep-section-eyebrow">MAINTENANCE · CUSTODY</span><h2 id="rep-custody-title">عهدة الصيانة</h2></div>
+        <div><span className="rep-section-eyebrow">متابعة العهدة</span><h2 id="rep-custody-title">عهدة الصيانة</h2></div>
         <button type="button" className="rep-button rep-button-light" onClick={() => void refresh()} disabled={loading || offlineOnly}>
           {loading ? 'جارٍ التحديث…' : 'تحديث العهدة'}
         </button>
