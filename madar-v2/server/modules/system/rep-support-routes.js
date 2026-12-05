@@ -217,7 +217,9 @@ router.post('/rep-location-changes/:requestId/:decision', locationDecisionLimite
 }));
 
 router.get('/rep-support/devices', asyncHandler(async (req, res) => {
-  const latestRelease = db.prepare("SELECT version_code, version_name FROM apk_releases WHERE status = 'available' ORDER BY version_code DESC LIMIT 1").get();
+  const latestRelease = db.prepare(`SELECT version_code, version_name FROM apk_releases
+    WHERE status = 'available' AND artifact_path = 'madar-rep-release.apk'
+    ORDER BY version_code DESC LIMIT 1`).get();
   const latestVersionCode = latestRelease?.version_code ?? 0;
 
   const rows = db.prepare(`

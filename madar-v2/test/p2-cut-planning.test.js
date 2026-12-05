@@ -397,6 +397,15 @@ test('invalid input throws a 400 HttpError and inputs are never mutated', () => 
   assert.deepEqual(inputs, before);
 });
 
+test('sheet part quantities must be positive whole numbers', () => {
+  for (const quantity of [0, 1.5, -1]) {
+    const inputs = workedInputs();
+    inputs.itemLines[0].quantity = quantity;
+    assert.throws(() => calculateCutPlanning(inputs), (error) => error.status === 400,
+      `quantity ${quantity} must be rejected`);
+  }
+});
+
 test('preview calculation writes nothing and needs no database environment', () => {
   const source = readFileSync(servicePath, 'utf8');
   assert.doesNotMatch(source, /from\s+['"][^'"]*database/);

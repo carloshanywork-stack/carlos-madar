@@ -20,6 +20,15 @@ import {
   setOperationalLedgerEnabled,
 } from './operational-ledger.service.js';
 import { createTreasuryEntry, getTreasury } from './treasury.service.js';
+import {
+  confirmNoWorkshopServiceExpense,
+  createWorkshopServiceExpense,
+  getWorkshopServiceExpenseOperation,
+  linkExistingWorkshopServiceExpense,
+  listUnlinkedWorkshopServiceExpenses,
+  reverseWorkshopServiceExpenseLink,
+  revokeNoWorkshopServiceExpenseConfirmation,
+} from './workshop-service-expenses.service.js';
 import { getBusinessTargets, listBusinessTargetHistory, recordBusinessTargets } from './business-targets.service.js';
 
 const router = Router();
@@ -38,6 +47,34 @@ router.post('/business-targets', requireFinanceOrAdmin, (req, res) => {
 
 router.post('/treasury/entries', requireFinanceOrAdmin, (req, res) => {
   res.status(201).json(createTreasuryEntry(req.body, requestActorId(req)));
+});
+
+router.get('/workshop-service-expenses/unlinked', requireFinanceOrAdmin, (req, res) => {
+  res.json({ entries: listUnlinkedWorkshopServiceExpenses(req.query.orderId) });
+});
+
+router.get('/workshop-service-expense-operations/:operationId', requireFinanceOrAdmin, (req, res) => {
+  res.json(getWorkshopServiceExpenseOperation(req.params.operationId, requestActorId(req)));
+});
+
+router.post('/workshop-service-expenses', requireFinanceOrAdmin, (req, res) => {
+  res.status(201).json(createWorkshopServiceExpense(req.body, requestActorId(req)));
+});
+
+router.post('/workshop-service-expenses/link', requireFinanceOrAdmin, (req, res) => {
+  res.status(201).json(linkExistingWorkshopServiceExpense(req.body, requestActorId(req)));
+});
+
+router.post('/workshop-service-expenses/no-expense', requireFinanceOrAdmin, (req, res) => {
+  res.status(201).json(confirmNoWorkshopServiceExpense(req.body, requestActorId(req)));
+});
+
+router.post('/workshop-service-expenses/links/:id/reverse', requireFinanceOrAdmin, (req, res) => {
+  res.status(201).json(reverseWorkshopServiceExpenseLink(req.params.id, req.body, requestActorId(req)));
+});
+
+router.post('/workshop-service-expenses/no-expense/:id/revoke', requireFinanceOrAdmin, (req, res) => {
+  res.status(201).json(revokeNoWorkshopServiceExpenseConfirmation(req.params.id, req.body, requestActorId(req)));
 });
 
 router.get('/invoices', requireFinanceOrAdmin, (req, res) => {

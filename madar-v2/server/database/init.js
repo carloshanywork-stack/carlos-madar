@@ -14,7 +14,7 @@ import { backfillNotificationsFromEvents } from '../modules/notifications/servic
 const defaultSettings = [
   ['app_name', 'MADAR V2'],
   ['locale', 'ar'],
-  ['currency', 'SAR'],
+  ['currency', 'EGP'],
   ['timezone', 'Africa/Cairo'],
   ['default_warranty_period_months', '3'],
 ];
@@ -25,6 +25,8 @@ const clientMachineDeploymentMigration = '20261030-client-machine-deployments';
 const warehouseLifecycleMigration = '20261030-warehouse-lifecycle';
 const financeLifecycleMigration = '20261030-finance-lifecycle';
 const financeSettlementIdempotencyMigration = '20261112-finance-settlement-idempotency';
+export const apkReleaseTargetVersionMigration = '20261205-apk-release-target-version';
+export const workshopServiceExpenseActualsMigration = '20261205-workshop-service-expense-actuals';
 const v2FeatureParityMigration = '20261031-v2-feature-parity-hr-maintenance';
 const maintenanceTripFolderMigration = '20261031-maintenance-trip-folder-engine';
 const maintenanceOrderDeletionMigration = '20261031-maintenance-order-soft-delete-recovery';
@@ -1809,7 +1811,7 @@ export function migrateRepNativeSupportWorkflows(database) {
 
       CREATE TABLE IF NOT EXISTS apk_releases (
         id INTEGER PRIMARY KEY,
-        version_code INTEGER NOT NULL UNIQUE CHECK (version_code > 0),
+        version_code INTEGER NOT NULL CHECK (version_code > 0),
         version_name TEXT NOT NULL,
         source_revision TEXT NOT NULL,
         source_tree_dirty INTEGER NOT NULL CHECK (source_tree_dirty IN (0, 1)),
@@ -1819,7 +1821,8 @@ export function migrateRepNativeSupportWorkflows(database) {
         status TEXT NOT NULL DEFAULT 'available' CHECK (status IN ('available', 'retained', 'withdrawn')),
         published_by INTEGER REFERENCES users(id),
         published_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        notes TEXT
+        notes TEXT,
+        UNIQUE (artifact_path, version_code)
       );
       CREATE INDEX IF NOT EXISTS idx_apk_releases_status_version
         ON apk_releases(status, version_code DESC);
@@ -1827,6 +1830,50 @@ export function migrateRepNativeSupportWorkflows(database) {
 
     database.prepare('INSERT INTO schema_migrations (version) VALUES (?)')
       .run(repNativeSupportWorkflowsMigration);
+  });
+  migrate.immediate();
+}
+
+export function migrateApkReleaseTargetVersion(database) {
+  const migrate = database.transaction(() => {
+    if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+      .get(apkReleaseTargetVersionMigration)) return;
+
+    const table = database.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'apk_releases'").get();
+    if (!table) throw new Error('Cannot migrate APK releases before the release registry exists.');
+
+    if (/version_code\s+INTEGER\s+NOT NULL\s+UNIQUE/i.test(table.sql)) {
+      database.exec(`
+        CREATE TABLE apk_releases_target_version (
+          id INTEGER PRIMARY KEY,
+          version_code INTEGER NOT NULL CHECK (version_code > 0),
+          version_name TEXT NOT NULL,
+          source_revision TEXT NOT NULL,
+          source_tree_dirty INTEGER NOT NULL CHECK (source_tree_dirty IN (0, 1)),
+          apk_sha256 TEXT NOT NULL CHECK (length(apk_sha256) = 64),
+          signer_certificate_sha256 TEXT NOT NULL CHECK (length(signer_certificate_sha256) = 64),
+          artifact_path TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'available' CHECK (status IN ('available', 'retained', 'withdrawn')),
+          published_by INTEGER REFERENCES users(id),
+          published_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          notes TEXT,
+          UNIQUE (artifact_path, version_code)
+        );
+        INSERT INTO apk_releases_target_version (
+          id, version_code, version_name, source_revision, source_tree_dirty, apk_sha256,
+          signer_certificate_sha256, artifact_path, status, published_by, published_at, notes
+        )
+        SELECT id, version_code, version_name, source_revision, source_tree_dirty, apk_sha256,
+          signer_certificate_sha256, artifact_path, status, published_by, published_at, notes
+        FROM apk_releases;
+        DROP TABLE apk_releases;
+        ALTER TABLE apk_releases_target_version RENAME TO apk_releases;
+        CREATE INDEX idx_apk_releases_status_version ON apk_releases(status, version_code DESC);
+      `);
+    }
+
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)')
+      .run(apkReleaseTargetVersionMigration);
   });
   migrate.immediate();
 }
@@ -2277,6 +2324,54 @@ function migrateFinanceSettlementIdempotency(database) {
   `);
   database.prepare('INSERT INTO schema_migrations (version) VALUES (?)')
     .run(financeSettlementIdempotencyMigration);
+}
+
+export function migrateWorkshopServiceExpenseActuals(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+    .get(workshopServiceExpenseActualsMigration)) return;
+  database.transaction(() => {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS workshop_service_expense_links (
+        id INTEGER PRIMARY KEY,
+        workshop_order_id INTEGER NOT NULL REFERENCES workshop_orders(id),
+        treasury_entry_id INTEGER NOT NULL REFERENCES treasury_entries(id),
+        category TEXT NOT NULL CHECK (category IN ('finishing', 'transport', 'installation')),
+        linked_by INTEGER REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        reversed_at TEXT,
+        reversed_by INTEGER REFERENCES users(id),
+        reversal_reason TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_workshop_service_expense_links_active_entry
+        ON workshop_service_expense_links(treasury_entry_id) WHERE reversed_at IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_workshop_service_expense_links_order
+        ON workshop_service_expense_links(workshop_order_id, category, created_at);
+      CREATE TABLE IF NOT EXISTS workshop_service_no_expense_confirmations (
+        id INTEGER PRIMARY KEY,
+        workshop_order_id INTEGER NOT NULL REFERENCES workshop_orders(id),
+        category TEXT NOT NULL CHECK (category IN ('finishing', 'transport', 'installation')),
+        confirmed_by INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        revoked_at TEXT,
+        revoked_by INTEGER REFERENCES users(id),
+        revocation_reason TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_workshop_service_no_expense_active
+        ON workshop_service_no_expense_confirmations(workshop_order_id, category) WHERE revoked_at IS NULL;
+      CREATE TABLE IF NOT EXISTS workshop_service_expense_operations (
+        operation_id TEXT PRIMARY KEY,
+        actor_id INTEGER NOT NULL REFERENCES users(id),
+        operation_type TEXT NOT NULL CHECK (operation_type IN (
+          'create_expense', 'link_existing', 'confirm_no_expense', 'reverse_link', 'revoke_no_expense'
+        )),
+        workshop_order_id INTEGER NOT NULL REFERENCES workshop_orders(id),
+        payload_sha256 TEXT NOT NULL CHECK (length(payload_sha256) = 64),
+        response_json TEXT NOT NULL CHECK (json_valid(response_json)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT INTO schema_migrations (version) VALUES ('${workshopServiceExpenseActualsMigration}');
+    `);
+  })();
 }
 
 const accountingLedgerMigration = '20261201-accounting-ledger';
@@ -3052,6 +3147,21 @@ export function migrateQuotationIssueDocuments(database) {
   })();
 }
 
+export const quotationApprovalIssuesDocumentsDefaultMigration = '20261205-quotation-approval-issues-documents-default';
+
+/** Enable the current quotation journey while preserving legacy delivery billing on existing orders. */
+export function migrateQuotationApprovalIssuesDocumentsDefault(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+    .get(quotationApprovalIssuesDocumentsDefaultMigration)) return;
+  database.transaction(() => {
+    database.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('quotation_issue_documents', '1')").run();
+    database.prepare(`UPDATE settings SET value = '1', updated_at = CURRENT_TIMESTAMP
+      WHERE key = 'quotation_issue_documents' AND value = '0'`).run();
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)')
+      .run(quotationApprovalIssuesDocumentsDefaultMigration);
+  })();
+}
+
 export function initializeDatabase({ database = db, initialAdminPassword = env.initialAdminPassword } = {}) {
   const schema = readFileSync(schemaPath, 'utf8');
   let adminCreated = false;
@@ -3080,6 +3190,7 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateWholeUnitMainWarehouse(database);
     migrateFinanceLifecycle(database);
     migrateFinanceSettlementIdempotency(database);
+    migrateWorkshopServiceExpenseActuals(database);
     migrateAccountingLedger(database);
     migrateOperationalLedgerConfiguration(database);
     migrateQuotationSalesInvoiceLines(database);
@@ -3095,6 +3206,7 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateMachineLocationConfirmationReview(database);
     migrateMachineCorrectionRenameRecovery(database);
     migrateRepNativeSupportWorkflows(database);
+    migrateApkReleaseTargetVersion(database);
     migrateRepLocationExceptionRequests(database);
     migrateRepAutomaticDiagnostics(database);
     migrateRepDeviceInstallations(database);
@@ -3146,6 +3258,7 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateQuotationCutSnapshots(database);
     migrateWorkshopCostCloseoutMetrics(database);
     migrateQuotationIssueDocuments(database);
+    migrateQuotationApprovalIssuesDocumentsDefault(database);
     migrateAccountingPeriods(database);
     migrateAccountingPeriodControls(database);
     migrateInventoryReturnKind(database);

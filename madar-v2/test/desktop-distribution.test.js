@@ -61,6 +61,15 @@ test('desktop download route redirects to CDN when configured', async () => {
     const response = await fetch(`${baseUrl}/download/desktop`, { redirect: 'manual' });
     assert.equal(response.status, 302);
     assert.equal(response.headers.get('location'), 'https://madar-cdn.example/releases/MADAR-Setup.exe');
+
+    process.env.MADAR_DESKTOP_CDN_URL = 'https://madar-cdn.example/releases/';
+    const fileResponse = await fetch(`${baseUrl}/download/desktop/MADAR-Setup.exe`, { redirect: 'manual' });
+    assert.equal(fileResponse.status, 302);
+    assert.equal(fileResponse.headers.get('location'), 'https://madar-cdn.example/releases/MADAR-Setup.exe');
+
+    const externalRedirect = await fetch(`${baseUrl}/download/desktop/%2F%2Fevil.example`, { redirect: 'manual' });
+    assert.equal(externalRedirect.status, 404);
+    assert.equal(externalRedirect.headers.get('location'), null);
   } finally {
     delete process.env.MADAR_DESKTOP_CDN_URL;
   }
@@ -83,11 +92,18 @@ test('desktop download route serves artifact by filename and rejects path traver
 });
 
 test('desktop install.ps1 endpoint generates valid powershell installer script', async () => {
-  const response = await fetch(`${baseUrl}/download/desktop/install.ps1`);
+  const response = await fetch(`${baseUrl}/download/desktop/install.ps1`, {
+    headers: {
+      'x-forwarded-host': 'attacker.invalid";Write-Output "INJECTED";#',
+      'x-forwarded-proto': 'https',
+    },
+  });
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type') || '', /text\/plain/);
   const body = await response.text();
   assert.match(body, /MADAR Windows Automated Installer/);
+  assert.ok(body.includes(`$serverUrl = "${baseUrl}"`));
+  assert.equal(body.includes('Write-Output "INJECTED"'), false);
   assert.match(body, /Unblock-File/);
   assert.match(body, /Start-Process/);
 });

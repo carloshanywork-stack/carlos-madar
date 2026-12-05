@@ -92,6 +92,53 @@ test('a 20% sale margin keeps the new-material quote at 212.50 EGP while offcut 
   }));
 });
 
+test('manufacturing price uses new-material cost for sale price and offcut cost for expected profit', () => {
+  const fixture = inputs({
+    catalogSnapshot: { cutting: { kerfMm: 0 }, materials: [{
+      code: 'DEMO-BOARD', family: 'wood', dimensions: { widthMm: 2000, heightMm: 1000 },
+      weightedAverageCostCents: 100000,
+    }] },
+    stockSnapshot: { sources: [{
+      code: 'DEMO-BOARD', kind: 'remnant', barcode: 'DEMO-REMNANT-P3',
+      dimensions: { widthMm: 2000, heightMm: 1000 }, availableQuantity: 1, unitValueCents: 90000,
+    }] },
+    extraCosts: [],
+    comparison: {
+      manualTransportCostCents: 0,
+      installEnabled: false,
+      finishingQuantity: 0,
+      laborHours: 5,
+      pricingMode: 'margin',
+      marginBps: 2000,
+      salesTaxRateBps: 1400,
+    },
+  });
+
+  const targetMargin = calculateWorkshopCostComparison(fixture);
+  assert.equal(targetMargin.reference.costCents, 100000);
+  assert.equal(targetMargin.actual.costCents, 90000);
+  assert.equal(targetMargin.pricing.referenceSalePriceCents, 125000);
+  assert.equal(targetMargin.pricing.expectedProfitCents, 35000);
+  assert.equal(targetMargin.pricing.salesTaxCents, 17500);
+  assert.equal(targetMargin.pricing.grossTotalCents, 142500);
+  assert.equal(targetMargin.laborHours, 5);
+
+  const manual = calculateWorkshopCostComparison({
+    ...fixture,
+    comparison: { ...fixture.comparison, pricingMode: 'manual', manualNetSalePriceCents: 110000 },
+  });
+  assert.equal(manual.pricing.referenceSalePriceCents, 110000);
+  assert.equal(manual.pricing.expectedProfitCents, 20000);
+  assert.equal(Number((manual.pricing.expectedProfitCents / manual.pricing.referenceSalePriceCents * 100).toFixed(2)), 18.18);
+
+  const zeroSale = calculateWorkshopCostComparison({
+    ...fixture,
+    comparison: { ...fixture.comparison, pricingMode: 'manual', manualNetSalePriceCents: 0 },
+  });
+  assert.equal(zeroSale.pricing.referenceSalePriceCents, 0);
+  assert.equal(zeroSale.pricing.expectedProfitCents, -90000);
+});
+
 test('a partial offcut with a book value is charged, and equal new purchase units mean zero purchase savings', () => {
   const fixture = inputs({
     itemLines: [{ quantity: 2, part: { code: 'DEMO-BOARD', widthMm: 500, heightMm: 400 } }],

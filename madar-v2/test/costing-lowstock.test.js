@@ -36,8 +36,8 @@ db.exec(`
   INSERT INTO clients (id, code, name) VALUES (101, 'TEST-COSTING', 'Costing fixture');
   INSERT INTO workshop_orders (id, order_code, client_id, product_name, machine_type, sale_price_cents)
     VALUES (101, 'TEST-JOB', 101, 'Costing fixture', 'manual', 1000);
-  INSERT INTO inventory_movements (material_id, kind, quantity, warehouse, source_type, source_id)
-    VALUES (101, 'issue', 2, 'main', 'workshop_order', 101);
+  INSERT INTO inventory_movements (material_id, kind, quantity, warehouse, source_type, source_id, unit_cost_cents)
+    VALUES (101, 'issue', 2, 'main', 'workshop_order', 101, 125);
 `);
 
 test('generateOffcutBarcode formats valid scan-friendly barcode and label', () => {

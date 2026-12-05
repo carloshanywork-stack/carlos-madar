@@ -12,8 +12,8 @@ import {
   requireText,
 } from '../http.js';
 import { getWorkshopOrderCosting } from './costing.js';
-import { assertCashAvailable, getCashBalanceCents, insertTreasuryEntry } from '../finance/treasury.service.js';
-import { nextInvoiceCode } from '../finance/invoices.service.js';
+import { assertCashAvailable, getCashBalanceCents, insertTreasuryEntry, MAX_SAFE_CENTS } from '../finance/treasury.service.js';
+import { calculateRoundedLineTotalCents, nextInvoiceCode } from '../finance/invoices.service.js';
 
 const PURCHASE_CATEGORY = 'مشتريات خامات ومواد';
 
@@ -107,13 +107,16 @@ export function createPurchaseOrder(input, actorId = null, database = db) {
       if (!order) throw new HttpError(404, 'Workshop order was not found.');
     }
 
-    let calculatedTotalCents = 0;
+    let calculatedTotalCents = 0n;
     const validatedItems = body.items.map((it, idx) => {
       const materialId = positiveId(it.materialId, `items[${idx}].materialId`);
       const quantity = positiveNumber(it.quantity, `items[${idx}].quantity`);
       const unitCostCents = nonNegativeInteger(it.unitCostCents, `items[${idx}].unitCostCents`);
-      const lineTotal = Math.round(quantity * unitCostCents);
-      calculatedTotalCents += lineTotal;
+      const lineTotal = calculateRoundedLineTotalCents(quantity, unitCostCents, 'Purchase order line total');
+      calculatedTotalCents += BigInt(lineTotal);
+      if (calculatedTotalCents > MAX_SAFE_CENTS) {
+        throw new HttpError(400, 'Purchase order total exceeds the safe integer-cents range.');
+      }
       const purchaseRequestId = it.purchaseRequestId ? positiveId(it.purchaseRequestId, `items[${idx}].purchaseRequestId`) : null;
       return { materialId, quantity, unitCostCents, lineTotalCents: lineTotal, purchaseRequestId };
     });
@@ -122,7 +125,7 @@ export function createPurchaseOrder(input, actorId = null, database = db) {
     const poResult = database.prepare(`
       INSERT INTO purchase_orders (po_code, supplier, workshop_order_id, status, expected_date, total_cents, notes, created_by)
       VALUES (?, ?, ?, 'draft', ?, ?, ?, ?)
-    `).run(poCode, supplier, workshopOrderId, expectedDate, calculatedTotalCents, notes, actorId);
+    `).run(poCode, supplier, workshopOrderId, expectedDate, Number(calculatedTotalCents), notes, actorId);
     const poId = Number(poResult.lastInsertRowid);
 
     const insertItem = database.prepare(`
@@ -143,7 +146,7 @@ export function createPurchaseOrder(input, actorId = null, database = db) {
       action: 'create_purchase_order',
       entityType: 'purchase_order',
       entityId: poId,
-      newValues: { poCode, supplier, workshopOrderId, totalCents: calculatedTotalCents, itemsCount: validatedItems.length },
+      newValues: { poCode, supplier, workshopOrderId, totalCents: Number(calculatedTotalCents), itemsCount: validatedItems.length },
     });
 
     return readPurchaseOrder(poId, database);
@@ -624,7 +627,7 @@ export function cashPurchase(input, actorId = null, database = db) {
   const materialId = positiveId(body.materialId, 'materialId');
   const quantity = positiveNumber(body.quantity, 'quantity');
   const unitCostCents = nonNegativeInteger(body.unitCostCents, 'unitCostCents');
-  const totalCostCents = Math.round(quantity * unitCostCents);
+  const totalCostCents = calculateRoundedLineTotalCents(quantity, unitCostCents, 'Cash purchase total');
   const warehouse = (body.warehouseId === 'secondary' || body.warehouse === 'secondary') ? 'secondary' : 'main';
   const workshopOrderId = body.workshopOrderId ? positiveId(body.workshopOrderId, 'workshopOrderId') : null;
   const notes = optionalText(body.notes, 'notes', { maxLength: 2000 });

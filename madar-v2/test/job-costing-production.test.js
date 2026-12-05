@@ -21,6 +21,7 @@ const [{ app }, { db }, { initializeDatabase }] = await Promise.all([
 
 const adminPassword = 'jobcost-test-admin-password';
 initializeDatabase({ initialAdminPassword: adminPassword });
+db.prepare("UPDATE settings SET value = '0' WHERE key = 'quotation_issue_documents'").run();
 
 const server = app.listen(0, '127.0.0.1');
 await new Promise((resolve, reject) => {

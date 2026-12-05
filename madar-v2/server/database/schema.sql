@@ -574,6 +574,47 @@ CREATE TABLE IF NOT EXISTS treasury_entries (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS workshop_service_expense_links (
+  id INTEGER PRIMARY KEY,
+  workshop_order_id INTEGER NOT NULL REFERENCES workshop_orders(id),
+  treasury_entry_id INTEGER NOT NULL REFERENCES treasury_entries(id),
+  category TEXT NOT NULL CHECK (category IN ('finishing', 'transport', 'installation')),
+  linked_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  reversed_at TEXT,
+  reversed_by INTEGER REFERENCES users(id),
+  reversal_reason TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workshop_service_expense_links_active_entry
+  ON workshop_service_expense_links(treasury_entry_id) WHERE reversed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_workshop_service_expense_links_order
+  ON workshop_service_expense_links(workshop_order_id, category, created_at);
+
+CREATE TABLE IF NOT EXISTS workshop_service_no_expense_confirmations (
+  id INTEGER PRIMARY KEY,
+  workshop_order_id INTEGER NOT NULL REFERENCES workshop_orders(id),
+  category TEXT NOT NULL CHECK (category IN ('finishing', 'transport', 'installation')),
+  confirmed_by INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  revoked_at TEXT,
+  revoked_by INTEGER REFERENCES users(id),
+  revocation_reason TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workshop_service_no_expense_active
+  ON workshop_service_no_expense_confirmations(workshop_order_id, category) WHERE revoked_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS workshop_service_expense_operations (
+  operation_id TEXT PRIMARY KEY,
+  actor_id INTEGER NOT NULL REFERENCES users(id),
+  operation_type TEXT NOT NULL CHECK (operation_type IN ('create_expense', 'link_existing', 'confirm_no_expense', 'reverse_link', 'revoke_no_expense')),
+  workshop_order_id INTEGER NOT NULL REFERENCES workshop_orders(id),
+  payload_sha256 TEXT NOT NULL CHECK (length(payload_sha256) = 64),
+  response_json TEXT NOT NULL CHECK (json_valid(response_json)),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,

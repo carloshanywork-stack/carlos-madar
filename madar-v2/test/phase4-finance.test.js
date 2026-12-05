@@ -90,6 +90,8 @@ test('Phase 4 finance lifecycle keeps integer-cents, stock, custody, billing, an
   assert.equal((await request('/api/finance/treasury/entries', jsonOptions('POST', {
     kind: 'income', category: 'Unauthorized', amountCents: 100,
   }), salesLogin.cookie)).response.status, 403);
+  assert.equal((await request('/api/finance/workshop-service-expenses', jsonOptions('POST', {}), salesLogin.cookie)).response.status, 403);
+  assert.equal((await request('/api/finance/workshop-service-expenses/unlinked?orderId=1', {}, salesLogin.cookie)).response.status, 403);
   assert.equal((await request('/api/finance/invoices/purchase', jsonOptions('POST', {}), salesLogin.cookie)).response.status, 403);
   assert.equal((await request('/api/finance/invoices/1/payment', jsonOptions('POST', { amountCents: 1 }), salesLogin.cookie)).response.status, 403);
 

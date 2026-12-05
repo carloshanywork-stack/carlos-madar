@@ -178,7 +178,7 @@ function makeWorkshopCostCloseout(order, invoiceSummary, database) {
   const materialExpected = estimate.lines.find((line) => line.code === 'materials')?.status !== 'not_applicable';
   const movementAmounts = rawMovements.map((movement) => {
     const unitCost = centsValue(movement.unit_cost_cents);
-    if (unitCost === null || unitCost <= 0) return null;
+    if (unitCost === null || unitCost < 0) return null;
     const lineAmount = Math.round(Number(movement.quantity) * unitCost);
     return Number.isSafeInteger(lineAmount) ? lineAmount : null;
   });
@@ -199,7 +199,7 @@ function makeWorkshopCostCloseout(order, invoiceSummary, database) {
       status: actualMaterialStatus,
       sourceIds: rawMovements.map((movement) => movement.id),
       sources: rawMovements.map((movement) => ({ id: movement.id, kind: movement.kind, code: movement.code, name: movement.name, createdAt: movement.created_at })),
-      ...(actualMaterialAmount === null ? { reason: 'لا توجد حركات صرف/إرجاع مكتملة بقيمة دفترية موجبة موثقة.' } : {}),
+      ...(actualMaterialAmount === null ? { reason: 'توجد حركة صرف أو إرجاع بلا قيمة دفترية موثقة.' } : {}),
     },
   };
 
@@ -240,9 +240,52 @@ function makeWorkshopCostCloseout(order, invoiceSummary, database) {
   };
 
   const estimateByCode = new Map(estimate.lines.map((line) => [line.code, line]));
+  const serviceExpenseRows = database.prepare(`SELECT link.id AS link_id, link.category, link.treasury_entry_id,
+      link.created_at AS linked_at, entry.amount_cents, entry.reference, entry.notes,
+      entry.created_at AS expense_at, entry.created_by, creator.full_name AS created_by_name
+    FROM workshop_service_expense_links link
+    JOIN treasury_entries entry ON entry.id = link.treasury_entry_id
+    LEFT JOIN users creator ON creator.id = entry.created_by
+    WHERE link.workshop_order_id = ? AND link.reversed_at IS NULL
+    ORDER BY entry.created_at, link.id`).all(order.id);
+  const noExpenseRows = database.prepare(`SELECT id, category, confirmed_by, created_at
+    FROM workshop_service_no_expense_confirmations
+    WHERE workshop_order_id = ? AND revoked_at IS NULL`).all(order.id);
   for (const code of ['finishing', 'transport', 'installation', 'other']) {
     const planned = estimateByCode.get(code);
     const applicable = planned?.status !== 'not_applicable';
+    if (['finishing', 'transport', 'installation'].includes(code)) {
+      const expenses = serviceExpenseRows.filter((row) => row.category === code);
+      const noExpense = noExpenseRows.find((row) => row.category === code);
+      if (expenses.length) {
+        const amountCents = sumCents(expenses.map((row) => centsValue(row.amount_cents)));
+        actualLines[code] = {
+          code, label: CLOSEOUT_LINE_LABELS[code], amountCents,
+          status: amountCents === null ? 'incomplete' : 'confirmed-service-expenses',
+          sourceIds: expenses.map((row) => row.treasury_entry_id),
+          sources: expenses.map((row) => ({
+            linkId: row.link_id, treasuryEntryId: row.treasury_entry_id,
+            amountCents: centsValue(row.amount_cents), reference: row.reference,
+            notes: row.notes, createdAt: row.expense_at, linkedAt: row.linked_at,
+            createdByUserId: row.created_by, createdByName: row.created_by_name,
+          })),
+          ...(amountCents === null ? { reason: 'تعذر جمع قيم سندات المصروف الفعلية ضمن نطاق الأعداد الآمنة.' } : {}),
+        };
+      } else if (noExpense) {
+        actualLines[code] = {
+          code, label: CLOSEOUT_LINE_LABELS[code], amountCents: 0,
+          status: 'confirmed-no-expense', sourceIds: [],
+          confirmation: { id: noExpense.id, confirmedByUserId: noExpense.confirmed_by, confirmedAt: noExpense.created_at },
+        };
+      } else {
+        actualLines[code] = {
+          code, label: CLOSEOUT_LINE_LABELS[code], amountCents: applicable ? null : 0,
+          status: applicable ? 'incomplete' : 'not_applicable', sourceIds: [],
+          ...(applicable ? { reason: 'لا يوجد سند مصروف فعلي أو تأكيد مالي بعدم وجود مصروف.' } : {}),
+        };
+      }
+      continue;
+    }
     actualLines[code] = {
       code, label: CLOSEOUT_LINE_LABELS[code], amountCents: applicable ? null : 0,
       status: applicable ? 'incomplete' : 'not_applicable', sourceIds: [],
@@ -271,6 +314,10 @@ function makeWorkshopCostCloseout(order, invoiceSummary, database) {
   }
   const invoiceNetSalesCents = Number(invoiceSummary.invoice_count) > 0
     ? Number(invoiceSummary.invoiced_net_sales_cents) : null;
+  const invoiceCollectedCents = Number(invoiceSummary.invoice_count) > 0
+    ? Number(invoiceSummary.invoice_paid_cents) : null;
+  const invoiceRemainingCents = Number(invoiceSummary.invoice_count) > 0
+    ? Number(invoiceSummary.invoice_remaining_cents) : null;
   const startAndEstimate = database.prepare(`SELECT quotation.estimate_started_at,
       (SELECT MIN(snapshot.created_at) FROM quotation_cut_snapshots snapshot
         WHERE snapshot.quotation_id = quotation.id AND snapshot.kind = 'estimate') AS first_estimate_at
@@ -304,7 +351,11 @@ function makeWorkshopCostCloseout(order, invoiceSummary, database) {
       workerPayExcluded: true,
     },
     invoiceNetSalesCents,
+    invoiceCollectedCents,
+    invoiceRemainingCents,
     operatingResultCents: actualComplete && invoiceNetSalesCents !== null ? invoiceNetSalesCents - actualTotalCents : null,
+    operatingMarginBps: actualComplete && invoiceNetSalesCents > 0
+      ? Math.round(((invoiceNetSalesCents - actualTotalCents) / invoiceNetSalesCents) * 10000) : null,
     estimateToActualVarianceCents: actualComplete && estimate.totalCents !== null ? actualTotalCents - estimate.totalCents : null,
     offcutSavingsCents: offcutSources.length ? centsValue(payload.plan?.netSavingsCents) : null,
     offcutSample: offcutSources.length > 0,
@@ -331,7 +382,9 @@ export function getWorkshopOrderCosting(orderId, database = db) {
 
   if (!order) throw new HttpError(404, 'Workshop order was not found.');
   const invoiceSummary = database.prepare(`SELECT COUNT(*) AS invoice_count,
-      CAST(COALESCE(SUM(subtotal_cents), 0) AS TEXT) AS invoiced_net_sales_cents
+      CAST(COALESCE(SUM(subtotal_cents), 0) AS TEXT) AS invoiced_net_sales_cents,
+      CAST(COALESCE(SUM(paid_total_cents), 0) AS TEXT) AS invoice_paid_cents,
+      CAST(COALESCE(SUM(remaining_cents), 0) AS TEXT) AS invoice_remaining_cents
     FROM invoices WHERE workshop_order_id = ? AND kind = 'sales' AND status = 'approved' AND deleted_at IS NULL`)
     .get(id);
 
@@ -340,7 +393,7 @@ export function getWorkshopOrderCosting(orderId, database = db) {
     SELECT
       im.id as movement_id, im.material_id, im.offcut_id, im.kind, im.quantity, im.warehouse,
       im.created_at as issued_at,
-      COALESCE(im.unit_cost_cents, m.unit_cost_cents, ofc.unit_cost_cents, 0) as stamped_unit_cost_cents,
+      im.unit_cost_cents as stamped_unit_cost_cents,
       COALESCE(m.name, ofc.name, 'خامة ورشة') as material_name,
       COALESCE(m.code, 'OFC') as material_code,
       COALESCE(m.unit, ofc.unit, 'قطعة') as unit
@@ -353,12 +406,16 @@ export function getWorkshopOrderCosting(orderId, database = db) {
 
   let grossMaterialCostCents = 0;
   let rawOffcutCreditsCents = 0;
+  let movementCostsComplete = true;
   const processedMovements = movements.map((item) => {
-    const unitCost = Number(item.stamped_unit_cost_cents || 0);
-    const lineCost = Math.round(Number(item.quantity) * unitCost);
+    const unitCost = centsValue(item.stamped_unit_cost_cents);
+    const lineCost = unitCost === null || !Number.isFinite(Number(item.quantity))
+      ? null : Math.round(Number(item.quantity) * unitCost);
     const isReturn = item.kind === 'return' || item.kind === 'offcut_return';
 
-    if (isReturn) {
+    if (lineCost === null) {
+      movementCostsComplete = false;
+    } else if (isReturn) {
       rawOffcutCreditsCents += lineCost;
     } else {
       grossMaterialCostCents += lineCost;
@@ -366,20 +423,21 @@ export function getWorkshopOrderCosting(orderId, database = db) {
 
     return {
       ...item,
-      total_cost_cents: isReturn ? -lineCost : lineCost,
+      total_cost_cents: lineCost === null ? null : isReturn ? -lineCost : lineCost,
       is_return: isReturn,
     };
   });
 
   // Credit source job once, capped at gross issue cost
-  const offcutCreditsCents = Math.min(rawOffcutCreditsCents, grossMaterialCostCents);
-  const materialCostCents = Math.max(0, grossMaterialCostCents - offcutCreditsCents);
+  const offcutCreditsCents = movementCostsComplete ? Math.min(rawOffcutCreditsCents, grossMaterialCostCents) : null;
+  const materialCostCents = movementCostsComplete ? Math.max(0, grossMaterialCostCents - offcutCreditsCents) : null;
 
   // Calculate actual labor and machine hours from workshop_stage_logs
   let laborCostCents = 0;
   let machineCostCents = 0;
   let totalLaborMinutes = 0;
   let totalMachineMinutes = 0;
+  let stageCostsComplete = true;
   const monthlyOverheadAllocations = [];
 
   try {
@@ -420,19 +478,21 @@ export function getWorkshopOrderCosting(orderId, database = db) {
       }
     }
   } catch {
-    // Stage logs table may not be queried in legacy setups
+    stageCostsComplete = false;
+    monthlyOverheadAllocations.length = 0;
   }
 
   // Net actual cost
-  const totalCostCents = Math.max(0, materialCostCents) + laborCostCents + machineCostCents;
+  const totalCostCents = materialCostCents === null || !stageCostsComplete
+    ? null : Math.max(0, materialCostCents) + laborCostCents + machineCostCents;
   const salePriceCents = Number(order.sale_price_cents || 0);
-  const grossProfitCents = salePriceCents - totalCostCents;
-  const marginPercent = salePriceCents > 0
+  const grossProfitCents = totalCostCents === null ? null : salePriceCents - totalCostCents;
+  const marginPercent = totalCostCents !== null && salePriceCents > 0
     ? Math.round((grossProfitCents / salePriceCents) * 1000) / 10
-    : 0;
-  const markupPercent = totalCostCents > 0
+    : null;
+  const markupPercent = totalCostCents !== null && totalCostCents > 0
     ? Math.round((grossProfitCents / totalCostCents) * 1000) / 10
-    : 0;
+    : null;
 
   // Check if linked to an approved quotation snapshot
   let variance = null;
@@ -444,7 +504,7 @@ export function getWorkshopOrderCosting(orderId, database = db) {
         ORDER BY version_number DESC LIMIT 1
       `).get(order.quotation_id);
 
-      if (snapshot) {
+      if (snapshot && totalCostCents !== null) {
         const payload = JSON.parse(snapshot.snapshot_payload_json);
         const estimatedTotal = Number(payload.estimatedCostCents || 0);
         const estimatedPrice = Number(payload.netSalePriceCents || 0);
@@ -489,16 +549,17 @@ export function getWorkshopOrderCosting(orderId, database = db) {
     salePriceCents,
     invoicedNetSalesCents: Number(invoiceSummary.invoiced_net_sales_cents),
     salesInvoiceCount: Number(invoiceSummary.invoice_count),
-    materialCostCents: Math.max(0, materialCostCents),
-    grossMaterialCostCents,
-    actualIssuedCostNetCents: Math.max(0, materialCostCents),
+    materialCostCents,
+    grossMaterialCostCents: movementCostsComplete ? grossMaterialCostCents : null,
+    actualIssuedCostNetCents: materialCostCents,
     offcutCreditsCents,
-    laborCostCents,
-    machineCostCents,
-    overheadCostCents: machineCostCents,
+    laborCostCents: stageCostsComplete ? laborCostCents : null,
+    machineCostCents: stageCostsComplete ? machineCostCents : null,
+    overheadCostCents: stageCostsComplete ? machineCostCents : null,
+    stageCostsComplete,
     monthlyOverheadAllocations,
-    totalLaborMinutes,
-    totalMachineMinutes,
+    totalLaborMinutes: stageCostsComplete ? totalLaborMinutes : null,
+    totalMachineMinutes: stageCostsComplete ? totalMachineMinutes : null,
     totalCostCents,
     grossProfitCents,
     marginPercent,
@@ -530,13 +591,13 @@ export function getWorkshopProfitabilitySummary(database = db) {
   const estimatedNetSalesCents = estimates.reduce((sum, order) => sum + order.variance.estimatedNetSalePriceCents, 0);
   const estimatedCostCents = estimates.reduce((sum, order) => sum + order.variance.estimatedTotalCostCents, 0);
   const invoicedNetSalesCents = realized.reduce((sum, order) => sum + order.invoicedNetSalesCents, 0);
-  const realizedCostCents = realized.reduce((sum, order) => sum + order.totalCostCents, 0);
+  const realizedCostCents = sumCents(realized.map((order) => order.totalCostCents));
   const totalRevenueCents = legacySummaries.reduce((sum, o) => sum + o.salePriceCents, 0);
-  const totalCostCents = legacySummaries.reduce((sum, o) => sum + o.totalCostCents, 0);
-  const totalProfitCents = totalRevenueCents - totalCostCents;
-  const overallMarginPercent = totalRevenueCents > 0
+  const totalCostCents = sumCents(legacySummaries.map((order) => order.totalCostCents));
+  const totalProfitCents = totalCostCents === null ? null : totalRevenueCents - totalCostCents;
+  const overallMarginPercent = totalProfitCents !== null && totalRevenueCents > 0
     ? Math.round((totalProfitCents / totalRevenueCents) * 1000) / 10
-    : 0;
+    : null;
   const measuredPreparation = productionSamples.map((order) => order.closeout.quotePreparationSeconds)
     .filter((seconds) => Number.isSafeInteger(seconds));
   const actualComparisons = productionSamples.filter((order) => order.closeout.actual.complete
@@ -583,9 +644,9 @@ export function getWorkshopProfitabilitySummary(database = db) {
   return {
     totalOrders: legacySummaries.length,
     totalRevenueCents,
-    totalMaterialCostCents: legacySummaries.reduce((sum, o) => sum + o.materialCostCents, 0),
-    totalLaborCostCents: legacySummaries.reduce((sum, o) => sum + o.laborCostCents, 0),
-    totalMachineCostCents: legacySummaries.reduce((sum, o) => sum + o.machineCostCents, 0),
+    totalMaterialCostCents: sumCents(legacySummaries.map((order) => order.materialCostCents)),
+    totalLaborCostCents: sumCents(legacySummaries.map((order) => order.laborCostCents)),
+    totalMachineCostCents: sumCents(legacySummaries.map((order) => order.machineCostCents)),
     totalCostCents,
     totalProfitCents,
     overallMarginPercent,
@@ -599,7 +660,7 @@ export function getWorkshopProfitabilitySummary(database = db) {
       orderCount: realized.length,
       netSalesCents: invoicedNetSalesCents,
       costCents: realizedCostCents,
-      profitCents: invoicedNetSalesCents - realizedCostCents,
+      profitCents: realizedCostCents === null ? null : invoicedNetSalesCents - realizedCostCents,
     },
     reportBasis: 'legacy job-costing includes recorded worker pay; current approved workshop-cost-compare orders are reported separately before worker pay',
     productionMetrics,

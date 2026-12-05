@@ -11,7 +11,7 @@ process.env.MADAR_V2_STORAGE_ROOT = join(temporaryDirectory, 'storage');
 process.env.MADAR_V2_JWT_SECRET = 'operational-ledger-isolated-test-secret-2026';
 process.env.NODE_ENV = 'test';
 
-const [databaseModule, init, ledger, operational, invoices, employees, warehouse] = await Promise.all([
+const [databaseModule, init, ledger, operational, invoices, employees, warehouse, procurement] = await Promise.all([
   import('../server/database/connection.js'),
   import('../server/database/init.js'),
   import('../server/modules/finance/ledger.service.js'),
@@ -19,6 +19,7 @@ const [databaseModule, init, ledger, operational, invoices, employees, warehouse
   import('../server/modules/finance/invoices.service.js'),
   import('../server/modules/employees/service.js'),
   import('../server/modules/warehouse/service.js'),
+  import('../server/modules/workshop/procurement.service.js'),
 ]);
 
 const database = databaseModule.createConnection(process.env.MADAR_V2_DATABASE_PATH);
@@ -112,6 +113,46 @@ test('operational sources post balanced and idempotent journals and roll back wi
     INSERT INTO materials (code, name, unit, stock, unit_cost_cents, active)
     VALUES ('LEDGER-MAT', 'خامة اختبار', 'piece', 10, 100, 1)
   `).run().lastInsertRowid);
+
+  const roundedOrder = procurement.createPurchaseOrder({
+    supplier: 'مورد تقريب اختبار',
+    items: [{ materialId, quantity: 1.005, unitCostCents: 100 }],
+  }, actorId, database);
+  assert.equal(roundedOrder.total_cents, 101, 'decimal quantities round to cents from their decimal representation');
+  const purchaseOrderCount = Number(database.prepare('SELECT COUNT(*) AS count FROM purchase_orders').get().count);
+  assert.throws(() => procurement.createPurchaseOrder({
+    supplier: 'مورد إجمالي غير آمن',
+    items: [{ materialId, quantity: Number.MAX_SAFE_INTEGER, unitCostCents: Number.MAX_SAFE_INTEGER }],
+  }, actorId, database), (error) => error.status === 400);
+  assert.equal(Number(database.prepare('SELECT COUNT(*) AS count FROM purchase_orders').get().count), purchaseOrderCount,
+    'an unsafe purchase order total must not be persisted');
+  const stockBeforeUnsafeCashPurchase = Number(database.prepare('SELECT stock FROM materials WHERE id = ?').get(materialId).stock);
+  const treasuryCountBeforeUnsafeCashPurchase = Number(database.prepare('SELECT COUNT(*) AS count FROM treasury_entries').get().count);
+  assert.throws(() => procurement.cashPurchase({
+    supplier: 'مورد نقدي بإجمالي غير آمن',
+    materialId,
+    quantity: Number.MAX_SAFE_INTEGER,
+    unitCostCents: Number.MAX_SAFE_INTEGER,
+  }, actorId, database), (error) => error.status === 400);
+  assert.equal(Number(database.prepare('SELECT stock FROM materials WHERE id = ?').get(materialId).stock),
+    stockBeforeUnsafeCashPurchase);
+  assert.equal(Number(database.prepare('SELECT COUNT(*) AS count FROM treasury_entries').get().count),
+    treasuryCountBeforeUnsafeCashPurchase);
+
+  const unsafeMatchedOrderId = Number(database.prepare(`
+    INSERT INTO purchase_orders (po_code, supplier, status, total_cents, created_by)
+    VALUES ('LEDGER-PO-UNSAFE', 'مورد إجمالي غير آمن', 'approved', 0, ?)
+  `).run(actorId).lastInsertRowid);
+  database.prepare(`INSERT INTO purchase_order_items
+    (purchase_order_id, material_id, quantity, unit_cost_cents, line_total_cents, received_quantity)
+    VALUES (?, ?, ?, ?, 0, 0)`)
+    .run(unsafeMatchedOrderId, materialId, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+  const invoiceCountBeforeUnsafeMatch = invoiceLineCount();
+  assert.throws(() => invoices.createMatchedPurchaseInvoice({ purchaseOrderId: unsafeMatchedOrderId }, actorId, database),
+    (error) => error.status === 400);
+  assert.equal(invoiceLineCount(), invoiceCountBeforeUnsafeMatch,
+    'an unsafe matched invoice total must not create an invoice');
+
   database.prepare(`INSERT INTO treasury_entries (kind, category, amount_cents, reference)
     VALUES ('income', 'TEST ONLY', 10000000, 'TEST ONLY')`).run();
   const purchasePayload = {

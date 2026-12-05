@@ -150,6 +150,12 @@ function text(value, fallback = '') {
   return cleaned ?? fallback;
 }
 
+function positiveInteger(value, label) {
+  const parsed = nonNegativeInteger(value, label);
+  if (parsed < 1) throw new HttpError(400, `${label} must be a positive integer.`);
+  return parsed;
+}
+
 function dimensionsOf(input, label) {
   const dimensions = normalizeMaterialDimensions(input);
   if (!dimensions?.widthMm || !dimensions?.heightMm) {
@@ -270,7 +276,7 @@ function normalizeParts(itemLines, batchSize, catalogByCode, cutting) {
   itemLines.forEach((raw, linePosition) => {
     requireObject(raw, `itemLines[${linePosition}]`);
     const lineOrder = nonNegativeInteger(raw.lineOrder ?? linePosition + 1, 'lineOrder');
-    const quantity = nonNegativeInteger(raw.quantity ?? 1, 'quantity');
+    const quantity = positiveInteger(raw.quantity ?? 1, 'quantity');
     const ref = raw.part ?? raw.material ?? raw;
     requireObject(ref, `itemLines[${linePosition}].part`);
     const code = text(ref.code ?? ref.sku ?? raw.materialCode, 'CUSTOM-PART');

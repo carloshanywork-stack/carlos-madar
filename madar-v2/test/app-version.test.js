@@ -108,3 +108,39 @@ test('manager app version and download routes are public and return target metad
   assert.notEqual(downloadRes.status, 401);
   assert.notEqual(downloadRes.status, 403);
 });
+
+test('app version lookup never reports a manager release as the representative release', async () => {
+  db.prepare(`INSERT INTO apk_releases
+    (version_code, version_name, source_revision, source_tree_dirty, apk_sha256,
+     signer_certificate_sha256, artifact_path, status, notes)
+    VALUES (?, ?, ?, 0, ?, ?, ?, 'available', ?)`)
+    .run(907, '9.0.7-manager', 'a'.repeat(40), 'b'.repeat(64), 'c'.repeat(64),
+      'madar-manager-release.apk', 'synthetic manager-only release fixture');
+
+  const repVersion = await fetch(`${baseUrl}/api/app-version?target=rep`);
+  const repBody = await repVersion.json();
+  assert.equal(repVersion.status, 200);
+  assert.equal(repBody.latestVersionCode, 0);
+  assert.equal(repBody.versionName, null);
+  assert.equal(repBody.apkUrl, null);
+
+  const managerVersion = await fetch(`${baseUrl}/api/app-version?target=system`);
+  const managerBody = await managerVersion.json();
+  assert.equal(managerVersion.status, 200);
+  assert.equal(managerBody.latestVersionCode, 907);
+  assert.equal(managerBody.versionName, '9.0.7-manager');
+  assert.equal(managerBody.apkUrl, '/download/apk?target=system');
+
+  db.prepare(`INSERT INTO apk_releases
+    (version_code, version_name, source_revision, source_tree_dirty, apk_sha256,
+     signer_certificate_sha256, artifact_path, status, notes)
+    VALUES (?, ?, ?, 0, ?, ?, ?, 'available', ?)`)
+    .run(907, '2.5.15-rep', 'd'.repeat(40), 'e'.repeat(64), 'f'.repeat(64),
+      'madar-rep-release.apk', 'synthetic representative release fixture');
+
+  const repRelease = await fetch(`${baseUrl}/api/app-version?target=rep`);
+  const repReleaseBody = await repRelease.json();
+  assert.equal(repReleaseBody.latestVersionCode, 907);
+  assert.equal(repReleaseBody.versionName, '2.5.15-rep');
+  assert.equal(repReleaseBody.sha256, 'e'.repeat(64));
+});

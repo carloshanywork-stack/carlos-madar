@@ -198,6 +198,22 @@ function calculateLineTotalCents(item) {
   return toSafeCents(product / denominator, 'Purchase line total');
 }
 
+export function calculateRoundedLineTotalCents(quantity, unitCostCents, label = 'Purchase line total') {
+  if (typeof quantity !== 'number' || !Number.isFinite(quantity) || quantity <= 0) {
+    throw new HttpError(400, 'Purchase quantity must be a positive finite number.');
+  }
+  if (!Number.isSafeInteger(unitCostCents) || unitCostCents < 0) {
+    throw new HttpError(400, 'Purchase unit cost must be a non-negative safe integer number of cents.');
+  }
+  const { numerator, denominator } = decimalRational(quantity);
+  const product = numerator * BigInt(unitCostCents);
+  const roundedCents = (product + denominator / 2n) / denominator;
+  if (roundedCents > MAX_SAFE_CENTS) {
+    throw new HttpError(400, `${label} exceeds the safe integer-cents range.`);
+  }
+  return Number(roundedCents);
+}
+
 export function nextInvoiceCode(prefix, database) {
   const rows = database.prepare('SELECT code FROM invoices WHERE code GLOB ?').all(`${prefix}-[0-9]*`);
   const largest = rows.reduce((maximum, row) => {
@@ -461,10 +477,16 @@ export function createMatchedPurchaseInvoice(input, actorId = null, database = d
 
   if (!poItems.length) throw new HttpError(400, 'Purchase order has no items to invoice.');
 
-  const totalCents = poItems.reduce((acc, it) => {
-    const qty = it.received_quantity > 0 ? it.received_quantity : it.quantity;
-    return acc + Math.round(qty * it.unit_cost_cents);
-  }, 0);
+  const totalCentsBigInt = poItems.reduce((total, item) => {
+    const quantity = item.received_quantity > 0 ? item.received_quantity : item.quantity;
+    const lineTotal = calculateRoundedLineTotalCents(quantity, item.unit_cost_cents, 'Matched purchase invoice total');
+    const nextTotal = total + BigInt(lineTotal);
+    if (nextTotal > MAX_SAFE_CENTS) {
+      throw new HttpError(400, 'Matched purchase invoice total exceeds the safe integer-cents range.');
+    }
+    return nextTotal;
+  }, 0n);
+  const totalCents = Number(totalCentsBigInt);
 
   const invoiceId = database.transaction(() => {
     const concurrent = database.prepare(`
@@ -493,7 +515,7 @@ export function createMatchedPurchaseInvoice(input, actorId = null, database = d
     const auditItems = [];
     for (const [index, item] of poItems.entries()) {
       const billedQty = item.received_quantity > 0 ? item.received_quantity : item.quantity;
-      const lineTotal = Math.round(billedQty * item.unit_cost_cents);
+      const lineTotal = calculateRoundedLineTotalCents(billedQty, item.unit_cost_cents);
       insertLine.run(
         id,
         index + 1,

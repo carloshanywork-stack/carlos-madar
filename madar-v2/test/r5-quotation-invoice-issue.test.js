@@ -103,7 +103,7 @@ function journalFor(invoiceId) {
 
 test('tax scenario: approval issues one invoice and one order, stores net/tax/total and posts a balanced VAT journal', async () => {
   provisionTaxMapping();
-  setIssueFlag('1');
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'quotation_issue_documents'").get().value, '1');
   const quote = await createQuote();
   const beforeApproval = await (await request(`/api/workshop/quotations/${quote.id}`)).json();
   assert.equal(beforeApproval.status, 'draft');

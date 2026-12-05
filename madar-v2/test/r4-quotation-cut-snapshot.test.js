@@ -24,6 +24,7 @@ const [{ app }, { db }, init, warehouse] = await Promise.all([
 
 const adminPassword = 'r4-test-admin-password';
 init.initializeDatabase({ initialAdminPassword: adminPassword });
+db.prepare("UPDATE settings SET value = '0' WHERE key = 'quotation_issue_documents'").run();
 
 const SHEET_CODE = 'R4-SHEET';
 const PART = { widthMm: 600, heightMm: 400 };

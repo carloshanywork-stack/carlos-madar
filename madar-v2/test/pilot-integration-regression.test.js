@@ -25,6 +25,9 @@ const [{ app }, { db }, { initializeDatabase }, { createSession }, { env }] = aw
 
 const adminPassword = 'pilot-admin-secure-pwd-2026';
 initializeDatabase({ initialAdminPassword: adminPassword });
+// This integration fixture covers the legacy manual conversion flow; automatic
+// document issuance is asserted separately by r5-quotation-invoice-issue.test.js.
+db.prepare("UPDATE settings SET value = '0' WHERE key = 'quotation_issue_documents'").run();
 
 // Rebuild users table in test DB to support all required operational roles
 db.pragma('foreign_keys = OFF');

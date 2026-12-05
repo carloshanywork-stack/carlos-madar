@@ -17,6 +17,7 @@ const {
   migrateClientProfileCrud,
   migrateFinanceAccountRoles,
   migrateOptionalOffcutMaterial,
+  migrateQuotationApprovalIssuesDocumentsDefault,
   migrateRepNativeSupportWorkflows,
 } = await import('../server/database/init.js');
 
@@ -30,6 +31,24 @@ test('connection enables required SQLite pragmas', () => {
   assert.equal(db.pragma('journal_mode', { simple: true }), 'wal');
   assert.equal(db.pragma('synchronous', { simple: true }), 1);
   assert.equal(db.pragma('busy_timeout', { simple: true }), 5000);
+});
+
+test('quotation approval document default migration enables the new journey idempotently', () => {
+  const migrationDb = createConnection(join(temporaryDirectory, 'quotation-approval-default.sqlite'));
+  try {
+    migrationDb.exec(`
+      CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+      CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+      INSERT INTO settings (key, value) VALUES ('quotation_issue_documents', '0');
+    `);
+    migrateQuotationApprovalIssuesDocumentsDefault(migrationDb);
+    assert.equal(migrationDb.prepare("SELECT value FROM settings WHERE key = 'quotation_issue_documents'").get().value, '1');
+    migrateQuotationApprovalIssuesDocumentsDefault(migrationDb);
+    assert.equal(migrationDb.prepare('SELECT COUNT(*) AS count FROM schema_migrations WHERE version = ?')
+      .get('20261205-quotation-approval-issues-documents-default').count, 1);
+  } finally {
+    migrationDb.close();
+  }
 });
 
 test('transaction helper commits successful work and rolls back failures', () => {
@@ -154,7 +173,7 @@ test('initializer can seed a bcrypt-hashed admin with an explicit password and r
   assert.equal(admin.role, 'admin');
   assert.notEqual(admin.password_hash, 'V2-test-password-2026!');
   assert.equal(bcrypt.compareSync('V2-test-password-2026!', admin.password_hash), true);
-  assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'currency'").get().value, 'SAR');
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'currency'").get().value, 'EGP');
 
   const second = initializeDatabase({ initialAdminPassword: 'A-different-password-2026!' });
   assert.equal(second.adminCreated, false);
@@ -227,7 +246,7 @@ test('fresh initialization leaves administrator setup to the first-run screen by
     assert.equal(cleanDatabase.prepare('SELECT COUNT(*) AS count FROM schema_migrations WHERE version = ?')
       .get('20261031-maintenance-unmatched-folder-purge-recovery').count, 1);
     assert.equal(cleanDatabase.prepare('SELECT COUNT(*) AS count FROM settings').get().count, 7);
-    assert.equal(cleanDatabase.prepare("SELECT value FROM settings WHERE key = 'quotation_issue_documents'").get().value, '0');
+    assert.equal(cleanDatabase.prepare("SELECT value FROM settings WHERE key = 'quotation_issue_documents'").get().value, '1');
     assert.equal(cleanDatabase.prepare("SELECT value FROM settings WHERE key = 'operational_ledger_enabled'").get().value, '0');
   } finally {
     cleanDatabase.close();

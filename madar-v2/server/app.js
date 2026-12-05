@@ -133,10 +133,7 @@ app.get('/api/app-version', (req, res) => {
   const artifactName = target === 'system' ? 'madar-manager-release.apk' : 'madar-rep-release.apk';
   const latest = db.prepare(`SELECT version_code AS versionCode, version_name AS versionName,
       apk_sha256 AS sha256, notes AS releaseNotes
-    FROM apk_releases WHERE status = 'available' AND artifact_path = ? ORDER BY version_code DESC, id DESC LIMIT 1`).get(artifactName)
-    ?? (target === 'rep' ? db.prepare(`SELECT version_code AS versionCode, version_name AS versionName,
-      apk_sha256 AS sha256, notes AS releaseNotes
-    FROM apk_releases WHERE status = 'available' ORDER BY version_code DESC, id DESC LIMIT 1`).get() : null);
+    FROM apk_releases WHERE status = 'available' AND artifact_path = ? ORDER BY version_code DESC, id DESC LIMIT 1`).get(artifactName);
   const latestVersionCode = latest ? Number(latest.versionCode) : 0;
   res.set({ 'Cache-Control': 'no-store', Pragma: 'no-cache' }).json({
     success: true,
@@ -165,7 +162,8 @@ app.use('/api', (req, res, next) => {
     return;
   }
   const latestRelease = db.prepare(`SELECT version_code AS versionCode, apk_sha256 AS sha256, notes AS releaseNotes
-    FROM apk_releases WHERE status = 'available' ORDER BY version_code DESC, id DESC LIMIT 1`).get();
+    FROM apk_releases WHERE status = 'available' AND artifact_path = 'madar-rep-release.apk'
+    ORDER BY version_code DESC, id DESC LIMIT 1`).get();
   const latestVersionCode = Number(latestRelease?.versionCode ?? 0);
   res.set({
     Upgrade: `MADAR/${env.repMinSupportedVersionCode}`,
@@ -622,9 +620,18 @@ app.get('/download/desktop', (req, res, next) => {
 });
 
 app.get('/download/desktop/install.ps1', (req, res) => {
-  const protocol = req.get('x-forwarded-proto') || req.protocol || 'http';
-  const host = req.get('x-forwarded-host') || req.get('host') || '127.0.0.1:3000';
-  const serverUrl = `${protocol}://${host}`;
+  let serverUrl;
+  try {
+    const serverOrigin = new URL(`${req.protocol}://${req.get('host') || '127.0.0.1:3000'}`);
+    if (!['http:', 'https:'].includes(serverOrigin.protocol) || serverOrigin.username || serverOrigin.password
+        || serverOrigin.pathname !== '/' || serverOrigin.search || serverOrigin.hash) {
+      throw new Error('Invalid installation origin.');
+    }
+    serverUrl = serverOrigin.origin;
+  } catch {
+    res.status(400).json({ error: 'Unable to determine a valid MADAR installation origin.' });
+    return;
+  }
   const artifact = resolveDesktopArtifact();
   const filename = artifact?.filename || 'MADAR-Windows-1.0.0-Setup.zip';
   const isZip = Boolean(artifact?.isZip || filename.endsWith('.zip'));
@@ -801,11 +808,15 @@ app.get('/download/desktop/status', (req, res) => {
 app.get(['/download/desktop/:filename', '/download/:filename'], (req, res, next) => {
   const requested = req.params.filename;
   const cdnUrl = process.env.MADAR_DESKTOP_CDN_URL?.trim();
-  if (cdnUrl) {
+  if (cdnUrl && requested === basename(requested) && requested !== '.' && requested !== '..'
+      && !requested.includes('/') && !requested.includes('\\')) {
     try {
-      const target = new URL(requested, cdnUrl.endsWith('/') ? cdnUrl : `${cdnUrl}/`);
-      res.redirect(302, target.toString());
-      return;
+      const cdnBase = new URL(cdnUrl.endsWith('/') ? cdnUrl : `${cdnUrl}/`);
+      const target = new URL(requested, cdnBase);
+      if (target.origin === cdnBase.origin) {
+        res.redirect(302, target.toString());
+        return;
+      }
     } catch {
       // Fall through to local resolve
     }

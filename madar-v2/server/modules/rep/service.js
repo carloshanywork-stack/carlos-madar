@@ -2287,7 +2287,9 @@ export function recordRepDeviceHeartbeat(rep, rawPayload, database) {
     clockMismatchDetected, lastLocationError
   );
 
-  const latestRelease = database.prepare("SELECT version_code FROM apk_releases WHERE status = 'available' ORDER BY version_code DESC LIMIT 1").get();
+  const latestRelease = database.prepare(`SELECT version_code FROM apk_releases
+    WHERE status = 'available' AND artifact_path = 'madar-rep-release.apk'
+    ORDER BY version_code DESC LIMIT 1`).get();
 
   return {
     success: true,
