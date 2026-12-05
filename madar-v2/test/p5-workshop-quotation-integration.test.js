@@ -17,6 +17,7 @@ const [{ app }, { db }, init, warehouse] = await Promise.all([
   import('../server/database/init.js'),
   import('../server/modules/warehouse/service.js'),
 ]);
+const { calculateSignageJobEstimate } = await import('../server/modules/workshop/quotations.service.js');
 
 init.initializeDatabase({ initialAdminPassword: 'p5-test-admin-password' });
 const material = warehouse.createMaterial({
@@ -158,6 +159,41 @@ test('cut-plan preview leaves stock, reservations, workshop orders and invoices 
 
   assert.equal(response.status, 200, JSON.stringify(result));
   assert.deepEqual(afterCounts, before);
+});
+
+test('quotation preparation enforces the live material orientation over a stale client snapshot', () => {
+  db.prepare('UPDATE materials SET width_mm = 1100, height_mm = 750 WHERE id = ?').run(material.id);
+  const requestPlan = structuredClone(cutPlan);
+  requestPlan.catalogSnapshot = {
+    ...requestPlan.catalogSnapshot,
+    cutting: { kerfMm: 0, rotationAllowed: true },
+    materials: [{
+      ...requestPlan.catalogSnapshot.materials[0],
+      faceOrientation: 'none',
+      dimensions: { widthMm: 1100, heightMm: 750 },
+      supplierPriceCents: 10000,
+    }],
+  };
+  requestPlan.stockSnapshot = {
+    sources: [{ code: material.code, kind: 'sheet', dimensions: { widthMm: 1100, heightMm: 750 },
+      availableQuantity: 1, unitValueCents: 10000 }],
+    profiles: [],
+  };
+  requestPlan.itemLines = [{ quantity: 1, part: {
+    code: material.code, widthMm: 700, heightMm: 1000, faceOrientation: 'none', family: 'wood', materialType: 'MDF',
+  } }];
+
+  const unrestrictedEstimate = calculateSignageJobEstimate('dimension_pricing', {}, 0.25, {
+    database: db, cutPlan: requestPlan, pricingMode: 'margin',
+  });
+  assert.equal(unrestrictedEstimate.comparison.actual.cutPlan.placements.length, 1);
+
+  warehouse.updateMaterialFaceOrientation(material.id, 'fixed', 1);
+  const fixedOrientationEstimate = calculateSignageJobEstimate('dimension_pricing', {}, 0.25, {
+    database: db, cutPlan: requestPlan, pricingMode: 'margin',
+  });
+  assert.equal(fixedOrientationEstimate.comparison.actual.cutPlan.placements.length, 0);
+  assert.ok(fixedOrientationEstimate.comparison.shortages.length > 0);
 });
 
 test('a selected offcut that became unavailable is reported before saving a quotation', async () => {
