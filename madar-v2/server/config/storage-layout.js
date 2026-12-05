@@ -38,9 +38,12 @@ export function resolveStorageLayout({
     project,
     optionalPath(storageRoot) ?? (mount ? join(mount, 'uploads') : '../storage'),
   );
-  const resolvedDatabasePath = optionalPath(databasePath)
-    ? resolveFromProject(project, optionalPath(databasePath))
-    : join(resolvedDataDirectory, 'madar-v2.sqlite');
+  const configuredDatabasePath = optionalPath(databasePath);
+  const resolvedDatabasePath = configuredDatabasePath === ':memory:'
+    ? ':memory:'
+    : configuredDatabasePath
+      ? resolveFromProject(project, configuredDatabasePath)
+      : join(resolvedDataDirectory, 'madar-v2.sqlite');
   const resolvedBackupRoot = resolveFromProject(
     project,
     optionalPath(backupRoot) ?? (mount ? join(mount, 'Backups') : './Backups'),
@@ -48,7 +51,9 @@ export function resolveStorageLayout({
 
   if (mount) {
     assertInsideMount(mount, resolvedDataDirectory, 'MADAR_V2_DATA_DIR');
-    assertInsideMount(mount, resolvedDatabasePath, 'MADAR_V2_DATABASE_PATH');
+    if (resolvedDatabasePath !== ':memory:') {
+      assertInsideMount(mount, resolvedDatabasePath, 'MADAR_V2_DATABASE_PATH');
+    }
     assertInsideMount(mount, resolvedStorageRoot, 'MADAR_V2_STORAGE_ROOT');
     assertInsideMount(mount, resolvedBackupRoot, 'MADAR_V2_BACKUP_ROOT');
   }

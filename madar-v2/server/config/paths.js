@@ -113,28 +113,32 @@ if (storageMountPath) {
   ]) {
     assertExistingPathIsSafe(path, { mountPath: storageMountPath, mountDevice, type: 'directory', label });
   }
-  assertExistingPathIsSafe(databasePath, { mountPath: storageMountPath, mountDevice, type: 'file', label: 'MADAR_V2_DATABASE_PATH' });
+  if (databasePath !== ':memory:') {
+    assertExistingPathIsSafe(databasePath, { mountPath: storageMountPath, mountDevice, type: 'file', label: 'MADAR_V2_DATABASE_PATH' });
+    assertExistingPathIsSafe(`${databasePath}-wal`, { mountPath: storageMountPath, mountDevice, type: 'file', label: 'SQLite WAL file' });
+    assertExistingPathIsSafe(`${databasePath}-shm`, { mountPath: storageMountPath, mountDevice, type: 'file', label: 'SQLite shared-memory file' });
+  }
   assertExistingPathIsSafe(offlineMapPath, { mountPath: storageMountPath, mountDevice, type: 'file', label: 'MADAR_V2_OFFLINE_MAP_PATH' });
   assertExistingPathIsSafe(offlineMapDirectory, { mountPath: storageMountPath, mountDevice, type: 'directory', label: 'MADAR_V2_OFFLINE_MAPS_DIR' });
-  assertExistingPathIsSafe(`${databasePath}-wal`, { mountPath: storageMountPath, mountDevice, type: 'file', label: 'SQLite WAL file' });
-  assertExistingPathIsSafe(`${databasePath}-shm`, { mountPath: storageMountPath, mountDevice, type: 'file', label: 'SQLite shared-memory file' });
 
-  const legacyDatabasePath = join(projectRoot, 'data', 'madar-v2.sqlite');
-  let hasLegacyDatabase = false;
-  try {
-    lstatSync(legacyDatabasePath);
-    hasLegacyDatabase = true;
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-  }
-  let hasMountedDatabase = false;
-  try {
-    hasMountedDatabase = lstatSync(databasePath).isFile();
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-  }
-  if (databasePath !== legacyDatabasePath && hasLegacyDatabase && !hasMountedDatabase) {
-    throw new Error(`An existing V2 database is at ${legacyDatabasePath}, but the mounted database is missing at ${databasePath}. Copy and verify the database before enabling STORAGE_MOUNT_PATH; startup will not create an empty replacement.`);
+  if (databasePath !== ':memory:') {
+    const legacyDatabasePath = join(projectRoot, 'data', 'madar-v2.sqlite');
+    let hasLegacyDatabase = false;
+    try {
+      lstatSync(legacyDatabasePath);
+      hasLegacyDatabase = true;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    let hasMountedDatabase = false;
+    try {
+      hasMountedDatabase = lstatSync(databasePath).isFile();
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    if (databasePath !== legacyDatabasePath && hasLegacyDatabase && !hasMountedDatabase) {
+      throw new Error(`An existing V2 database is at ${legacyDatabasePath}, but the mounted database is missing at ${databasePath}. Copy and verify the database before enabling STORAGE_MOUNT_PATH; startup will not create an empty replacement.`);
+    }
   }
 }
 

@@ -19,6 +19,14 @@ test('storage layout preserves existing local defaults when no mount is configur
   assert.equal(layout.backupRoot, resolve(projectRoot, 'Backups'));
 });
 
+test('in-memory database configuration stays in memory and does not resolve to a project file', () => {
+  const localLayout = resolveStorageLayout({ projectRoot, databasePath: ':memory:' });
+  const mountedLayout = resolveStorageLayout({ projectRoot, storageMountPath: resolve('mnt', 'madar-storage'), databasePath: ':memory:' });
+
+  assert.equal(localLayout.databasePath, ':memory:');
+  assert.equal(mountedLayout.databasePath, ':memory:');
+});
+
 test('storage mount defaults database, uploads, and backups beneath the mounted root', () => {
   const mountPath = resolve('mnt', 'madar-storage');
   const layout = resolveStorageLayout({ projectRoot, storageMountPath: mountPath });

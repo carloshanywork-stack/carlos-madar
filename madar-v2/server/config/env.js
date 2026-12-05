@@ -52,6 +52,11 @@ if (!['development', 'test', 'production'].includes(nodeEnv)) {
   throw new Error('NODE_ENV must be development, test, or production.');
 }
 
+const databasePath = process.env.MADAR_V2_DATABASE_PATH?.trim() || undefined;
+if (databasePath === ':memory:' && nodeEnv !== 'test') {
+  throw new Error('MADAR_V2_DATABASE_PATH=:memory: is only allowed when NODE_ENV=test.');
+}
+
 const jwtSecret = process.env.MADAR_V2_JWT_SECRET ?? process.env.JWT_SECRET ?? '';
 if (Buffer.byteLength(jwtSecret, 'utf8') < 32) {
   throw new Error('MADAR_V2_JWT_SECRET or JWT_SECRET must contain at least 32 bytes.');
@@ -89,7 +94,7 @@ export const env = Object.freeze({
   storageMountPath: process.env.STORAGE_MOUNT_PATH?.trim() || undefined,
   backupMountPath: process.env.MADAR_V2_BACKUP_MOUNT_PATH?.trim() || undefined,
   dataDirectory: process.env.MADAR_V2_DATA_DIR?.trim() || undefined,
-  databasePath: process.env.MADAR_V2_DATABASE_PATH?.trim() || undefined,
+  databasePath,
   storageRoot: process.env.MADAR_V2_STORAGE_ROOT?.trim() || undefined,
   backupRoot: process.env.MADAR_V2_BACKUP_ROOT?.trim() || undefined,
   offlineMapPath: process.env.MADAR_V2_OFFLINE_MAP_PATH?.trim() || undefined,
