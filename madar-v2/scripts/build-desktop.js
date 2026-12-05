@@ -41,6 +41,8 @@ if (serverUrlValue.startsWith('http://') && !releaseBuild
 const publisherName = process.env.MADAR_WINDOWS_PUBLISHER_NAME?.trim() || '';
 const updateUrlValue = process.env.MADAR_DESKTOP_UPDATE_URL?.trim() || '';
 const updateUrl = updateUrlValue ? parseHttpsUrl(updateUrlValue, 'MADAR_DESKTOP_UPDATE_URL') : '';
+const certificateFile = process.env.CSC_LINK?.trim() || process.env.WIN_CSC_LINK?.trim() || '';
+const signingPassword = process.env.MADAR_CODESIGN_PASSWORD;
 if (releaseBuild) {
   if (!updateUrl) throw new Error('Set MADAR_DESKTOP_UPDATE_URL to the HTTPS generic update feed before making a release build.');
   if (!publisherName) {
@@ -48,6 +50,9 @@ if (releaseBuild) {
   }
   if (!process.env.CSC_LINK?.trim() && !process.env.WIN_CSC_LINK?.trim() && !process.env.CSC_NAME?.trim()) {
     throw new Error('Configure Windows code signing with CSC_LINK, WIN_CSC_LINK, or CSC_NAME before making a release build.');
+  }
+  if (certificateFile && !signingPassword) {
+    throw new Error('Set MADAR_CODESIGN_PASSWORD in the controlled signing environment when signing from a certificate file.');
   }
 }
 
@@ -96,10 +101,15 @@ const targetArgs = targetType
   ? (targetType === 'all' ? ['nsis', 'zip'] : [targetType])
   : ['nsis'];
 const args = ['--win', ...targetArgs, '--config', 'desktop/electron-builder.config.cjs', '--publish', 'never'];
+const builderEnv = { ...process.env, MADAR_DESKTOP_RELEASE_BUILD: releaseBuild ? 'true' : 'false' };
+if (releaseBuild && certificateFile) {
+  builderEnv.CSC_KEY_PASSWORD = signingPassword;
+  delete builderEnv.MADAR_CODESIGN_PASSWORD;
+}
 let result = spawnSync(process.execPath, [resolve(projectRoot, 'desktop-build/node_modules/electron-builder/cli.js'), ...args], {
   cwd: projectRoot,
   stdio: 'inherit',
-  env: { ...process.env, MADAR_DESKTOP_RELEASE_BUILD: releaseBuild ? 'true' : 'false' },
+  env: builderEnv,
 });
 
 if (result.status !== 0) {
@@ -108,7 +118,7 @@ if (result.status !== 0) {
   result = spawnSync(process.execPath, [resolve(projectRoot, 'desktop-build/node_modules/electron-builder/cli.js'), ...args], {
     cwd: projectRoot,
     stdio: 'inherit',
-    env: { ...process.env, MADAR_DESKTOP_RELEASE_BUILD: releaseBuild ? 'true' : 'false' },
+    env: builderEnv,
   });
 }
 

@@ -10,12 +10,18 @@ const pfxPath = resolve(desktopDir, 'madar-codesign.pfx');
 const cerPath = resolve(desktopDir, 'madar-codesign.cer');
 
 export const DEFAULT_PUBLISHER_NAME = 'MADAR ERP';
-export const DEFAULT_CERT_PASSWORD = process.env.MADAR_CODESIGN_PASSWORD || 'madar-codesign-2026';
+
+function requireCertificatePassword() {
+  const password = process.env.MADAR_CODESIGN_PASSWORD;
+  if (!password) throw new Error('Set MADAR_CODESIGN_PASSWORD in the controlled signing environment before generating or using a certificate.');
+  return password;
+}
 
 export function ensureDesktopCertificate() {
+  const password = requireCertificatePassword();
   if (existsSync(pfxPath) && existsSync(cerPath)) {
     console.log(`[CodeSign] Existing Authenticode certificate found: ${pfxPath}`);
-    return { pfxPath, cerPath, password: DEFAULT_CERT_PASSWORD, publisherName: DEFAULT_PUBLISHER_NAME };
+    return { pfxPath, cerPath, password, publisherName: DEFAULT_PUBLISHER_NAME };
   }
 
   console.log('[CodeSign] Generating enterprise Authenticode Code Signing Certificate...');
@@ -38,7 +44,7 @@ export function ensureDesktopCertificate() {
       '-out', pfxPath,
       '-inkey', certKeyPath,
       '-in', certCrtPath,
-      '-password', `pass:${DEFAULT_CERT_PASSWORD}`,
+      '-password', `pass:${password}`,
     ], { stdio: 'pipe' });
 
     // 3. Export public DER certificate (.cer) for Windows Trusted Root import
@@ -53,7 +59,7 @@ export function ensureDesktopCertificate() {
     console.log(`[CodeSign] To trust this certificate on client Windows machines, run:`);
     console.log(`    certutil -addstore -f Root "${cerPath}"`);
 
-    return { pfxPath, cerPath, password: DEFAULT_CERT_PASSWORD, publisherName: DEFAULT_PUBLISHER_NAME };
+    return { pfxPath, cerPath, password, publisherName: DEFAULT_PUBLISHER_NAME };
   } finally {
     if (existsSync(certKeyPath)) unlinkSync(certKeyPath);
     if (existsSync(certCrtPath)) unlinkSync(certCrtPath);

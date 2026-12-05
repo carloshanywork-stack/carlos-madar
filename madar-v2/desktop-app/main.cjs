@@ -2,6 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, shell, Tray, Notification } =
 const { autoUpdater } = require('electron-updater');
 const { readUpdateChannel, verifyWindowsInstaller, isMediaOrApiUrl, sanitizeDiagnostics } = require('./update-security.cjs');
 const { commitWebBuild } = require('./web-cache.cjs');
+const { downloadFileKind, reserveDownloadPath } = require('./download-utils.cjs');
 const http = require('node:http');
 const https = require('node:https');
 const crypto = require('node:crypto');
@@ -19,6 +20,7 @@ let currentServerOrigin = '';
 let defaultServerOrigin = '';
 let updateCheckInProgress = false;
 let updatePromptOpen = false;
+const activeDownloadPaths = new Set();
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -833,13 +835,23 @@ ipcMain.handle('madar:desktop:download-apk', async (_event, target) => {
 function setupDownloadManager() {
   const { session } = require('electron');
   session.defaultSession.on('will-download', (event, item) => {
-    const defaultFilename = item.getFilename() || 'madar-rep.apk';
-    const filename = defaultFilename.endsWith('.apk') ? defaultFilename : `${defaultFilename}.apk`;
+    const defaultFilename = item.getFilename() || 'madar-download';
     const downloadsFolder = app.getPath('downloads');
-    const savePath = join(downloadsFolder, filename);
+    const reservation = reserveDownloadPath(downloadsFolder, defaultFilename, {
+      exists: existsSync,
+      reservations: activeDownloadPaths,
+    });
+    const { filename, path: savePath } = reservation;
 
     // Save directly to the user's Downloads folder without prompting
-    item.setSavePath(savePath);
+    try {
+      item.setSavePath(savePath);
+    } catch (error) {
+      reservation.release();
+      item.cancel();
+      console.error(`Download could not be saved as ${filename}:`, error.message);
+      return;
+    }
 
     item.on('updated', (_event, state) => {
       if (state === 'progressing') {
@@ -850,13 +862,15 @@ function setupDownloadManager() {
     });
 
     item.once('done', (_event, state) => {
+      reservation.release();
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.setProgressBar(-1);
       }
       if (state === 'completed') {
         if (Notification && Notification.isSupported()) {
+          const kind = downloadFileKind(filename);
           const notif = new Notification({
-            title: 'اكتمل تنزيل تطبيق المندوب (APK)',
+            title: `اكتمل تنزيل ${kind}`,
             body: `تم حفظ ${filename} بنجاح في مجلد التنزيلات.`,
             icon: join(__dirname, 'web/icon-192.png'),
           });

@@ -42,10 +42,32 @@ test('Windows updater asks before download and does not clear app data', () => {
   assert.match(settings, /تطبيق Windows قريباً/);
 });
 
+test('desktop downloads preserve the server filename type and reveal the saved file in Explorer', () => {
+  const main = read('desktop-app/main.cjs');
+  assert.match(main, /reserveDownloadPath\(downloadsFolder, defaultFilename/);
+  assert.match(main, /item\.setSavePath\(savePath\)/);
+  assert.match(main, /downloadFileKind\(filename\)/);
+  assert.match(main, /shell\.showItemInFolder\(savePath\)/);
+  assert.doesNotMatch(main, /defaultFilename\.endsWith\(['"]\.apk['"]\).*\.apk/);
+  assert.doesNotMatch(main, /shell\.openPath\(savePath\)/,
+    'opening a download must reveal it in Explorer and must not execute it');
+});
+
 test('desktop release build requires HTTPS endpoints and a Windows signing identity', () => {
   const build = read('scripts/build-desktop.js');
+  const certificateGenerator = read('scripts/generate-desktop-cert.js');
   const packageJson = JSON.parse(read('package.json'));
   const ignore = read('.gitignore');
+  assert.doesNotMatch(packageJson.scripts['desktop:build:signed'], /CSC_KEY_PASSWORD\s*=/,
+    'signing passwords must be supplied by the controlled build environment');
+  assert.match(certificateGenerator, /requireCertificatePassword/);
+  assert.match(certificateGenerator, /Set MADAR_CODESIGN_PASSWORD in the controlled signing environment/);
+  assert.doesNotMatch(certificateGenerator, /MADAR_CODESIGN_PASSWORD\s*\|\|/,
+    'certificate generation must not fall back to a public default password');
+  assert.match(build, /const signingPassword = process\.env\.MADAR_CODESIGN_PASSWORD/);
+  assert.match(build, /certificateFile && !signingPassword/);
+  assert.match(build, /builderEnv\.CSC_KEY_PASSWORD = signingPassword/);
+  assert.match(build, /delete builderEnv\.MADAR_CODESIGN_PASSWORD/);
 
   assert.match(build, /MADAR_DESKTOP_SERVER_URL/);
   assert.match(build, /MADAR_DESKTOP_UPDATE_URL/);
