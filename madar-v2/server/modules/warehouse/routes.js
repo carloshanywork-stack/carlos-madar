@@ -17,6 +17,7 @@ import {
   scanCatalogIdentityConflicts,
   sellScrap,
   updateMaterialReplacementCost,
+  updateMaterialFaceOrientation,
 } from './service.js';
 import { reconcileStockCount, startStockCount } from './stock-count.service.js';
 import { buildWarehouseWorkbook } from './export.js';
@@ -54,6 +55,14 @@ router.post('/materials/:id/replacement-cost', requireWarehouseMutationAccess, (
   try {
     const costCents = req.body?.replacementCostCents ?? req.body?.replacement_cost_cents;
     res.json(roleAware(updateMaterialReplacementCost(req.params.id, costCents, requestActorId(req)), req));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.patch('/materials/:id/face-orientation', requireWarehouseMutationAccess, (req, res, next) => {
+  try {
+    res.json(roleAware(updateMaterialFaceOrientation(req.params.id, req.body?.faceOrientation, requestActorId(req)), req));
   } catch (error) {
     next(error);
   }

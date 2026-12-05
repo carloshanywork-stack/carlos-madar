@@ -271,6 +271,11 @@ function normalizeSources(stockSnapshot, catalogByCode) {
   });
 }
 
+function hasFixedOrientation(value) {
+  const orientation = String(value ?? '').trim().toLowerCase();
+  return orientation !== '' && !['none', 'any', 'unrestricted', 'غير محدد', 'غير ثابت'].includes(orientation);
+}
+
 function normalizeParts(itemLines, batchSize, catalogByCode, cutting) {
   const parts = [];
   itemLines.forEach((raw, linePosition) => {
@@ -305,6 +310,8 @@ function normalizeParts(itemLines, batchSize, catalogByCode, cutting) {
         color: text(ref.color ?? catalogEntry?.color),
         finish: text(ref.finish ?? catalogEntry?.finish),
         faceOrientation: text(ref.faceOrientation ?? catalogEntry?.faceOrientation, 'none'),
+        rotationBlocked: hasFixedOrientation(ref.faceOrientation)
+          || hasFixedOrientation(catalogEntry?.faceOrientation),
         unitPriceCents: unitPriceCents === undefined ? null : nonNegativeInteger(unitPriceCents, `${code} unit price`),
       });
     }
@@ -353,7 +360,7 @@ function fits(free, width, height) {
 
 function orientations(part, rotationAllowed) {
   const original = { width: part.widthMm, height: part.heightMm, rotation: 'original' };
-  if (!rotationAllowed || part.widthMm === part.heightMm) return [original];
+  if (!rotationAllowed || part.rotationBlocked || part.widthMm === part.heightMm) return [original];
   return [original, { width: part.heightMm, height: part.widthMm, rotation: 'rotated' }];
 }
 

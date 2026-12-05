@@ -33,7 +33,19 @@
 #madar-app .madar-brand-name { display: block; font-size: 19px; font-weight: 900; letter-spacing: .12em; line-height: 1.2; }
 #madar-app .madar-brand-subtitle { display: block; margin-top: 5px; color: #afbdcd; font-size: 10px; white-space: nowrap; }
 #madar-app .madar-sidebar-caption { padding: 0 12px; color: #8193a9; font-size: 10px; font-weight: 800; letter-spacing: .12em; }
-#madar-app .madar-nav { display: grid; gap: 5px; margin-top: 10px; }
+#madar-app .madar-nav {
+  display: grid;
+  min-height: 0;
+  flex: 1 1 auto;
+  align-content: start;
+  gap: 5px;
+  margin-top: 10px;
+  padding-bottom: 8px;
+  overflow-y: auto;
+  scroll-padding-block: 8px;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
 #madar-app .madar-nav-link {
   display: flex;
   min-height: 44px;
@@ -48,11 +60,12 @@
   transition: color .15s ease, background .15s ease, border-color .15s ease;
 }
 #madar-app .madar-nav-link:hover { color: #fff; background: rgba(255, 255, 255, .06); }
+#madar-app .madar-nav-link:focus-visible { outline: 2px solid #79d2bb; outline-offset: 2px; }
 #madar-app .madar-nav-link.active { color: #fff; border-color: rgba(255, 255, 255, .07); background: #2b405b; }
 #madar-app .madar-nav-link.active .madar-icon { color: #79d2bb; }
 #madar-app .madar-sidebar-footnote { padding: 12px 5px 0; color: #8193a9; font-size: 9px; text-align: center; }
 #madar-app .madar-nav-label { flex: 1; }
-#madar-app .madar-sidebar-bottom { margin-top: auto; }
+#madar-app .madar-sidebar-bottom { flex: 0 0 auto; margin-top: auto; }
 #madar-app .madar-release-card { padding: 14px; border: 1px solid rgba(255, 255, 255, .1); border-radius: 14px; background: rgba(255,255,255,.045); }
 #madar-app .madar-release-title { color: #fff; font-size: 11px; font-weight: 800; }
 #madar-app .madar-release-version { display: block; margin-top: 5px; color: #91a3b7; font-size: 10px; }

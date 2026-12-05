@@ -349,10 +349,44 @@
 
 .madar-cut-plan-note { color: var(--madar-muted); font-size: .85rem; }
 .madar-cut-plan-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.madar-cut-plan-part-row { display: grid; grid-template-columns: minmax(170px, 1.4fr) repeat(3, minmax(90px, 1fr)) auto; gap: 10px; align-items: end; }
+.madar-cut-template-actions { align-items: end; }
+.madar-cut-plan-parts { display: grid; min-width: 0; gap: 10px; }
+.madar-cut-plan-part-row {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(150px, 1.2fr) minmax(220px, 1.8fr) repeat(3, minmax(88px, .7fr)) auto;
+  gap: 10px;
+  align-items: end;
+  padding: 12px;
+  border: 1px solid var(--madar-border);
+  border-radius: var(--madar-radius-md);
+  background: var(--madar-surface-alt);
+}
+.madar-cut-plan-part-row > * { min-width: 0; }
+.madar-cut-plan-part-row select { max-width: 100%; text-overflow: ellipsis; }
+.madar-cut-plan-part-row .madar-field :is(input, select) { box-sizing: border-box; min-width: 0; }
+.madar-cut-part-details { display: grid; min-width: 0; grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; align-items: end; }
+.madar-cut-part-details > * { min-width: 0; }
+.madar-cut-part-details .madar-alert { margin: 0; }
+.madar-cut-advanced { display: grid; gap: 12px; padding: 12px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-md); background: var(--madar-surface-alt); }
+.madar-cut-advanced > summary { cursor: pointer; color: var(--madar-text); font-weight: 700; }
+.madar-cut-rotation-setting { display: grid; min-width: 0; gap: 6px; color: var(--madar-text); font-weight: 650; }
+.madar-cut-rotation-setting select { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm); color: var(--madar-text); background: var(--madar-surface); font: inherit; }
+.madar-cut-rotation-setting small { color: var(--madar-muted); font-weight: 400; }
+.madar-cut-fixed-note { color: var(--madar-warning, #b87916) !important; }
+.madar-template-list { display: grid; gap: 8px; }
+.madar-template-card { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-md); background: var(--madar-surface-alt); }
+.madar-template-card > div:first-child { display: grid; min-width: 0; gap: 4px; }
+.madar-template-card small { color: var(--madar-muted); overflow-wrap: anywhere; }
 .madar-cut-plan-finance-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .madar-cut-plan-result { padding: 12px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-md); color: var(--madar-text); background: var(--madar-surface-alt); font-size: .85rem; }
 .madar-cut-plan-breakdown { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.madar-archive-order-meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.madar-archive-order-meta > span { min-width: 0; padding: 10px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-sm); color: var(--madar-muted); background: var(--madar-surface-alt); }
+.madar-archive-order-meta strong { display: block; margin-top: 4px; color: var(--madar-text); overflow-wrap: anywhere; }
+.madar-invoice-linked { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.madar-invoice-totals { display: grid; gap: 8px; margin-inline-start: auto; min-width: min(100%, 280px); }
+.madar-invoice-totals span { display: flex; justify-content: space-between; gap: 12px; }
 .madar-cut-plan-offcuts { display: grid; gap: 8px; margin: 0; padding: 12px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-md); color: var(--madar-text); }
 .madar-cut-plan-offcut-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .85rem; }
 .madar-cut-plan-offcut-row > span:last-child { margin-inline-start: auto; color: var(--madar-muted); }
@@ -421,6 +455,9 @@
   .madar-job-costing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .madar-quotation-preview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .madar-cut-plan-breakdown { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .madar-archive-order-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .madar-cut-plan-part-row { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; }
+  .madar-cut-part-name, .madar-cut-part-material { grid-column: span 2; }
 }
 @media (max-width: 640px) {
   .madar-closeout-price-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -428,8 +465,13 @@
   .madar-quotation-spec-grid-three,
   .madar-quotation-spec-grid-two,
   .madar-cut-plan-controls,
-  .madar-cut-plan-part-row,
   .madar-cut-plan-finance-grid { grid-template-columns: minmax(0, 1fr); }
+  .madar-cut-plan-part-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 10px; }
+  .madar-cut-part-name, .madar-cut-part-material, .madar-cut-part-details { grid-column: 1 / -1; }
+  .madar-cut-part-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .madar-archive-order-meta { grid-template-columns: minmax(0, 1fr); }
+  .madar-invoice-linked { align-items: stretch; }
+  .madar-cut-part-remove { justify-self: start; }
   .madar-cut-plan-offcut-row > span:last-child { margin-inline-start: 26px; }
   .madar-quotation-material-row { grid-template-columns: minmax(0, 1fr); }
   .madar-job-variance-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

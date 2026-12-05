@@ -3266,6 +3266,7 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateWorkshopExecutionEvidence(database);
     migrateWorkshopMaterialIssueOperations(database);
     migrateWorkshopOffcutEngineering(database);
+    migrateWorkshopJobTemplates(database);
     migratePayrollAdvanceSettlement(database);
     migrateRepCustodyOperations(database);
     migrateMaintenanceCardArchiving(database);
@@ -3758,6 +3759,38 @@ export function migrateCibPublicSites(database) {
       );
     `);
     database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(cibPublicSitesMigration);
+  })();
+}
+
+export const workshopJobTemplatesMigration = '20261205-workshop-job-templates';
+
+export function migrateWorkshopJobTemplates(database) {
+  database.transaction(() => {
+    if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+      .get(workshopJobTemplatesMigration)) return;
+
+    const materialColumns = new Set(database.prepare('PRAGMA table_info(materials)').all().map((column) => column.name));
+    if (!materialColumns.has('face_orientation')) {
+      database.exec("ALTER TABLE materials ADD COLUMN face_orientation TEXT NOT NULL DEFAULT 'none' CHECK (face_orientation IN ('none', 'fixed'))");
+    }
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS workshop_job_templates (
+        id INTEGER PRIMARY KEY,
+        template_code TEXT NOT NULL,
+        version_number INTEGER NOT NULL CHECK (version_number > 0),
+        label TEXT NOT NULL,
+        payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+        active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        created_by INTEGER REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_by INTEGER REFERENCES users(id),
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (template_code, version_number)
+      );
+      CREATE INDEX IF NOT EXISTS idx_workshop_job_templates_active
+        ON workshop_job_templates(active, label COLLATE NOCASE, template_code, version_number DESC);
+    `);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(workshopJobTemplatesMigration);
   })();
 }
 

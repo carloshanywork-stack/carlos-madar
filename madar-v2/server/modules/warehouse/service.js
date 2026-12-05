@@ -50,7 +50,7 @@ function postWorkshopMovementLedger(database, movementId, eventKey, amountCents,
 // runtime code only verifies them so a half-migrated database fails closed
 // instead of silently mutating its own schema during a business operation.
 const REQUIRED_WAREHOUSE_COLUMNS = Object.freeze({
-  materials: ['is_customer_owned', 'client_id', 'weighted_average_cost_cents', 'replacement_cost_cents'],
+  materials: ['is_customer_owned', 'client_id', 'weighted_average_cost_cents', 'replacement_cost_cents', 'face_orientation'],
   secondary_warehouse_offcuts: [
     'is_scrap', 'client_id', 'is_customer_owned', 'location', 'finish', 'tag_code', 'material_kind',
     'length_mm', 'width_mm', 'section_width_mm', 'section_height_mm', 'thickness_microns', 'color',
@@ -253,7 +253,7 @@ export function listMaterials(database = db) {
   const replacementCol = hasReplacement ? 'COALESCE(replacement_cost_cents, unit_cost_cents, 0) AS replacement_cost_cents,' : 'unit_cost_cents AS replacement_cost_cents,';
   return database.prepare(`
     SELECT id, code, name, specification, unit, stock, ${reservedCol} ${weightedCol} ${replacementCol} min_stock,
-      unit_cost_cents, active, created_at,${['family','sku','type','color','finish','thickness_mm','thickness_microns','width_mm','height_mm','barcode'].map((c)=>`\n      ${tableCols.some((col)=>col.name===c) ? c : `NULL AS ${c}`}`).join(',')}
+      unit_cost_cents, active, created_at,${['family','sku','type','color','finish','thickness_mm','thickness_microns','width_mm','height_mm','barcode','face_orientation'].map((c)=>`\n      ${tableCols.some((col)=>col.name===c) ? c : `NULL AS ${c}`}`).join(',')}
     FROM materials
     WHERE active = 1 AND deleted_at IS NULL
     ORDER BY name COLLATE NOCASE, code COLLATE NOCASE, id
@@ -373,7 +373,7 @@ export function createMaterial(input, actorId = null, database = db) {
     'code', 'name', 'specification', 'unit', 'minStock', 'unitCostCents', 'initialStock',
     'isCustomerOwned', 'is_customer_owned', 'clientId', 'client_id',
     'replacementCostCents', 'replacement_cost_cents', 'weightedAverageCostCents', 'weighted_average_cost_cents',
-    'family', 'sku', 'type', 'color', 'finish', 'barcode', 'dimensions', 'dimensionUnit', 'dimension_unit',
+    'family', 'sku', 'type', 'color', 'finish', 'barcode', 'dimensions', 'dimensionUnit', 'dimension_unit', 'faceOrientation',
   ]);
   ensureWarehouseSchema(database);
   const code = materialCode(body.code);
@@ -403,6 +403,8 @@ export function createMaterial(input, actorId = null, database = db) {
   const color = optionalCatalogText(body.color, 'color');
   const finish = optionalCatalogText(body.finish, 'finish');
   const barcode = catalogIdentity(body.barcode, 'barcode');
+  const faceOrientation = body.faceOrientation ?? 'none';
+  if (!['none', 'fixed'].includes(faceOrientation)) throw new HttpError(400, 'faceOrientation must be none or fixed.');
   let dims = null;
   if (body.dimensions !== undefined && body.dimensions !== null) {
     // Throws on ambiguous/uncompatible units; never guesses a legacy scale.
@@ -422,10 +424,10 @@ export function createMaterial(input, actorId = null, database = db) {
       assertCatalogIdentityAvailable(database, { sku, barcode });
       const result = database.prepare(`
         INSERT INTO materials (code, name, specification, unit, stock, min_stock, unit_cost_cents, weighted_average_cost_cents, replacement_cost_cents, is_customer_owned, client_id,
-          family, sku, type, color, finish, barcode, width_mm, height_mm, thickness_mm, thickness_microns)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          family, sku, type, color, finish, barcode, width_mm, height_mm, thickness_mm, thickness_microns, face_orientation)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(code, name, specification, unit, initialStock, minStock, unitCostCents, weightedAverageCostCents, replacementCostCents, isCustomerOwned, clientId,
-        family, sku, materialType, color, finish, barcode, widthMm, heightMm, thicknessMm, thicknessMicrons);
+        family, sku, materialType, color, finish, barcode, widthMm, heightMm, thicknessMm, thicknessMicrons, faceOrientation);
       const id = Number(result.lastInsertRowid);
       let movementId = null;
       if (initialStock > 0) {
@@ -450,6 +452,7 @@ export function createMaterial(input, actorId = null, database = db) {
         is_customer_owned: isCustomerOwned, client_id: clientId,
         family, sku, type: materialType, color, finish, barcode,
         width_mm: widthMm, height_mm: heightMm, thickness_mm: thicknessMm, thickness_microns: thicknessMicrons,
+        face_orientation: faceOrientation,
       });
       return id;
     }).immediate();
@@ -467,6 +470,20 @@ export function createMaterial(input, actorId = null, database = db) {
     }
     throw error;
   }
+}
+
+export function updateMaterialFaceOrientation(materialId, faceOrientation, actorId = null, database = db) {
+  const id = positiveId(materialId, 'materialId');
+  if (!['none', 'fixed'].includes(faceOrientation)) throw new HttpError(400, 'faceOrientation must be none or fixed.');
+  ensureWarehouseSchema(database);
+  return database.transaction(() => {
+    const current = database.prepare('SELECT id, code, face_orientation FROM materials WHERE id = ? AND active = 1 AND deleted_at IS NULL').get(id);
+    if (!current) throw new HttpError(404, 'Active material was not found.');
+    database.prepare('UPDATE materials SET face_orientation = ? WHERE id = ?').run(faceOrientation, id);
+    recordStockAudit(database, actorId, 'material', id, 'update_face_orientation',
+      { face_orientation: current.face_orientation }, { face_orientation: faceOrientation, code: current.code });
+    return listMaterials(database).find((material) => material.id === id);
+  }).immediate();
 }
 
 export function updateMaterialReplacementCost(materialId, replacementCostCents, actorId = null, database = db) {

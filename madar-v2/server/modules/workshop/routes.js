@@ -9,6 +9,7 @@ import { memoryUpload } from '../upload.js';
 import { requestActorId } from '../actor.js';
 import { requireWorkshopMutationAccess, requireProcurementMutationAccess } from '../auth/authorization.js';
 import { financeAware as roleAware } from '../visibility.js';
+import { getInvoice } from '../finance/invoices.service.js';
 import {
   createWorkshopOrder,
   getWorkshopDesign,
@@ -33,6 +34,13 @@ import {
   rejectQuotation,
 } from './quotations.service.js';
 import { calculateCutPlanning } from './cut-planning.service.js';
+import {
+  createWorkshopJobTemplate,
+  createWorkshopJobTemplateVersion,
+  deactivateWorkshopJobTemplate,
+  duplicateWorkshopJobTemplate,
+  listWorkshopJobTemplates,
+} from './job-templates.service.js';
 import {
   confirmWorkshopCutPlanOffcuts,
   confirmWorkshopCutPlanReturns,
@@ -85,6 +93,38 @@ const designUpload = memoryUpload({
   { name: 'file', maxCount: 1 },
   { name: 'design', maxCount: 1 },
 ]);
+
+router.get('/job-templates', (req, res, next) => {
+  try {
+    res.json({ templates: listWorkshopJobTemplates() });
+  } catch (error) { next(error); }
+});
+
+router.get('/job-templates/manage', requireWorkshopMutationAccess, (req, res, next) => {
+  try {
+    res.json({ templates: listWorkshopJobTemplates({ includeInactive: true }) });
+  } catch (error) { next(error); }
+});
+
+router.post('/job-templates', requireWorkshopMutationAccess, (req, res, next) => {
+  try { res.status(201).json(createWorkshopJobTemplate(req.body, requestActorId(req))); }
+  catch (error) { next(error); }
+});
+
+router.post('/job-templates/:code/duplicate', requireWorkshopMutationAccess, (req, res, next) => {
+  try { res.status(201).json(duplicateWorkshopJobTemplate(req.params.code, req.body, requestActorId(req))); }
+  catch (error) { next(error); }
+});
+
+router.post('/job-templates/:code/versions', requireWorkshopMutationAccess, (req, res, next) => {
+  try { res.status(201).json(createWorkshopJobTemplateVersion(req.params.code, req.body, requestActorId(req))); }
+  catch (error) { next(error); }
+});
+
+router.post('/job-templates/:code/deactivate', requireWorkshopMutationAccess, (req, res, next) => {
+  try { res.json(deactivateWorkshopJobTemplate(req.params.code, requestActorId(req))); }
+  catch (error) { next(error); }
+});
 
 // --- Quotations & Product Cost Calculator ---
 router.get('/quotations', (req, res, next) => {
@@ -559,6 +599,15 @@ router.post('/procurement/cash-purchase', requireWorkshopOrFinanceAccess, (req, 
   } catch (error) {
     next(error);
   }
+});
+
+router.get('/orders/:id/invoice', requireFinanceOrAdmin, (req, res, next) => {
+  try {
+    const order = db.prepare('SELECT sales_invoice_id FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
+    if (!order) throw new HttpError(404, 'Workshop order was not found.');
+    if (!order.sales_invoice_id) throw new HttpError(404, 'No invoice is linked to this workshop order.');
+    res.json(getInvoice(order.sales_invoice_id));
+  } catch (error) { next(error); }
 });
 
 router.get('/orders/:id', (req, res, next) => {

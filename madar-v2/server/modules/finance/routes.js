@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requestActorId } from '../actor.js';
 import { requireFinanceOrAdmin } from '../auth/authorization.js';
-import { createMatchedPurchaseInvoice, createPurchaseInvoice, getPurchaseInvoiceOperation, getSettlementOperation, listInvoices, recordPurchasePayment, recordSalesReceipt } from './invoices.service.js';
+import { createMatchedPurchaseInvoice, createPurchaseInvoice, getInvoice, getPurchaseInvoiceOperation, getSettlementOperation, listInvoices, recordPurchasePayment, recordSalesReceipt } from './invoices.service.js';
 import {
   closeAccountingPeriod,
   getLedgerReconciliation,
@@ -79,6 +79,10 @@ router.post('/workshop-service-expenses/no-expense/:id/revoke', requireFinanceOr
 
 router.get('/invoices', requireFinanceOrAdmin, (req, res) => {
   res.json(listInvoices(req.query.kind));
+});
+
+router.get('/invoices/:id', requireFinanceOrAdmin, (req, res) => {
+  res.json(getInvoice(req.params.id));
 });
 
 // Verification path for a client that lost the response of a settlement: it
