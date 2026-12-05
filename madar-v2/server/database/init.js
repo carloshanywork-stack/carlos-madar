@@ -3327,26 +3327,6 @@ export function migrateMonthlyBusinessTargets(database) {
   })();
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try {
-    const result = initializeDatabase();
-    console.log(`MADAR V2 database initialized at ${db.name}.`);
-    if (result.adminCreated) {
-      console.log('Initial administrator username: admin');
-      console.log('Initial administrator password was read from MADAR_INITIAL_ADMIN_PASSWORD.');
-    } else if (result.setupRequired) {
-      console.log('No account was created. Create the root administrator in the first-run setup screen.');
-    } else {
-      console.log('Existing user accounts and credentials were left unchanged.');
-    }
-  } catch (error) {
-    console.error(`Database initialization failed: ${error.message}`);
-    process.exitCode = 1;
-  } finally {
-    db.close();
-  }
-}
-
 export const accountingPeriodsMigration = '20261202-accounting-periods';
 
 // P6 period control: one reference period per YYYY-MM; writes to a closed period are rejected.
@@ -3779,4 +3759,24 @@ export function migrateCibPublicSites(database) {
     `);
     database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(cibPublicSitesMigration);
   })();
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const result = initializeDatabase();
+    console.log(`MADAR V2 database initialized at ${db.name}.`);
+    if (result.adminCreated) {
+      console.log('Initial administrator username: admin');
+      console.log('Initial administrator password was read from MADAR_INITIAL_ADMIN_PASSWORD.');
+    } else if (result.setupRequired) {
+      console.log('No account was created. Create the root administrator in the first-run setup screen.');
+    } else {
+      console.log('Existing user accounts and credentials were left unchanged.');
+    }
+  } catch (error) {
+    console.error(`Database initialization failed: ${error.message}`);
+    process.exitCode = 1;
+  } finally {
+    db.close();
+  }
 }
