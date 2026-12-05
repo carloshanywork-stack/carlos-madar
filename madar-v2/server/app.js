@@ -43,6 +43,19 @@ export const app = express();
 
 app.disable('x-powered-by');
 app.set('trust proxy', env.trustProxyHops);
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https: wss:; font-src 'self' data:; frame-ancestors 'none'",
+  );
+  if (env.nodeEnv === 'production' && req.secure) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
 
 function canonicalHost(host, protocol) {
   if (!host) return null;
@@ -622,12 +635,33 @@ app.get('/download/desktop', (req, res, next) => {
 app.get('/download/desktop/install.ps1', (req, res) => {
   let serverUrl;
   try {
-    const serverOrigin = new URL(`${req.protocol}://${req.get('host') || '127.0.0.1:3000'}`);
-    if (!['http:', 'https:'].includes(serverOrigin.protocol) || serverOrigin.username || serverOrigin.password
-        || serverOrigin.pathname !== '/' || serverOrigin.search || serverOrigin.hash) {
-      throw new Error('Invalid installation origin.');
+    if (env.publicOrigin) {
+      serverUrl = env.publicOrigin;
+    } else {
+      const rawHost = req.get('host') || '127.0.0.1:3000';
+      if (!/^[a-z0-9.-]+(:\d{1,5})?$/i.test(rawHost)) {
+        throw new Error('Invalid host header.');
+      }
+      const serverOrigin = new URL(`${req.protocol}://${rawHost}`);
+      if (!['http:', 'https:'].includes(serverOrigin.protocol) || serverOrigin.username || serverOrigin.password
+          || serverOrigin.pathname !== '/' || serverOrigin.search || serverOrigin.hash) {
+        throw new Error('Invalid installation origin.');
+      }
+      if (env.nodeEnv === 'production') {
+        const allowedHosts = new Set(
+          env.corsOrigins.map((origin) => {
+            try { return new URL(origin).host.toLowerCase(); } catch { return null; }
+          }).filter(Boolean),
+        );
+        allowedHosts.add(`${env.host.toLowerCase()}:${env.port}`);
+        allowedHosts.add('127.0.0.1:3000');
+        allowedHosts.add('localhost:3000');
+        if (!allowedHosts.has(serverOrigin.host.toLowerCase())) {
+          throw new Error('Host is not in allowed origins.');
+        }
+      }
+      serverUrl = serverOrigin.origin;
     }
-    serverUrl = serverOrigin.origin;
   } catch {
     res.status(400).json({ error: 'Unable to determine a valid MADAR installation origin.' });
     return;

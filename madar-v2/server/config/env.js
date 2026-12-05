@@ -77,10 +77,20 @@ const corsOrigins = [...new Set([
   ...defaultCorsOrigins,
   ...(process.env.CORS_ORIGINS ?? '').split(',').map((origin) => origin.trim()).filter(Boolean),
 ])];
-const corsTailscaleSuffixes = (process.env.CORS_TAILSCALE_SUFFIXES ?? '.ts.net')
+const corsTailscaleSuffixes = (process.env.CORS_TAILSCALE_SUFFIXES ?? (nodeEnv === 'production' ? '' : '.ts.net'))
   .split(',')
   .map((suffix) => suffix.trim().toLowerCase())
   .filter((suffix) => /^\.[a-z\d.-]+$/i.test(suffix));
+
+function readPublicOrigin(value) {
+  const raw = value?.trim();
+  if (!raw) return undefined;
+  const parsed = new URL(raw);
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+    throw new Error('MADAR_PUBLIC_ORIGIN must be an http(s) origin without credentials.');
+  }
+  return parsed.origin;
+}
 
 export const env = Object.freeze({
   projectRoot,
@@ -117,4 +127,5 @@ export const env = Object.freeze({
   authCookieSecure: cookieSecure,
   corsOrigins,
   corsTailscaleSuffixes,
+  publicOrigin: readPublicOrigin(process.env.MADAR_PUBLIC_ORIGIN ?? process.env.MADAR_DESKTOP_SERVER_URL),
 });

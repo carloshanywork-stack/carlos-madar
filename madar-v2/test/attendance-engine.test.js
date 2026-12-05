@@ -64,7 +64,7 @@ function jsonOptions(method, body) {
 
 test('4-character passwords, new user employee sync, and first-admin employee sync', async () => {
   const setup = await request('/api/auth/setup', jsonOptions('POST', {
-    username: 'root', fullName: 'Root Administrator', password: '1234',
+    username: 'root', fullName: 'Root Administrator', password: 'root-admin-password-8',
   }));
   assert.equal(setup.response.status, 201, JSON.stringify(setup.body));
   const adminCookie = setup.cookie;
@@ -171,7 +171,7 @@ test('shift engine classifies outside-shift work at 1.5x and all Friday work at 
 });
 
 test('unified staff directory, salary advances, adjustments, Friday pay, treasury settlement, and 4-character credentials', async () => {
-  const adminLogin = await request('/api/auth/login', jsonOptions('POST', { username: 'root', password: '1234' }));
+  const adminLogin = await request('/api/auth/login', jsonOptions('POST', { username: 'root', password: 'root-admin-password-8' }));
   assert.equal(adminLogin.response.status, 200);
   const adminCookie = adminLogin.cookie;
 
@@ -311,7 +311,7 @@ test('unified staff directory, salary advances, adjustments, Friday pay, treasur
 });
 
 test('rep and admin clock actions persist source/GPS, guard duplicate punches, and review overtime', async () => {
-  const adminLogin = await request('/api/auth/login', jsonOptions('POST', { username: 'root', password: '1234' }));
+  const adminLogin = await request('/api/auth/login', jsonOptions('POST', { username: 'root', password: 'root-admin-password-8' }));
   assert.equal(adminLogin.response.status, 200);
   const adminCookie = adminLogin.cookie;
 
@@ -567,7 +567,7 @@ test('overtime requests are approved once and open exactly one extra attendance 
 });
 
 test('overtime approval endpoints let a representative use one extra session without exposing a Google map key', async () => {
-  const adminLogin = await request('/api/auth/login', jsonOptions('POST', { username: 'root', password: '1234' }));
+  const adminLogin = await request('/api/auth/login', jsonOptions('POST', { username: 'root', password: 'root-admin-password-8' }));
   assert.equal(adminLogin.response.status, 200);
   const adminCookie = adminLogin.cookie;
   const repLogin = await request('/api/rep/login', jsonOptions('POST', { username: 'attendance-rep', password: 'rep4' }));

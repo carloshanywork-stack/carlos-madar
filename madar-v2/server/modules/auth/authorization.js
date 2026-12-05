@@ -93,6 +93,21 @@ export function requireWorkshopMutationAccess(req, res, next) {
   next();
 }
 
+export function requireRoles(allowedRoles, message = 'ليست لديك الصلاحية المطلوبة لتنفيذ هذا الإجراء.') {
+  const allowed = new Set(allowedRoles);
+  return (req, res, next) => {
+    if (!req.user) {
+      res.status(401).json({ error: 'Authentication is required.' });
+      return;
+    }
+    if (!allowed.has(req.user.role)) {
+      forbid(res, message);
+      return;
+    }
+    next();
+  };
+}
+
 export function requireProcurementMutationAccess(req, res, next) {
   if (!req.user) {
     res.status(401).json({ error: 'Authentication is required.' });

@@ -361,20 +361,20 @@ router.get('/representatives', requireRole('admin'), (_req, res) => {
   res.json(listMaintenanceRepresentatives());
 });
 
-router.post('/machines/import/preview', machineImportUpload, (req, res, next) => {
+router.post('/machines/import/preview', requireAdminOrOperations, machineImportUpload, (req, res, next) => {
   try { res.json(previewMachineImport(req.file)); }
   catch (error) { next(error); }
 });
 
-router.post('/machines/import', machineImportUpload, asyncHandler(async (req, res) => {
+router.post('/machines/import', requireAdminOrOperations, machineImportUpload, asyncHandler(async (req, res) => {
   res.json(await importMachines(req.file, requestActorId(req)));
 }));
 
-router.post('/machines', asyncHandler(async (req, res) => {
+router.post('/machines', requireAdminOrOperations, asyncHandler(async (req, res) => {
   res.status(201).json(await createMachine(req.body, requestActorId(req)));
 }));
 
-router.patch('/machines/:id', asyncHandler(async (req, res) => {
+router.patch('/machines/:id', requireAdminOrOperations, asyncHandler(async (req, res) => {
   res.json(await updateMachine(req.params.id, req.body, requestActorId(req)));
 }));
 
@@ -391,7 +391,7 @@ router.post('/machines/:id/reset-location', requireAdminOrOperations, (req, res,
   } catch (error) { next(error); }
 });
 
-router.delete('/machines/:id', (req, res, next) => {
+router.delete('/machines/:id', requireAdminOrOperations, (req, res, next) => {
   try { res.json(deactivateMachine(req.params.id, requestActorId(req))); }
   catch (error) { next(error); }
 });
@@ -485,7 +485,7 @@ router.get('/orders', (req, res, next) => {
   }
 });
 
-router.post('/orders', (req, res, next) => {
+router.post('/orders', requireAdminOrOperations, (req, res, next) => {
   try {
     if (req.body?.repUserIds !== undefined && req.user?.role !== 'admin') {
       throw new HttpError(403, 'Only administrators may assign field representatives to an order.');
@@ -550,7 +550,7 @@ router.post('/orders/:id/unarchive', requireRole('admin'), asyncHandler(async (r
   res.json(unarchiveMaintenanceOrder(req.params.id, requestActorId(req)));
 }));
 
-router.post('/orders/:id/cards', (req, res, next) => {
+router.post('/orders/:id/cards', requireAdminOrOperations, (req, res, next) => {
   try {
     res.status(201).json(addMaintenanceCard(req.params.id, req.body, requestActorId(req)));
   } catch (error) {
@@ -558,11 +558,11 @@ router.post('/orders/:id/cards', (req, res, next) => {
   }
 });
 
-router.delete('/orders/:id/cards/:cardId', asyncHandler(async (req, res) => {
+router.delete('/orders/:id/cards/:cardId', requireAdminOrOperations, asyncHandler(async (req, res) => {
   res.json(await deleteMaintenanceCard(req.params.id, req.params.cardId, requestActorId(req)));
 }));
 
-router.delete('/orders/:id/machines/:machineId', asyncHandler(async (req, res) => {
+router.delete('/orders/:id/machines/:machineId', requireAdminOrOperations, asyncHandler(async (req, res) => {
   res.json(await decommissionMaintenanceMachineWithoutCard(
     req.params.id,
     req.params.machineId,
@@ -570,12 +570,12 @@ router.delete('/orders/:id/machines/:machineId', asyncHandler(async (req, res) =
   ));
 }));
 
-router.post('/orders/:id/populate-area', (req, res, next) => {
+router.post('/orders/:id/populate-area', requireAdminOrOperations, (req, res, next) => {
   try { res.json(populateMaintenanceOrderArea(req.params.id, req.body, requestActorId(req))); }
   catch (error) { next(error); }
 });
 
-router.post('/orders/:id/import-server-folder', asyncHandler(async (req, res) => {
+router.post('/orders/:id/import-server-folder', requireAdminOrOperations, asyncHandler(async (req, res) => {
   res.json(await importMaintenanceServerFolder(req.params.id, req.body, requestActorId(req)));
 }));
 
@@ -584,7 +584,7 @@ router.get('/orders/:id/trip-progress', (req, res, next) => {
   catch (error) { next(error); }
 });
 
-router.post('/orders/:id/process-folder', receiveTripFolderUpload, asyncHandler(async (req, res) => {
+router.post('/orders/:id/process-folder', requireAdminOrOperations, receiveTripFolderUpload, asyncHandler(async (req, res) => {
   try {
     const result = await processMaintenanceTripFolder(req.params.id, {
       folderPath: req.body?.folderPath,
@@ -599,7 +599,7 @@ router.post('/orders/:id/process-folder', receiveTripFolderUpload, asyncHandler(
   }
 }));
 
-router.post('/orders/:id/unmatched/:folderId/bind', asyncHandler(async (req, res) => {
+router.post('/orders/:id/unmatched/:folderId/bind', requireAdminOrOperations, asyncHandler(async (req, res) => {
   res.json(await bindUnmatchedMaintenanceFolder(
     req.params.id,
     req.params.folderId,
@@ -608,7 +608,7 @@ router.post('/orders/:id/unmatched/:folderId/bind', asyncHandler(async (req, res
   ));
 }));
 
-router.delete('/orders/:id/unmatched/:folderId', asyncHandler(async (req, res) => {
+router.delete('/orders/:id/unmatched/:folderId', requireAdminOrOperations, asyncHandler(async (req, res) => {
   res.json(await deleteUnmatchedMaintenanceFolder(
     req.params.id,
     req.params.folderId,
@@ -869,7 +869,7 @@ router.get('/archived-cards', (req, res, next) => {
   }
 });
 
-router.post('/orders/:id/cards/:cardId/archive', requireRole('admin', 'operations'), (req, res, next) => {
+router.post('/orders/:id/cards/:cardId/archive', requireAdminOrOperations, (req, res, next) => {
   try {
     res.json(archiveMaintenanceCard(req.params.id, req.params.cardId, requestActorId(req)));
   } catch (error) {
@@ -877,7 +877,7 @@ router.post('/orders/:id/cards/:cardId/archive', requireRole('admin', 'operation
   }
 });
 
-router.post('/orders/:id/archive', (req, res, next) => {
+router.post('/orders/:id/archive', requireAdminOrOperations, (req, res, next) => {
   try {
     res.json(archiveMaintenanceOrder(req.params.id, req.body, requestActorId(req)));
   } catch (error) {

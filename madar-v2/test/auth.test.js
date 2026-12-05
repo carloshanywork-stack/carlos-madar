@@ -77,7 +77,7 @@ test('auth status, one-time setup, protected APIs, login and revocable sessions'
   const weakSetup = await request('/api/auth/setup', jsonOptions('POST', {
     fullName: 'Root Administrator',
     username: 'root',
-    password: '123',
+    password: '1234567',
   }));
   assert.equal(weakSetup.response.status, 400);
   assert.equal((await request('/api/auth/status')).body.setupRequired, true);
@@ -85,7 +85,7 @@ test('auth status, one-time setup, protected APIs, login and revocable sessions'
   const setup = await request('/api/auth/setup', jsonOptions('POST', {
     fullName: 'Root Administrator',
     username: 'root',
-    password: '1234',
+    password: '12345678',
   }));
   assert.equal(setup.response.status, 201);
   assert.deepEqual(setup.body, {
@@ -123,7 +123,7 @@ test('auth status, one-time setup, protected APIs, login and revocable sessions'
 
   const login = await request('/api/auth/login', jsonOptions('POST', {
     username: 'ROOT',
-    password: '1234',
+    password: '12345678',
   }));
   assert.equal(login.response.status, 200);
   assert.deepEqual(login.body, {
@@ -140,7 +140,7 @@ test('auth status, one-time setup, protected APIs, login and revocable sessions'
   assert.equal(decodeURIComponent(loginCookie.slice('madar_token='.length)), login.body.token);
 
   const mobileLogin = await request('/api/auth/login', {
-    ...jsonOptions('POST', { username: 'root', password: '1234' }),
+    ...jsonOptions('POST', { username: 'root', password: '12345678' }),
     headers: { 'content-type': 'application/json', origin: 'https://localhost' },
   });
   assert.equal(mobileLogin.response.status, 200);
@@ -186,7 +186,7 @@ test('auth status, one-time setup, protected APIs, login and revocable sessions'
 
   const relogin = await request('/api/auth/login', jsonOptions('POST', {
     username: 'root',
-    password: '1234',
+    password: '12345678',
   }));
   const reloginCookie = cookieValue(relogin.setCookie);
   db.prepare('UPDATE users SET active = 0 WHERE username = ?').run('root');

@@ -5,7 +5,7 @@ import { asyncHandler, positiveId } from '../http.js';
 import { resolveStorageFile } from '../storage.js';
 import { memoryUpload } from '../upload.js';
 import { requestActorId } from '../actor.js';
-import { requireFinanceOrAdmin } from '../auth/authorization.js';
+import { requireFinanceOrAdmin, requireRoles } from '../auth/authorization.js';
 import {
   createClient,
   deactivateClient,
@@ -27,15 +27,20 @@ router.get('/', (req, res) => {
   res.json(listClients());
 });
 
-router.post('/', asyncHandler((req, res) => {
+const requireClientMutationAccess = requireRoles(
+  ['admin', 'operations', 'sales'],
+  'صلاحية المبيعات أو العمليات أو مدير النظام مطلوبة لتعديل بيانات العملاء.',
+);
+
+router.post('/', requireClientMutationAccess, asyncHandler((req, res) => {
   res.status(201).json(createClient(req.body, requestActorId(req)));
 }));
 
-router.put('/:id', asyncHandler((req, res) => {
+router.put('/:id', requireClientMutationAccess, asyncHandler((req, res) => {
   res.json(updateClient(req.params.id, req.body, requestActorId(req)));
 }));
 
-router.delete('/:id', asyncHandler((req, res) => {
+router.delete('/:id', requireClientMutationAccess, asyncHandler((req, res) => {
   res.json(deactivateClient(req.params.id, requestActorId(req)));
 }));
 
@@ -53,7 +58,7 @@ router.get('/:id/logo', asyncHandler(async (req, res) => {
   res.send(await readFile(absolutePath));
 }));
 
-router.post('/:id/logo', logoUpload, asyncHandler(async (req, res) => {
+router.post('/:id/logo', requireClientMutationAccess, logoUpload, asyncHandler(async (req, res) => {
   res.status(200).json(await saveClientLogo(req.params.id, req.file, requestActorId(req)));
 }));
 

@@ -59,9 +59,9 @@ function hashToken(token) {
 }
 
 function readPassword(value, { setup = false } = {}) {
-  if (typeof value !== 'string' || value.length < (setup ? 4 : 1) || value.length > 1024) {
+  if (typeof value !== 'string' || value.length < (setup ? 8 : 1) || value.length > 1024) {
     throw new HttpError(400, setup
-      ? 'يجب أن تتكون كلمة المرور من 4 خانات على الأقل (أرقام أو حروف).'
+      ? 'يجب أن تتكون كلمة مرور مدير النظام من 8 خانات على الأقل.'
       : 'Username and password are required.');
   }
   if (Buffer.byteLength(value, 'utf8') > 72) {

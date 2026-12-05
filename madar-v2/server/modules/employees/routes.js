@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requestActorId } from '../actor.js';
 import { db } from '../../database/connection.js';
-import { requireAdmin, requireFinanceOrAdmin } from '../auth/authorization.js';
+import { requireAdmin, requireFinanceOrAdmin, requireRoles } from '../auth/authorization.js';
 import { publishOperationsEvent } from '../operations-events.js';
 import { buildMonthlyAttendanceWorkbook } from './attendance-export.js';
 import {
@@ -57,12 +57,21 @@ router.get('/attendance', (req, res) => {
 router.get('/attendance/monthly', (req, res) => {
   res.json(getMonthlyAttendance(req.query.month));
 });
-router.post('/attendance/monthly', (req, res) => {
+const requireAttendanceMutationAccess = requireRoles(
+  ['admin', 'supervisor', 'operations'],
+  'صلاحية المشرف أو العمليات أو مدير النظام مطلوبة لتعديل الحضور.',
+);
+const requireToolsMutationAccess = requireRoles(
+  ['admin', 'operations', 'purchasing'],
+  'صلاحية المشتريات أو العمليات أو مدير النظام مطلوبة لصرف أو إرجاع الأدوات.',
+);
+
+router.post('/attendance/monthly', requireAttendanceMutationAccess, (req, res) => {
   const result = saveMonthlyAttendance(req.body, requestActorId(req));
   publishOperationsEvent('attendance.changed', { month: result.month, actorId: requestActorId(req) });
   res.json(result);
 });
-router.post('/attendance/mark-all-present', (req, res) => {
+router.post('/attendance/mark-all-present', requireAttendanceMutationAccess, (req, res) => {
   const result = markAllPresent(req.body?.date, requestActorId(req));
   publishOperationsEvent('attendance.changed', { workDate: result.date, actorId: requestActorId(req) });
   res.json(result);
@@ -76,7 +85,7 @@ router.get('/attendance/export-monthly', requireFinanceOrAdmin, (req, res) => {
     'Cache-Control': 'private, no-store',
   }).send(workbook);
 });
-router.post('/attendance', (req, res) => {
+router.post('/attendance', requireAttendanceMutationAccess, (req, res) => {
   const result = saveAttendance(req.body, requestActorId(req));
   publishOperationsEvent('attendance.changed', { workDate: req.body?.date, actorId: requestActorId(req) });
   res.json(result);
@@ -121,10 +130,10 @@ router.post('/:id/payroll-adjustments', requireAdmin, (req, res) => {
 router.get('/:id/tools', (req, res) => {
   res.json(listEmployeeTools(req.params.id));
 });
-router.post('/:id/tools', (req, res) => {
+router.post('/:id/tools', requireToolsMutationAccess, (req, res) => {
   res.status(201).json(issueEmployeeTool(req.params.id, req.body, requestActorId(req)));
 });
-router.post('/tools/:toolId/return', (req, res) => {
+router.post('/tools/:toolId/return', requireToolsMutationAccess, (req, res) => {
   res.json(returnEmployeeTool(req.params.toolId, requestActorId(req)));
 });
 

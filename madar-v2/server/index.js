@@ -65,6 +65,9 @@ if (initialization.adminCreated) {
 
 const server = app.listen(env.port, env.host, () => {
   console.log(`MADAR V2 API listening at http://${env.host}:${env.port}`);
+  if (env.nodeEnv === 'production' && !env.authCookieSecure) {
+    console.warn('SECURITY WARNING: NODE_ENV=production with authCookieSecure=false; set COOKIE_SECURE=true when serving over HTTPS.');
+  }
   startOperationsOutboxScheduler();
   startN8nDeliveryScheduler();
   startSystemBackupScheduler();
