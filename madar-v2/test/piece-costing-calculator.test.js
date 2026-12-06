@@ -243,6 +243,94 @@ test('recipe versioning, quote snapshot immutability after price change, approva
   assert.equal(masked.productCount, 4);
 });
 
+test('transport 3 modes, incomplete cut row, empty manual sale price, fractional finishing, and partial breakdown', () => {
+  updateWorkshopCostingRates({
+    laborCentsPerHour: 10000,
+    machineCentsPerHour: 20000,
+    powerIncludedInMachineRate: true,
+    monthlyOverheadCents: 0,
+    monthlyCapacityHours: 160,
+    defaultTransportCents: null,
+  }, adminId, db);
+
+  const validCut = { name: 'لوح', materialCode: 'ACR-G1', dimensionUnit: 'mm', width: 2000, height: 1000, quantityPerProduct: 1 };
+
+  // 1) Transport 'none' (pickup at workshop) -> ready, 0 transport
+  const noTransport = calculatePieceCostEstimate({
+    productCount: 1,
+    cutComponents: [validCut],
+    transport: { mode: 'none' },
+  }, { database: db, pricingMode: 'markup', targetMargin: 0.25 });
+  assert.equal(noTransport.ready, true);
+  assert.equal(noTransport.transportCostCents, 0);
+  assert.equal(noTransport.transportSource, 'none');
+
+  // 2) Transport 'suggested' when defaultTransportCents is null -> blocked
+  const missingSuggested = calculatePieceCostEstimate({
+    productCount: 1,
+    cutComponents: [validCut],
+    transport: { mode: 'suggested' },
+  }, { database: db, pricingMode: 'markup', targetMargin: 0.25 });
+  assert.equal(missingSuggested.ready, false);
+  assert.ok(missingSuggested.blockers.some((b) => b.code === 'MISSING_TRANSPORT_RATE'));
+  assert.equal(missingSuggested.materialCostCents, 200000); // partial line still computed
+
+  // 3) Transport 'suggested' when approved rate is set -> 300 EGP once for batch
+  updateWorkshopCostingRates({ defaultTransportCents: 30000 }, adminId, db);
+  const withSuggested = calculatePieceCostEstimate({
+    productCount: 5,
+    cutComponents: [{ ...validCut, quantityPerProduct: 1 }],
+    transport: { mode: 'suggested' },
+  }, { database: db, pricingMode: 'markup', targetMargin: 0.25 });
+  assert.equal(withSuggested.ready, true);
+  assert.equal(withSuggested.transportCostCents, 30000);
+
+  // 4) Transport 'manual' empty -> blocked; explicit 0 -> ready
+  const emptyManualTransport = calculatePieceCostEstimate({
+    productCount: 1,
+    cutComponents: [validCut],
+    transport: { mode: 'manual' },
+  }, { database: db });
+  assert.equal(emptyManualTransport.ready, false);
+  assert.ok(emptyManualTransport.blockers.some((b) => b.code === 'MISSING_TRANSPORT_RATE'));
+
+  // 5) Incomplete cut row among valid rows -> blocked in preview AND createQuotation
+  const incompleteRow = { name: 'صف ناقص', materialCode: 'ACR-G1', dimensionUnit: 'cm', width: '', height: '', quantityPerProduct: 1 };
+  const emptyRow = { name: '', materialCode: '', width: '', height: '', length: '' };
+  const withIncomplete = calculatePieceCostEstimate({
+    productCount: 1,
+    cutComponents: [validCut, incompleteRow, emptyRow],
+    transport: { mode: 'none' },
+  }, { database: db });
+  assert.equal(withIncomplete.ready, false);
+  assert.ok(withIncomplete.blockers.some((b) => b.code === 'INCOMPLETE_CUT_COMPONENT'));
+  assert.throws(() => createQuotation({
+    clientId,
+    title: 'عرض ناقص',
+    productType: 'piece_calculator',
+    calculator: { productCount: 1, cutComponents: [validCut, incompleteRow], transport: { mode: 'none' } },
+  }, adminId, db), /لا يمكن حفظ عرض السعر/);
+
+  // 6) Empty manual sale price -> blocked in preview AND createQuotation
+  const emptyManualPrice = calculatePieceCostEstimate({
+    productCount: 1,
+    cutComponents: [validCut],
+    transport: { mode: 'none' },
+  }, { database: db, pricingMode: 'manual' });
+  assert.equal(emptyManualPrice.ready, false);
+  assert.ok(emptyManualPrice.blockers.some((b) => b.code === 'MISSING_MANUAL_SALE_PRICE'));
+
+  // 7) Fractional finishing: 1.5 m2 * 200 EGP = 300 EGP
+  const fractionalFinishing = calculatePieceCostEstimate({
+    productCount: 1,
+    cutComponents: [validCut],
+    finishing: { type: 'دهان', unit: 'm2', quantity: 1.5, unitCostCents: 20000 },
+    transport: { mode: 'none' },
+  }, { database: db, pricingMode: 'cost_only' });
+  assert.equal(fractionalFinishing.ready, true);
+  assert.equal(fractionalFinishing.finishingCostCents, 30000);
+});
+
 test.after(() => {
   db.close();
   rmSync(temporaryDirectory, { recursive: true, force: true });

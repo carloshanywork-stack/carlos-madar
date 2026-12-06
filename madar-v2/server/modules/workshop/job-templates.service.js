@@ -249,7 +249,13 @@ function cleanRecipePayload(value) {
     consumables,
     operations,
     finishing: body.finishing ? requireObject(body.finishing, 'finishing') : null,
-    transport: body.transport ? requireObject(body.transport, 'transport') : null,
+    transport: body.transport ? (() => {
+      const tr = requireObject(body.transport, 'transport');
+      if (tr.mode !== undefined && !['none', 'suggested', 'manual'].includes(tr.mode)) {
+        throw new HttpError(400, 'transport.mode must be none, suggested, or manual.');
+      }
+      return tr;
+    })() : null,
     installation: body.installation ? requireObject(body.installation, 'installation') : null,
     pricingMode: body.pricingMode ?? 'markup',
     targetMargin: body.targetMargin ?? 0.25,

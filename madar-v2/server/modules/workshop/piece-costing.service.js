@@ -130,18 +130,14 @@ export function updateWorkshopCostingRates(input, actorId = null, database = db)
   return updated;
 }
 
-function toMillimeters(rawValue, unit, fieldName) {
+function toMillimeters(rawValue, unit) {
   if (rawValue === undefined || rawValue === null || rawValue === '') return null;
   const scale = DIMENSION_SCALES[unit ?? 'mm'];
-  if (!scale) throw new HttpError(400, `Unsupported dimensionUnit: ${unit}.`);
+  if (!scale) return null;
   const numeric = Number(rawValue);
-  if (!Number.isFinite(numeric) || numeric <= 0) {
-    throw new HttpError(400, `${fieldName} must be a positive number.`);
-  }
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
   const mm = Math.round(numeric * scale);
-  if (!Number.isSafeInteger(mm) || mm <= 0) {
-    throw new HttpError(400, `${fieldName} produces invalid millimeter value.`);
-  }
+  if (!Number.isSafeInteger(mm) || mm <= 0) return null;
   return mm;
 }
 
@@ -216,14 +212,16 @@ function resolveMaterialCost(material, manualUnitCostCents = null) {
   return { unitCostCents: null, priceSource: 'missing' };
 }
 
-function salePriceForMode(referenceCostCents, pricingMode, targetMargin, manualNetSalePriceCents) {
+function salePriceForMode(referenceCostCents, pricingMode, targetMargin, manualNetSalePriceCents, blockers = null) {
+  if (pricingMode === 'manual') {
+    if (manualNetSalePriceCents === undefined || manualNetSalePriceCents === null || manualNetSalePriceCents === '') {
+      if (blockers) blockers.push({ code: 'MISSING_MANUAL_SALE_PRICE', detail: 'manualSalePrice', fieldId: 'calc-manual-price' });
+      return null;
+    }
+    return nonNegativeInteger(manualNetSalePriceCents, 'manualNetSalePriceCents');
+  }
   if (referenceCostCents === null) return null;
   if (pricingMode === 'cost_only') return referenceCostCents;
-  if (pricingMode === 'manual') {
-    return manualNetSalePriceCents !== undefined && manualNetSalePriceCents !== null && manualNetSalePriceCents !== ''
-      ? nonNegativeInteger(manualNetSalePriceCents, 'manualNetSalePriceCents')
-      : referenceCostCents;
-  }
   const rate = Number(targetMargin ?? 0);
   if (!Number.isFinite(rate) || rate < 0) throw new HttpError(400, 'targetMargin must be non-negative.');
   if (pricingMode === 'markup') {
@@ -292,7 +290,27 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
   for (let idx = 0; idx < cutComponents.length; idx += 1) {
     const comp = requireObject(cutComponents[idx], `cutComponents[${idx}]`);
     const code = String(comp.materialCode ?? '').trim();
-    if (!code) continue;
+    const rawName = String(comp.name ?? '').trim();
+    const hasAnyInput = Boolean(code || rawName
+      || (comp.width !== undefined && comp.width !== null && comp.width !== '')
+      || (comp.widthMm !== undefined && comp.widthMm !== null && comp.widthMm !== '')
+      || (comp.height !== undefined && comp.height !== null && comp.height !== '')
+      || (comp.heightMm !== undefined && comp.heightMm !== null && comp.heightMm !== '')
+      || (comp.length !== undefined && comp.length !== null && comp.length !== '')
+      || (comp.lengthMm !== undefined && comp.lengthMm !== null && comp.lengthMm !== '')
+      || (comp.manualUnitCostCents !== undefined && comp.manualUnitCostCents !== null && comp.manualUnitCostCents !== ''));
+    if (!hasAnyInput) continue;
+
+    if (!code) {
+      blockers.push({
+        code: 'INCOMPLETE_CUT_COMPONENT',
+        detail: `مكون القص #${idx + 1}${rawName ? ` (${rawName})` : ''}`,
+        rowIndex: idx,
+        fieldId: `calc-cut-material-${idx}`,
+      });
+      lineSources.materials.push({ name: rawName || `مكون #${idx + 1}`, materialCode: null, priceSource: 'missing', incomplete: true });
+      continue;
+    }
 
     const mat = database.prepare(`
       SELECT m.*, COALESCE(m.reserved_stock, 0) AS reserved_stock
@@ -300,7 +318,8 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
       WHERE m.code = ? AND m.active = 1 AND m.deleted_at IS NULL
     `).get(code);
     if (!mat) {
-      blockers.push({ code: 'MATERIAL_NOT_FOUND', detail: code });
+      blockers.push({ code: 'MATERIAL_NOT_FOUND', detail: code, rowIndex: idx, fieldId: `calc-cut-material-${idx}` });
+      lineSources.materials.push({ name: rawName || code, materialCode: code, priceSource: 'missing', incomplete: true });
       continue;
     }
 
@@ -315,7 +334,8 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
       ? nonNegativeInteger(explicitTotalQty, `cutComponents[${idx}].totalQuantity`)
       : nonNegativeInteger((qtyPerProduct ?? 1) * productCount, `cutComponents[${idx}].quantityPerProduct`);
     if (totalQuantity < 1) {
-      throw new HttpError(400, `cutComponents[${idx}] totalQuantity must be at least 1.`);
+      blockers.push({ code: 'INCOMPLETE_CUT_COMPONENT', detail: `الكمية في مكون #${idx + 1}`, rowIndex: idx, fieldId: `calc-cut-qty-${idx}` });
+      continue;
     }
 
     const availableStock = Math.max(0, Number(mat.stock ?? 0) - Number(mat.reserved_stock ?? 0));
@@ -324,7 +344,7 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
     const consumerReferences = readConsumerReferences(mat, database);
 
     if (priceSource === 'missing') {
-      blockers.push({ code: 'MISSING_MATERIAL_PRICE', detail: code });
+      blockers.push({ code: 'MISSING_MATERIAL_PRICE', detail: `${mat.name} (${code})`, rowIndex: idx, fieldId: `calc-cut-cost-${idx}` });
     }
     if (zeroStock) {
       warnings.push({ code: 'ZERO_STOCK_EXPECTED_PURCHASE', detail: code, label: mat.name });
@@ -350,8 +370,20 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
 
     const compName = optionalText(comp.name, `cutComponents[${idx}].name`, { maxLength: 200 }) || mat.name;
     if (profile) {
-      const lengthMm = toMillimeters(comp.length ?? comp.lengthMm ?? comp.width ?? comp.widthMm, unit, `cutComponents[${idx}].length`);
-      if (!lengthMm) throw new HttpError(400, `cutComponents[${idx}].length is required for profile ${code}.`);
+      const lengthMm = toMillimeters(comp.length ?? comp.lengthMm ?? comp.width ?? comp.widthMm, unit);
+      if (!lengthMm) {
+        blockers.push({
+          code: 'INCOMPLETE_CUT_COMPONENT',
+          detail: `طول القطعة في مكون #${idx + 1} (${compName})`,
+          rowIndex: idx,
+          fieldId: `calc-cut-length-${idx}`,
+        });
+        lineSources.materials.push({
+          name: compName, materialCode: code, kind: 'profile', unit: mat.unit,
+          unitCostCents, priceSource, availableStock, zeroStock, consumerReferences, incomplete: true,
+        });
+        continue;
+      }
       profileLines.push({
         code,
         name: compName,
@@ -374,10 +406,20 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
         consumerReferences,
       });
     } else {
-      const widthMm = toMillimeters(comp.width ?? comp.widthMm, unit, `cutComponents[${idx}].width`);
-      const heightMm = toMillimeters(comp.height ?? comp.heightMm, unit, `cutComponents[${idx}].height`);
+      const widthMm = toMillimeters(comp.width ?? comp.widthMm, unit);
+      const heightMm = toMillimeters(comp.height ?? comp.heightMm, unit);
       if (!widthMm || !heightMm) {
-        throw new HttpError(400, `cutComponents[${idx}] width and height are required for sheet ${code}.`);
+        blockers.push({
+          code: 'INCOMPLETE_CUT_COMPONENT',
+          detail: `مقاس العرض والطول في مكون #${idx + 1} (${compName})`,
+          rowIndex: idx,
+          fieldId: `calc-cut-width-${idx}`,
+        });
+        lineSources.materials.push({
+          name: compName, materialCode: code, kind: 'sheet', unit: mat.unit,
+          unitCostCents, priceSource, availableStock, zeroStock, consumerReferences, incomplete: true,
+        });
+        continue;
       }
       const fixedByMaterial = mat.face_orientation === 'fixed';
       const faceOrientation = fixedByMaterial ? 'fixed' : (comp.faceOrientation === 'fixed' ? 'fixed' : 'none');
@@ -465,7 +507,8 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
     const item = requireObject(consumables[idx], `consumables[${idx}]`);
     const name = optionalText(item.name, `consumables[${idx}].name`, { maxLength: 200 });
     const matCode = String(item.materialCode ?? '').trim();
-    if (!name && !matCode) continue;
+    const hasManualPrice = item.manualUnitCostCents !== undefined && item.manualUnitCostCents !== null && item.manualUnitCostCents !== '';
+    if (!name && !matCode && !hasManualPrice) continue;
 
     const mat = matCode
       ? database.prepare('SELECT *, COALESCE(reserved_stock, 0) AS reserved_stock FROM materials WHERE code = ? AND active = 1 AND deleted_at IS NULL').get(matCode)
@@ -633,13 +676,17 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
 
   // Finishing
   const finishing = merged.finishing && typeof merged.finishing === 'object' ? merged.finishing : null;
-  const finishingQty = finishing ? nonNegativeInteger(finishing.quantity ?? 0, 'finishing.quantity') : 0;
+  const finishingQty = finishing && finishing.quantity !== undefined && finishing.quantity !== null && finishing.quantity !== ''
+    ? Number(finishing.quantity) : 0;
+  if (!Number.isFinite(finishingQty) || finishingQty < 0) {
+    throw new HttpError(400, 'finishing.quantity must be a non-negative number.');
+  }
   let finishingCostCents = 0;
   if (finishingQty > 0) {
     if (finishing.unitCostCents === undefined || finishing.unitCostCents === null || finishing.unitCostCents === '') {
-      blockers.push({ code: 'MISSING_FINISHING_RATE', detail: 'finishing' });
+      blockers.push({ code: 'MISSING_FINISHING_RATE', detail: finishing.type || 'التشطيب', fieldId: 'calc-finishing-cost' });
     } else {
-      finishingCostCents = finishingQty * nonNegativeInteger(finishing.unitCostCents, 'finishing.unitCostCents');
+      finishingCostCents = Math.round(finishingQty * nonNegativeInteger(finishing.unitCostCents, 'finishing.unitCostCents'));
       extraCosts.push({
         code: 'finishing',
         kind: 'service',
@@ -651,22 +698,34 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
     }
   }
 
-  // Transport (batch-level)
+  // Transport (batch-level): 'none' | 'suggested' | 'manual'
   const transport = merged.transport && typeof merged.transport === 'object' ? merged.transport : {};
-  const transportMode = transport.mode ?? (transport.manualCostCents !== undefined && transport.manualCostCents !== null && transport.manualCostCents !== '' ? 'manual' : 'suggested');
+  const transportMode = transport.mode
+    ?? (transport.manualCostCents !== undefined && transport.manualCostCents !== null && transport.manualCostCents !== ''
+      ? 'manual'
+      : rates.defaultTransportCents !== null && rates.defaultTransportCents !== undefined
+        ? 'suggested'
+        : 'none');
+  if (!['none', 'suggested', 'manual'].includes(transportMode)) {
+    throw new HttpError(400, `Unsupported transport mode: ${transportMode}.`);
+  }
   let transportCostCents = 0;
-  let transportSource = 'approved_rate';
-  if (transportMode === 'manual') {
+  let transportSource = transportMode;
+  if (transportMode === 'none') {
+    transportCostCents = 0;
+    transportSource = 'none';
+  } else if (transportMode === 'manual') {
     if (transport.manualCostCents === undefined || transport.manualCostCents === null || transport.manualCostCents === '') {
-      blockers.push({ code: 'MISSING_TRANSPORT_RATE', detail: 'transport' });
+      blockers.push({ code: 'MISSING_TRANSPORT_RATE', detail: 'النقل اليدوي', fieldId: 'calc-transport-manual' });
     } else {
       transportCostCents = nonNegativeInteger(transport.manualCostCents, 'transport.manualCostCents');
       transportSource = 'manual_override';
     }
   } else if (rates.defaultTransportCents === null || rates.defaultTransportCents === undefined) {
-    blockers.push({ code: 'MISSING_TRANSPORT_RATE', detail: 'transport' });
+    blockers.push({ code: 'MISSING_TRANSPORT_RATE', detail: 'النقل المعتمد غير محدد في الإعدادات', fieldId: 'calc-transport-mode' });
   } else {
     transportCostCents = rates.defaultTransportCents;
+    transportSource = 'approved_rate';
   }
 
   // Installation (optional, batch-level)
@@ -674,7 +733,7 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
   let installCostCents = 0;
   if (installation.enabled === true) {
     if (installation.costCents === undefined || installation.costCents === null || installation.costCents === '') {
-      blockers.push({ code: 'MISSING_INSTALL_RATE', detail: 'installation' });
+      blockers.push({ code: 'MISSING_INSTALL_RATE', detail: 'التركيب', fieldId: 'calc-install-cost' });
     } else {
       installCostCents = nonNegativeInteger(installation.costCents, 'installation.costCents');
     }
@@ -744,6 +803,13 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
   const nonMaterialBatchCostCents = consumablesCostCents + machineTimeCostCents + machineOperationCostCents
     + powerCostCents + laborCostCents + overheadCostCents + finishingCostCents + transportCostCents + installCostCents;
 
+  const netSalePriceCentsFromManual = salePriceForMode(
+    referenceMaterialCostCents !== null && blockers.length === 0 ? referenceMaterialCostCents + nonMaterialBatchCostCents : null,
+    pricingMode,
+    targetMargin,
+    options.manualNetSalePriceCents ?? merged.manualNetSalePriceCents,
+    blockers,
+  );
   const ready = blockers.length === 0;
   const referenceTotalCostCents = !ready || referenceMaterialCostCents === null
     ? null
@@ -755,9 +821,7 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
     ? referenceTotalCostCents - actualTotalCostCents
     : 0;
 
-  const netSalePriceCents = referenceTotalCostCents === null
-    ? null
-    : salePriceForMode(referenceTotalCostCents, pricingMode, targetMargin, options.manualNetSalePriceCents ?? merged.manualNetSalePriceCents);
+  const netSalePriceCents = !ready ? null : netSalePriceCentsFromManual;
   const salesTaxCents = netSalePriceCents === null ? null : taxForNet(netSalePriceCents, salesTaxRateBps);
   const grossTotalCents = salesTaxCents === null ? null : netSalePriceCents + salesTaxCents;
   const expectedProfitCents = netSalePriceCents === null || actualTotalCostCents === null
@@ -788,6 +852,10 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
     laborHours: totalLaborHours,
     overheadCostCents,
     finishingCostCents,
+    finishingType: finishing?.type || 'تشطيب',
+    finishingUnit: finishing?.unit || 'm2',
+    finishingQuantity: finishingQty,
+    transportMode,
     transportCostCents,
     transportSource,
     installCostCents,
