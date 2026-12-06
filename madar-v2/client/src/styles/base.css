@@ -317,6 +317,7 @@
 #madar-app .madar-search .madar-icon { position: absolute; top: 12px; right: 11px; color: #8a96a7; }
 #madar-app .madar-toolbar, #madar-app .madar-list-toolbar, #madar-app .madar-warehouse-toolbar, #madar-app .madar-finance-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 #madar-app .madar-toolbar .madar-search, #madar-app .madar-list-toolbar .madar-search, #madar-app .madar-warehouse-toolbar .madar-search, #madar-app .madar-finance-switch .madar-search { width: min(100%, 320px); }
+#madar-app .madar-warehouse-unit-select { width: min(100%, 180px); }
 #madar-app .madar-table-primary { color: #34455a; font-weight: 750; }
 #madar-app .madar-block { display: block; margin-top: 3px; }
 #madar-app .madar-form-error, #madar-app .madar-form-note { margin-top: 14px; }
