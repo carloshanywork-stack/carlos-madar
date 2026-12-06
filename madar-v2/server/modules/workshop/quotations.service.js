@@ -4,6 +4,7 @@ import { recordAudit } from '../audit.js';
 import { WORKSHOP_PRODUCTION_GATE_VERSION } from './service.js';
 import { ALGORITHM_VERSION, calculateCutPlanning } from './cut-planning.service.js';
 import { calculateWorkshopCostComparison } from './cost-comparison.service.js';
+import { calculatePieceCostEstimate } from './piece-costing.service.js';
 import { createSalesInvoiceForQuotationOrder } from '../finance/invoices.service.js';
 import {
   allowOnlyKeys,
@@ -15,7 +16,7 @@ import {
   requireText,
 } from '../http.js';
 
-const PRODUCT_TYPES = ['channel_letters', 'banner_flex', 'cladding_facade', 'custom_signage', 'dimension_pricing'];
+const PRODUCT_TYPES = ['channel_letters', 'banner_flex', 'cladding_facade', 'custom_signage', 'dimension_pricing', 'piece_calculator'];
 const PRICING_MODES = ['cost_only', 'markup', 'margin', 'manual'];
 const QUOTATION_STATUSES = ['draft', 'pending_approval', 'approved', 'rejected', 'converted_to_order'];
 const QUOTATION_ISSUE_SETTING = 'quotation_issue_documents';
@@ -195,6 +196,23 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
     throw new HttpError(400, 'targetMargin must be a number between 0 and 0.99. هامش الربح من البيع يجب أن يكون أقل من 100%.');
   }
   const database = options.database ?? db;
+
+  if (productType === 'piece_calculator') {
+    const estimate = calculatePieceCostEstimate(options.calculator ?? specs, {
+      database,
+      pricingMode,
+      targetMargin: margin,
+      manualNetSalePriceCents: options.manualNetSalePriceCents,
+      salesTaxRateBps: options.salesTaxRateBps,
+    });
+    if (options.requireCostReady && !estimate.ready) {
+      throw new HttpError(409, 'لا يمكن حفظ عرض السعر قبل استكمال معدلات التكلفة والأسعار المطلوبة.', {
+        apiCode: 'QUOTATION_COST_INPUTS_INCOMPLETE',
+        details: estimate.blockers,
+      });
+    }
+    return estimate;
+  }
 
   if (productType === 'dimension_pricing' && options.cutPlan?.comparison) {
     const completeCutPlan = completeCutPlanInputs(options.cutPlan, database, options.clientId);
@@ -816,7 +834,7 @@ export function getQuotation(quotationId, database = db) {
 
 export function createQuotation(input, actorId = null, database = db) {
   const body = requireObject(input);
-  allowOnlyKeys(body, ['clientId', 'title', 'productType', 'specifications', 'targetMargin', 'pricingMode', 'manualNetSalePriceCents', 'salesTaxRateBps', 'cutPlan', 'cutPlanOverrideReason', 'preparationDurationSeconds']);
+  allowOnlyKeys(body, ['clientId', 'title', 'productType', 'specifications', 'targetMargin', 'pricingMode', 'manualNetSalePriceCents', 'salesTaxRateBps', 'cutPlan', 'calculator', 'cutPlanOverrideReason', 'preparationDurationSeconds']);
   const clientId = positiveId(body.clientId, 'clientId');
   const title = requireText(body.title, 'title', { maxLength: 300 });
   const productType = body.productType ?? 'channel_letters';
@@ -830,6 +848,7 @@ export function createQuotation(input, actorId = null, database = db) {
   const estimate = calculateSignageJobEstimate(productType, specifications, targetMargin, {
     database,
     cutPlan: cutPlanInputs,
+    calculator: body.calculator,
     pricingMode,
     manualNetSalePriceCents: body.manualNetSalePriceCents,
     salesTaxRateBps: body.salesTaxRateBps,
@@ -839,7 +858,7 @@ export function createQuotation(input, actorId = null, database = db) {
     ? nonNegativeInteger(body.manualNetSalePriceCents, 'manualNetSalePriceCents')
     : estimate.netSalePriceCents;
 
-  const taxRateBps = salesTaxRateBps(body.salesTaxRateBps);
+  const taxRateBps = salesTaxRateBps(body.salesTaxRateBps ?? estimate.salesTaxRateBps);
   const salesTaxCents = taxForNet(netSalePriceCents, taxRateBps);
   const grossTotalCents = netSalePriceCents + salesTaxCents;
   const actualProfitCents = netSalePriceCents - estimate.totalCostCents;
@@ -847,24 +866,42 @@ export function createQuotation(input, actorId = null, database = db) {
   // If margin < 0.20, quote enters pending_approval gate
   const initialStatus = actualMargin < 0.20 ? 'pending_approval' : 'draft';
 
-  const dbProductType = productType === 'dimension_pricing' ? 'custom_signage' : productType;
+  const dbProductType = (productType === 'dimension_pricing' || productType === 'piece_calculator') ? 'custom_signage' : productType;
   const dbTargetMargin = Math.min(0.99, Math.max(0, Number.isFinite(targetMargin) ? targetMargin : 0));
+  const resolvedCutPlanInputs = cutPlanInputs ?? (estimate.cutPlan ? completeCutPlanInputs(estimate.cutPlan, database, clientId) : undefined);
 
   const frozenSpecifications = {
     ...specifications,
     __estimateSnapshot: {
       productType,
+      productCount: estimate.productCount ?? 1,
+      recipe: estimate.recipe ?? null,
       pricingMode: estimate.pricingMode,
       targetMargin: estimate.targetMargin,
       materialCostCents: estimate.materialCostCents,
+      referenceMaterialCostCents: estimate.referenceMaterialCostCents ?? estimate.materialCostCents,
+      consumablesCostCents: estimate.consumablesCostCents ?? 0,
       finishingCostCents: estimate.finishingCostCents,
       machineCostCents: estimate.machineCostCents,
+      powerCostCents: estimate.powerCostCents ?? 0,
       laborCostCents: estimate.laborCostCents,
+      laborHours: estimate.laborHours ?? 0,
       outsourcedCostCents: estimate.outsourcedCostCents,
       transportCostCents: estimate.transportCostCents,
       installCostCents: estimate.installCostCents,
       overheadCostCents: estimate.overheadCostCents,
+      referenceTotalCostCents: estimate.referenceTotalCostCents ?? estimate.totalCostCents,
+      actualTotalCostCents: estimate.actualTotalCostCents ?? estimate.totalCostCents,
       totalCostCents: estimate.totalCostCents,
+      offcutSavingsCents: estimate.offcutSavingsCents ?? 0,
+      netSalePriceCents,
+      salesTaxRateBps: taxRateBps,
+      salesTaxCents,
+      grossTotalCents,
+      expectedProfitCents: actualProfitCents,
+      perProduct: estimate.perProduct ?? null,
+      lineSources: estimate.lineSources ?? null,
+      ratesSnapshot: estimate.ratesSnapshot ?? null,
       breakdown: estimate.breakdown,
     },
   };
@@ -899,11 +936,16 @@ export function createQuotation(input, actorId = null, database = db) {
       preparationDurationSeconds === null ? null : `-${preparationDurationSeconds} seconds`,
     );
     const quotationId = Number(result.lastInsertRowid);
-    if (cutPlanInputs !== undefined) {
+    const hasRecipeCols = database.prepare('PRAGMA table_info(product_quotations)').all().some((col) => col.name === 'recipe_code');
+    if (hasRecipeCols && estimate.recipe?.code) {
+      database.prepare('UPDATE product_quotations SET recipe_code = ?, recipe_version = ? WHERE id = ?')
+        .run(estimate.recipe.code, estimate.recipe.version ?? null, quotationId);
+    }
+    if (resolvedCutPlanInputs !== undefined) {
       saveCutSnapshot(database, {
         quotationId,
         kind: 'estimate',
-        inputs: pickCutInputs(cutPlanInputs),
+        inputs: pickCutInputs(resolvedCutPlanInputs),
         overrideReason: optionalText(body.cutPlanOverrideReason, 'cutPlanOverrideReason', { maxLength: 1000 }),
         actorId,
       });

@@ -88,11 +88,12 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
       const taxCents = invoice?.tax_cents ?? quote.tax_cents ?? 0;
       const totalCents = invoice?.total_cents ?? quote.gross_total_cents ?? subtotalCents + taxCents;
       const taxRateBps = quote.sales_tax_rate_bps ?? 0;
+      const productCount = Math.max(1, Number(quote.specifications?.__estimateSnapshot?.productCount ?? 1) || 1);
       const lines = invoice?.salesLines?.length ? invoice.salesLines : [{
         description: quote.title,
-        quantity: 1,
-        unit: 'مشروع',
-        unit_price_cents: subtotalCents,
+        quantity: productCount,
+        unit: productCount > 1 ? 'قطعة' : 'مشروع',
+        unit_price_cents: productCount > 1 ? Math.round(subtotalCents / productCount) : subtotalCents,
         line_total_cents: subtotalCents,
       }];
       const lineRows = lines.map((line) => `<tr><td>${escapeHtml(line.description)}</td><td>${escapeHtml(line.quantity)}</td><td>${escapeHtml(line.unit)}</td><td>${escapeHtml(formatMoney(line.unit_price_cents))}</td><td>${escapeHtml(formatMoney(line.line_total_cents))}</td></tr>`).join('');
@@ -452,9 +453,11 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
           setCutPlanOpen(true);
         }}
         clients={clients ?? []}
+        materials={materials ?? []}
         cutPlan={cutPlanDraft}
         onClearCutPlan={() => setCutPlanDraft(null)}
         canViewFinance={canViewFinance}
+        canMutate={canMutate}
         onCreated={() => {
           setCutPlanDraft(null);
           showToast('تم حفظ المقايسة وعرض السعر بنجاح.');

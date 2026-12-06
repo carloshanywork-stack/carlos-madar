@@ -37,10 +37,16 @@ import { calculateCutPlanning } from './cut-planning.service.js';
 import {
   createWorkshopJobTemplate,
   createWorkshopJobTemplateVersion,
+  createWorkshopRecipe,
+  createWorkshopRecipeVersion,
   deactivateWorkshopJobTemplate,
+  deactivateWorkshopRecipe,
   duplicateWorkshopJobTemplate,
+  duplicateWorkshopRecipe,
   listWorkshopJobTemplates,
+  listWorkshopRecipes,
 } from './job-templates.service.js';
+import { getWorkshopCostingRates, updateWorkshopCostingRates } from './piece-costing.service.js';
 import {
   confirmWorkshopCutPlanOffcuts,
   confirmWorkshopCutPlanReturns,
@@ -126,6 +132,46 @@ router.post('/job-templates/:code/deactivate', requireWorkshopMutationAccess, (r
   catch (error) { next(error); }
 });
 
+router.get('/costing-rates', (req, res, next) => {
+  try { res.json(roleAware(getWorkshopCostingRates(), req)); }
+  catch (error) { next(error); }
+});
+
+router.put('/costing-rates', requireWorkshopOrFinanceAccess, (req, res, next) => {
+  try { res.json(roleAware(updateWorkshopCostingRates(req.body, requestActorId(req)), req)); }
+  catch (error) { next(error); }
+});
+
+router.get('/recipes', (req, res, next) => {
+  try { res.json({ recipes: listWorkshopRecipes() }); }
+  catch (error) { next(error); }
+});
+
+router.get('/recipes/manage', requireWorkshopMutationAccess, (req, res, next) => {
+  try { res.json({ recipes: listWorkshopRecipes({ includeInactive: true }) }); }
+  catch (error) { next(error); }
+});
+
+router.post('/recipes', requireWorkshopMutationAccess, (req, res, next) => {
+  try { res.status(201).json(createWorkshopRecipe(req.body, requestActorId(req))); }
+  catch (error) { next(error); }
+});
+
+router.post('/recipes/:code/versions', requireWorkshopMutationAccess, (req, res, next) => {
+  try { res.status(201).json(createWorkshopRecipeVersion(req.params.code, req.body, requestActorId(req))); }
+  catch (error) { next(error); }
+});
+
+router.post('/recipes/:code/duplicate', requireWorkshopMutationAccess, (req, res, next) => {
+  try { res.status(201).json(duplicateWorkshopRecipe(req.params.code, req.body, requestActorId(req))); }
+  catch (error) { next(error); }
+});
+
+router.post('/recipes/:code/deactivate', requireWorkshopMutationAccess, (req, res, next) => {
+  try { res.json(deactivateWorkshopRecipe(req.params.code, requestActorId(req))); }
+  catch (error) { next(error); }
+});
+
 // --- Quotations & Product Cost Calculator ---
 router.get('/quotations', (req, res, next) => {
   try {
@@ -145,6 +191,7 @@ router.post('/quotations/estimate-preview', (req, res, next) => {
         pricingMode: req.body.pricingMode,
         manualNetSalePriceCents: req.body.manualNetSalePriceCents,
         cutPlan: req.body.cutPlan,
+        calculator: req.body.calculator,
         salesTaxRateBps: req.body.salesTaxRateBps,
         clientId: req.body.clientId,
       },

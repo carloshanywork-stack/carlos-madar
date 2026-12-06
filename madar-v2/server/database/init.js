@@ -3561,6 +3561,7 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateWorkshopMaterialIssueOperations(database);
     migrateWorkshopOffcutEngineering(database);
     migrateWorkshopJobTemplates(database);
+    migrateWorkshopCostingCalculator(database);
     migratePayrollAdvanceSettlement(database);
     migrateRepCustodyOperations(database);
     migrateMaintenanceCardArchiving(database);
@@ -4081,6 +4082,49 @@ export function migrateWorkshopJobTemplates(database) {
         ON workshop_job_templates(active, label COLLATE NOCASE, template_code, version_number DESC);
     `);
     database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(workshopJobTemplatesMigration);
+  })();
+}
+
+export const workshopCostingCalculatorMigration = '20261206-workshop-costing-calculator-v1';
+
+export function migrateWorkshopCostingCalculator(database) {
+  database.transaction(() => {
+    if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+      .get(workshopCostingCalculatorMigration)) return;
+
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS workshop_costing_rates (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        labor_cents_per_hour INTEGER NOT NULL DEFAULT 10000 CHECK (labor_cents_per_hour >= 0),
+        machine_cents_per_hour INTEGER NOT NULL DEFAULT 20000 CHECK (machine_cents_per_hour >= 0),
+        power_cents_per_kwh INTEGER NOT NULL DEFAULT 0 CHECK (power_cents_per_kwh >= 0),
+        power_included_in_machine_rate INTEGER NOT NULL DEFAULT 1 CHECK (power_included_in_machine_rate IN (0, 1)),
+        monthly_overhead_cents INTEGER NOT NULL DEFAULT 0 CHECK (monthly_overhead_cents >= 0),
+        monthly_capacity_hours REAL NOT NULL DEFAULT 160 CHECK (monthly_capacity_hours >= 0),
+        default_transport_cents INTEGER CHECK (default_transport_cents IS NULL OR default_transport_cents >= 0),
+        default_tax_rate_bps INTEGER NOT NULL DEFAULT 0 CHECK (default_tax_rate_bps BETWEEN 0 AND 10000),
+        updated_by INTEGER REFERENCES users(id),
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT OR IGNORE INTO workshop_costing_rates (id) VALUES (1);
+    `);
+
+    const templateCols = database.prepare('PRAGMA table_info(workshop_job_templates)').all().map((c) => c.name);
+    if (!templateCols.includes('template_kind')) {
+      database.exec("ALTER TABLE workshop_job_templates ADD COLUMN template_kind TEXT NOT NULL DEFAULT 'cut_template'");
+    }
+
+    const quoteCols = database.prepare('PRAGMA table_info(product_quotations)').all().map((c) => c.name);
+    if (quoteCols.length > 0) {
+      if (!quoteCols.includes('recipe_code')) {
+        database.exec('ALTER TABLE product_quotations ADD COLUMN recipe_code TEXT');
+      }
+      if (!quoteCols.includes('recipe_version')) {
+        database.exec('ALTER TABLE product_quotations ADD COLUMN recipe_version INTEGER');
+      }
+    }
+
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(workshopCostingCalculatorMigration);
   })();
 }
 
