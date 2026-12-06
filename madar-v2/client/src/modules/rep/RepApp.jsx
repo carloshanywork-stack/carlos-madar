@@ -1382,10 +1382,14 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
           } catch (reportErr) {
             if (reportErr?.status && reportErr.status >= 400 && reportErr.status < 500) {
               await deletePendingSupportReport(item.reportUuid);
+            } else {
+              console.warn('Deferred queued support report sync:', reportErr?.message || reportErr);
             }
           }
         }
-      } catch {}
+      } catch (supportQueueErr) {
+        setStorageError((current) => current || `تعذر قراءة بلاغات الدعم المعلقة للمزامنة: ${supportQueueErr?.message || ''}`);
+      }
     } catch (error) {
       setStorageError(error.message || 'تعذر قراءة قائمة المزامنة المحلية.');
     } finally {

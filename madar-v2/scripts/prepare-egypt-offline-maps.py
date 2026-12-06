@@ -89,80 +89,219 @@ def color_width(kind,z):
  if kind in ('residential','unclassified','service','living_street'):return ('#ffffff',1) if z>=12 else (None,0)
  return ('#d5d0c5',1) if z>=14 else (None,0)
 
-def render_pack(db,out,item,source_hash,boundary_hash):
- ident,name,bounds,minz,maxz=item;target=out/(ident+'.mbtiles');manifest=out/(ident+'.manifest.json')
- if target.exists() and manifest.exists():
-  saved=json.loads(manifest.read_text())
-  if saved.get('bounds')!=list(bounds) or saved.get('minZoom')!=minz or saved.get('maxZoom')!=maxz or saved.get('metadata',{}).get('sourceSha256')!=source_hash or saved.get('metadata',{}).get('boundarySourceSha256')!=boundary_hash or saved.get('sha256')!=sha(target):raise ValueError('Existing pack identity differs; use a new output directory: '+ident)
-  print('Already complete: '+ident,flush=True);return saved
- total=sum(len(tile_ranges(bounds,z)[0])*len(tile_ranges(bounds,z)[1]) for z in range(minz,maxz+1))
- if total>MAX_TILES:raise ValueError(ident+' exceeds tile count before rendering: '+str(total))
- partial=out/(ident+'.mbtiles.partial')
- if partial.exists():partial.unlink()
- tiles=sqlite3.connect(partial);tiles.executescript('pragma journal_mode=OFF;pragma synchronous=OFF;create table metadata(name text primary key,value text);create table tiles(zoom_level integer,tile_column integer,tile_row integer,tile_data blob,primary key(zoom_level,tile_column,tile_row));')
- metadata={'name':name,'format':'png','minzoom':str(minz),'maxzoom':str(maxz),'bounds':','.join(map(str,bounds)),'attribution':ATTRIBUTION,'license':LICENSE,'source':SOURCE,'sourceSha256':source_hash,'boundarySource':BOUNDARY_SOURCE,'boundarySourceSha256':boundary_hash,'boundaryLicense':LICENSE,'version':source_hash,'description':'Locally rendered OSM roads/waterways, geoBoundaries governorate outlines, and place labels. Offline raster only: no routing, traffic, or satellite imagery. Zoom limits and rectangular coverage bounds are explicit.'}
- tiles.executemany('insert into metadata values(?,?)',metadata.items())
- fontpath='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
- font=ImageFont.truetype(fontpath,11) if pathlib.Path(fontpath).exists() else ImageFont.load_default()
- size=0;count=0;started=time.time();blank={}
- for z in range(minz,maxz+1):
-  xr,yr=tile_ranges(bounds,z);world=256*(2**z)
-  for x in xr:
-   for y in yr:
-    margin=4/world;minx=x/(2**z)-margin;maxx=(x+1)/(2**z)+margin;miny=y/(2**z)-margin;maxy=(y+1)/(2**z)+margin
-    image=Image.new('RGB',(256,256),'#ecebe2');draw=ImageDraw.Draw(image)
-    rows=db.execute('select w.kind,w.points from bounds b join ways w on w.id=b.id where b.minx<=? and b.maxx>=? and b.miny<=? and b.maxy>=?',(maxx,minx,maxy,miny))
-    for kind,data in rows:
-     color,width=color_width(kind,z)
-     if not color:continue
-     points=array.array('f');points.frombytes(data)
-     coords=[(points[i]*world-x*256,points[i+1]*world-y*256) for i in range(0,len(points),2)]
-     # Pillow clips lines at tile boundaries; full segments retain continuity.
-     draw.line(coords,fill=color,width=width)
-    allowed=('city',) if z<8 else ('city','town') if z<11 else ('city','town','village')
-    occupied=set()
-    labels=db.execute("select x,y,kind,name from places where x between ? and ? and y between ? and ? order by case kind when 'city' then 0 when 'town' then 1 else 2 end",(x/(2**z),(x+1)/(2**z),y/(2**z),(y+1)/(2**z)))
-    for px,py,kind,label in labels:
-     if kind not in allowed:continue
-     tx=px*world-x*256;ty=py*world-y*256
-     cell=(int(tx)//80,int(ty)//24)
-     if cell in occupied:continue
-     occupied.add(cell)
-     draw.ellipse((tx-2,ty-2,tx+2,ty+2),fill='#6a7869')
-     try:draw.text((tx+4,ty-7),label[:50],font=font,fill='#344c45',stroke_width=1,stroke_fill='#f7f5ed')
-     except UnicodeError:pass
-    buffer=io.BytesIO();image.save(buffer,format='PNG',optimize=False,compress_level=5);data=buffer.getvalue();size+=len(data);count+=1
-    if size>MAX_BYTES:raise ValueError(ident+' exceeds 120MiB; partial kept, not published')
-    tiles.execute('insert into tiles values(?,?,?,?)',(z,x,(2**z)-1-y,data))
-   tiles.commit()
-  print(json.dumps({'phase':'render','pack':ident,'zoom':z,'tiles':count,'tileBytes':size,'seconds':round(time.time()-started)}),flush=True)
- assert count==total
- tiles.commit();check=tiles.execute('pragma integrity_check').fetchone()[0];assert check=='ok';tiles.close();os.replace(partial,target)
- record={'id':ident,'name':name,'path':str(target),'bounds':bounds,'minZoom':minz,'maxZoom':maxz,'tileCount':count,'tileBytes':size,'fileBytes':target.stat().st_size,'sha256':sha(target),'metadata':metadata,'integrityCheck':check,'createdAt':datetime.datetime.now(datetime.timezone.utc).isoformat()}
- manifest.write_text(json.dumps(record,ensure_ascii=False,indent=2)+'\n');return record
+def _validate_existing_pack(target, manifest, bounds, minz, maxz, source_hash, boundary_hash, ident):
+    if not (target.exists() and manifest.exists()):
+        return None
+    saved = json.loads(manifest.read_text())
+    meta = saved.get('metadata', {})
+    mismatch = (
+        saved.get('bounds') != list(bounds)
+        or saved.get('minZoom') != minz
+        or saved.get('maxZoom') != maxz
+        or meta.get('sourceSha256') != source_hash
+        or meta.get('boundarySourceSha256') != boundary_hash
+        or saved.get('sha256') != sha(target)
+    )
+    if mismatch:
+        raise ValueError('Existing pack identity differs; use a new output directory: ' + ident)
+    print('Already complete: ' + ident, flush=True)
+    return saved
+
+
+def _build_pack_metadata(name, minz, maxz, bounds, source_hash, boundary_hash):
+    return {
+        'name': name,
+        'format': 'png',
+        'minzoom': str(minz),
+        'maxzoom': str(maxz),
+        'bounds': ','.join(map(str, bounds)),
+        'attribution': ATTRIBUTION,
+        'license': LICENSE,
+        'source': SOURCE,
+        'sourceSha256': source_hash,
+        'boundarySource': BOUNDARY_SOURCE,
+        'boundarySourceSha256': boundary_hash,
+        'boundaryLicense': LICENSE,
+        'version': source_hash,
+        'description': (
+            'Locally rendered OSM roads/waterways, geoBoundaries governorate outlines, and place labels. '
+            'Offline raster only: no routing, traffic, or satellite imagery. Zoom limits and rectangular coverage bounds are explicit.'
+        ),
+    }
+
+
+def _draw_tile_ways(db, draw, x, y, z, world):
+    scale = 2 ** z
+    margin = 4 / world
+    minx, maxx = x / scale - margin, (x + 1) / scale + margin
+    miny, maxy = y / scale - margin, (y + 1) / scale + margin
+    rows = db.execute(
+        'select w.kind,w.points from bounds b join ways w on w.id=b.id '
+        'where b.minx<=? and b.maxx>=? and b.miny<=? and b.maxy>=?',
+        (maxx, minx, maxy, miny),
+    )
+    for kind, data in rows:
+        color, width = color_width(kind, z)
+        if not color:
+            continue
+        points = array.array('f')
+        points.frombytes(data)
+        coords = [(points[i] * world - x * 256, points[i + 1] * world - y * 256) for i in range(0, len(points), 2)]
+        # Pillow clips lines at tile boundaries; full segments retain continuity.
+        draw.line(coords, fill=color, width=width)
+
+
+def _draw_tile_labels(db, draw, x, y, z, world, font):
+    scale = 2 ** z
+    allowed = ('city',) if z < 8 else ('city', 'town') if z < 11 else ('city', 'town', 'village')
+    occupied = set()
+    labels = db.execute(
+        'select x,y,kind,name from places where x between ? and ? and y between ? and ? '
+        "order by case kind when 'city' then 0 when 'town' then 1 else 2 end",
+        (x / scale, (x + 1) / scale, y / scale, (y + 1) / scale),
+    )
+    for px, py, kind, label in labels:
+        if kind not in allowed:
+            continue
+        tx, ty = px * world - x * 256, py * world - y * 256
+        cell = (int(tx) // 80, int(ty) // 24)
+        if cell in occupied:
+            continue
+        occupied.add(cell)
+        draw.ellipse((tx - 2, ty - 2, tx + 2, ty + 2), fill='#6a7869')
+        try:
+            draw.text((tx + 4, ty - 7), label[:50], font=font, fill='#344c45', stroke_width=1, stroke_fill='#f7f5ed')
+        except UnicodeError:
+            pass
+
+
+def _render_single_tile(db, x, y, z, world, font):
+    image = Image.new('RGB', (256, 256), '#ecebe2')
+    draw = ImageDraw.Draw(image)
+    _draw_tile_ways(db, draw, x, y, z, world)
+    _draw_tile_labels(db, draw, x, y, z, world, font)
+    buffer = io.BytesIO()
+    image.save(buffer, format='PNG', optimize=False, compress_level=5)
+    return buffer.getvalue()
+
+
+def render_pack(db, out, item, source_hash, boundary_hash):
+    ident, name, bounds, minz, maxz = item
+    target = out / (ident + '.mbtiles')
+    manifest = out / (ident + '.manifest.json')
+    existing = _validate_existing_pack(target, manifest, bounds, minz, maxz, source_hash, boundary_hash, ident)
+    if existing is not None:
+        return existing
+
+    total = sum(len(tile_ranges(bounds, z)[0]) * len(tile_ranges(bounds, z)[1]) for z in range(minz, maxz + 1))
+    if total > MAX_TILES:
+        raise ValueError(ident + ' exceeds tile count before rendering: ' + str(total))
+
+    partial = out / (ident + '.mbtiles.partial')
+    if partial.exists():
+        partial.unlink()
+    tiles = sqlite3.connect(partial)
+    tiles.executescript(
+        'pragma journal_mode=OFF;pragma synchronous=OFF;'
+        'create table metadata(name text primary key,value text);'
+        'create table tiles(zoom_level integer,tile_column integer,tile_row integer,tile_data blob,'
+        'primary key(zoom_level,tile_column,tile_row));'
+    )
+    metadata = _build_pack_metadata(name, minz, maxz, bounds, source_hash, boundary_hash)
+    tiles.executemany('insert into metadata values(?,?)', metadata.items())
+    fontpath = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
+    font = ImageFont.truetype(fontpath, 11) if pathlib.Path(fontpath).exists() else ImageFont.load_default()
+
+    size = 0
+    count = 0
+    started = time.time()
+    for z in range(minz, maxz + 1):
+        xr, yr = tile_ranges(bounds, z)
+        world = 256 * (2 ** z)
+        for x in xr:
+            for y in yr:
+                data = _render_single_tile(db, x, y, z, world, font)
+                size += len(data)
+                count += 1
+                if size > MAX_BYTES:
+                    raise ValueError(ident + ' exceeds 120MiB; partial kept, not published')
+                tiles.execute('insert into tiles values(?,?,?,?)', (z, x, (2 ** z) - 1 - y, data))
+            tiles.commit()
+        print(json.dumps({'phase': 'render', 'pack': ident, 'zoom': z, 'tiles': count, 'tileBytes': size, 'seconds': round(time.time() - started)}), flush=True)
+
+    assert count == total
+    tiles.commit()
+    check = tiles.execute('pragma integrity_check').fetchone()[0]
+    assert check == 'ok'
+    tiles.close()
+    os.replace(partial, target)
+    record = {
+        'id': ident,
+        'name': name,
+        'path': str(target),
+        'bounds': bounds,
+        'minZoom': minz,
+        'maxZoom': maxz,
+        'tileCount': count,
+        'tileBytes': size,
+        'fileBytes': target.stat().st_size,
+        'sha256': sha(target),
+        'metadata': metadata,
+        'integrityCheck': check,
+        'createdAt': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+    manifest.write_text(json.dumps(record, ensure_ascii=False, indent=2) + '\n')
+    return record
+
+
+def _iter_boundary_rings(geo):
+    for feature in geo.get('features', []):
+        geom = feature.get('geometry', {})
+        geom_type = geom.get('type')
+        if geom_type not in ('Polygon', 'MultiPolygon'):
+            continue
+        polygons = [geom.get('coordinates', [])] if geom_type == 'Polygon' else geom.get('coordinates', [])
+        for polygon in polygons:
+            for ring in polygon:
+                yield ring
+
+
+def _project_boundary_ring(ring):
+    points = []
+    for point in ring:
+        lon, lat = point[:2]
+        if not (math.isfinite(lon) and math.isfinite(lat) and -180 <= lon <= 180 and -90 <= lat <= 90):
+            raise ValueError('Invalid boundary coordinate')
+        points.extend(project(lon, lat))
+    return points
+
 
 def add_boundaries(geometry, boundary_path):
- if not boundary_path.is_file():return None
- db=sqlite3.connect(geometry)
- existing=db.execute("select value from metadata where name='boundarySha256'").fetchone()
- if existing:db.close();return existing[0]
- geo=json.loads(boundary_path.read_text());ident=-1
- for feature in geo.get('features',[]):
-  g=feature.get('geometry',{});polygons=g.get('coordinates',[])
-  if g.get('type')=='Polygon':polygons=[polygons]
-  if g.get('type') not in ('Polygon','MultiPolygon'):continue
-  for polygon in polygons:
-   for ring in polygon:
-    points=[]
-    for point in ring:
-     lon,lat=point[:2]
-     if not(math.isfinite(lon) and math.isfinite(lat) and -180<=lon<=180 and -90<=lat<=90):raise ValueError('Invalid boundary coordinate')
-     points.extend(project(lon,lat))
-    if len(points)<4:continue
-    xs=points[::2];ys=points[1::2]
-    db.execute('insert into ways values(?,?,?,?)',(ident,'boundary','',array.array('f',points).tobytes()))
-    db.execute('insert into bounds values(?,?,?,?,?)',(ident,min(xs),max(xs),min(ys),max(ys)));ident-=1
- boundary_hash=sha(boundary_path);db.execute("insert into metadata values('boundarySha256',?)",(boundary_hash,));db.commit();db.close();return boundary_hash
+    if not boundary_path.is_file():
+        return None
+    db = sqlite3.connect(geometry)
+    existing = db.execute("select value from metadata where name='boundarySha256'").fetchone()
+    if existing:
+        db.close()
+        return existing[0]
+
+    geo = json.loads(boundary_path.read_text())
+    ident = -1
+    for ring in _iter_boundary_rings(geo):
+        points = _project_boundary_ring(ring)
+        if len(points) < 4:
+            continue
+        xs = points[::2]
+        ys = points[1::2]
+        db.execute('insert into ways values(?,?,?,?)', (ident, 'boundary', '', array.array('f', points).tobytes()))
+        db.execute('insert into bounds values(?,?,?,?,?)', (ident, min(xs), max(xs), min(ys), max(ys)))
+        ident -= 1
+
+    boundary_hash = sha(boundary_path)
+    db.execute("insert into metadata values('boundarySha256',?)", (boundary_hash,))
+    db.commit()
+    db.close()
+    return boundary_hash
 
 def source_bounds(out):
  verification=out/'source-verification.json'

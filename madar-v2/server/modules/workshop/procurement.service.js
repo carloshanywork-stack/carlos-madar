@@ -480,7 +480,12 @@ export function getWorkshopOrderTrace(orderId, database = db) {
       SELECT * FROM quotation_snapshots WHERE quotation_id = ? ORDER BY version_number DESC LIMIT 1
     `).get(order.quotation_id);
     if (snapshot?.snapshot_payload_json) {
-      try { snapshot.payload = JSON.parse(snapshot.snapshot_payload_json); } catch {}
+      try {
+        snapshot.payload = JSON.parse(snapshot.snapshot_payload_json);
+      } catch (parseError) {
+        snapshot.payload = null;
+        console.error(`Corrupt quotation snapshot JSON for quotation ${order.quotation_id}:`, parseError.message);
+      }
     }
   }
 

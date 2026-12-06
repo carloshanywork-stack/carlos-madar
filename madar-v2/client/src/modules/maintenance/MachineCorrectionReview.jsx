@@ -174,7 +174,9 @@ export default function MachineCorrectionReview({ onToast }) {
                 <Input label="الكود المعتمد (يمكن تعديله قبل الاعتماد)" dir="ltr" maxLength={64} value={choice.approvedCode ?? correction.reported_code}
                   onBlur={(event) => {
                     if (event.target.value.trim().toLocaleLowerCase('en') !== correction.reported_code.toLocaleLowerCase('en')) {
-                      void checkCodeCandidates(correction, event.target.value).catch(() => {});
+                      void checkCodeCandidates(correction, event.target.value).catch((caught) => {
+                        setActionError(errorMessage(caught));
+                      });
                     }
                   }}
                   onChange={(event) => setChoices((current) => ({

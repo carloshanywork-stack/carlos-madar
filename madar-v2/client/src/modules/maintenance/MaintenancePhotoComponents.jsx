@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api.js';
+import { errorMessage } from '../../lib/format.js';
 import Icon from '../../components/ui/Icon.jsx';
 import QuantityModal from '../../components/ui/QuantityModal.jsx';
 import OperationalImageViewer, { buildOperationalFilename } from '../../components/ui/OperationalImageViewer.jsx';
@@ -238,7 +239,12 @@ export function PhotoLightboxModal({
     setTagTargetsLoading(true);
     api.get(`/api/maintenance/orders/${orderId}/photos/tag-targets`)
       .then((result) => { if (active) setTagTargets(result.orders ?? []); })
-      .catch(() => { if (active) setTagTargets([]); })
+      .catch((caught) => {
+        if (active) {
+          setTagTargets([]);
+          onShowToast?.(errorMessage(caught), 'error');
+        }
+      })
       .finally(() => { if (active) setTagTargetsLoading(false); });
     return () => { active = false; };
   }, [canTagPhotos, orderId, Boolean(lightboxState)]);
