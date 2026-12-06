@@ -6,6 +6,7 @@ import { extname } from 'node:path';
 import { allowOnlyKeys, asyncHandler, HttpError, requireObject, requireText } from '../http.js';
 import { diskUpload, memoryUpload } from '../upload.js';
 import { requestActorId } from '../actor.js';
+import { requireFinanceOrAdmin, requireWarehouseMutationAccess } from '../auth/authorization.js';
 import { publishOperationsEvent } from '../operations-events.js';
 import { getMaintenanceThumbnail, getMaintenancePhotoVariant, computePhotoETag } from './thumbnails.js';
 import { applyPhotoRotation } from './photo-images.js';
@@ -113,10 +114,14 @@ function receiveTripFolderUpload(req, res, next) {
   }
 }
 
-function requireRole(role) {
+function requireRole(...roles) {
   return (req, res, next) => {
-    if (req.user?.role !== role) {
-      res.status(403).json({ error: 'Administrator access is required.' });
+    if (!roles.includes(req.user?.role)) {
+      res.status(403).json({
+        error: roles.length === 1 && roles[0] === 'admin'
+          ? 'Administrator access is required.'
+          : 'You do not have permission to perform this maintenance action.',
+      });
       return;
     }
     next();
@@ -684,14 +689,14 @@ router.get('/orders/:id/export.docx', asyncHandler(async (req, res) => {
   await exportMaintenanceReport(req, res, 'docx');
 }));
 
-router.post('/orders/:id/consumables/issue', (req, res, next) => {
+router.post('/orders/:id/consumables/issue', requireWarehouseMutationAccess, (req, res, next) => {
   try { res.status(201).json(issueMaintenanceConsumable(req.params.id, req.body, requestActorId(req))); } catch (e) { next(e); }
 });
-router.post('/orders/:id/consumables/return', (req, res, next) => {
+router.post('/orders/:id/consumables/return', requireWarehouseMutationAccess, (req, res, next) => {
   try { res.status(201).json(returnMaintenanceConsumable(req.params.id, req.body, requestActorId(req))); } catch (e) { next(e); }
 });
 
-router.post('/orders/:id/custody-advance', (req, res, next) => {
+router.post('/orders/:id/custody-advance', requireFinanceOrAdmin, (req, res, next) => {
   try {
     res.status(201).json(disburseMaintenanceCustody(req.params.id, req.body, requestActorId(req)));
   } catch (error) {
@@ -738,7 +743,7 @@ router.post('/photos/rotate', requireAdminOrOperations, asyncHandler(async (req,
   ));
 }));
 
-router.post('/orders/:id/cards/:cardId/photos/:phase', photoUpload, asyncHandler(async (req, res) => {
+router.post('/orders/:id/cards/:cardId/photos/:phase', requireAdminOrOperations, photoUpload, asyncHandler(async (req, res) => {
   res.status(201).json(await uploadMaintenancePhoto(
     req.params.id,
     req.params.cardId,
@@ -748,7 +753,7 @@ router.post('/orders/:id/cards/:cardId/photos/:phase', photoUpload, asyncHandler
   ));
 }));
 
-router.delete('/orders/:id/cards/:cardId/photos/:phase/:filename', asyncHandler(async (req, res) => {
+router.delete('/orders/:id/cards/:cardId/photos/:phase/:filename', requireAdminOrOperations, asyncHandler(async (req, res) => {
   res.json(await deleteCardPhoto(
     req.params.id,
     req.params.cardId,
@@ -852,7 +857,7 @@ router.patch('/orders/:id/cards/:cardId', asyncHandler(async (req, res) => {
   ));
 }));
 
-router.patch('/orders/:id/status', (req, res, next) => {
+router.patch('/orders/:id/status', requireAdminOrOperations, (req, res, next) => {
   try {
     res.json(transitionMaintenanceToReview(req.params.id, requestActorId(req)));
   } catch (error) {

@@ -156,3 +156,101 @@ test('HTTP responses include security headers and install.ps1 rejects invalid Ho
   });
   assert.equal(badInstallStatus, 400);
 });
+
+test('RBAC guards workshop quotations, costing rates, maintenance custody/consumables, and variadic requireRole', async () => {
+  createRoleUser('sec_supervisor', 'supervisor', 'Sec-Pass-1234!');
+  const supervisorCookie = await loginAs('sec_supervisor', 'Sec-Pass-1234!');
+
+  const clientRes = await fetch(`${baseUrl}/api/clients`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({ name: 'RBAC Quote Client' }),
+  });
+  assert.equal(clientRes.status, 201);
+  const client = await clientRes.json();
+
+  // Purchasing cannot create quotations; sales cannot approve/reject quotations; operations cannot overwrite costing rates
+  const deniedQuoteCreate = await fetch(`${baseUrl}/api/workshop/quotations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: purchasingCookie },
+    body: JSON.stringify({ clientId: client.id, title: 'Blocked Quote', productType: 'custom_signage', specifications: { materialCostCents: 10000 } }),
+  });
+  assert.equal(deniedQuoteCreate.status, 403);
+
+  const allowedQuoteCreate = await fetch(`${baseUrl}/api/workshop/quotations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: salesCookie },
+    body: JSON.stringify({ clientId: client.id, title: 'Sales Quote', productType: 'custom_signage', specifications: { materialCostCents: 10000 } }),
+  });
+  assert.equal(allowedQuoteCreate.status, 201);
+  const quote = await allowedQuoteCreate.json();
+
+  const deniedApproveSales = await fetch(`${baseUrl}/api/workshop/quotations/${quote.id}/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: salesCookie },
+    body: JSON.stringify({}),
+  });
+  assert.equal(deniedApproveSales.status, 403);
+
+  const deniedApprovePurchasing = await fetch(`${baseUrl}/api/workshop/quotations/${quote.id}/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: purchasingCookie },
+    body: JSON.stringify({}),
+  });
+  assert.equal(deniedApprovePurchasing.status, 403);
+
+  const deniedRejectSales = await fetch(`${baseUrl}/api/workshop/quotations/${quote.id}/reject`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: salesCookie },
+    body: JSON.stringify({ reason: 'test' }),
+  });
+  assert.equal(deniedRejectSales.status, 403);
+
+  const deniedOpsRatesUpdate = await fetch(`${baseUrl}/api/workshop/costing-rates`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Cookie: opsCookie },
+    body: JSON.stringify({ laborCentsPerHour: 123 }),
+  });
+  assert.equal(deniedOpsRatesUpdate.status, 403);
+
+  // Maintenance variadic requireRole allows operations & supervisor on latest-photos; custody & consumables enforce RBAC
+  const machineRow = db.prepare("SELECT id FROM machines WHERE code = 'SEC-M-1'").get();
+  assert.ok(machineRow);
+  const supPhotos = await fetch(`${baseUrl}/api/maintenance/machines/${machineRow.id}/latest-photos`, {
+    headers: { Cookie: supervisorCookie },
+  });
+  assert.equal(supPhotos.status, 200);
+  const opsPhotos = await fetch(`${baseUrl}/api/maintenance/machines/${machineRow.id}/latest-photos`, {
+    headers: { Cookie: opsCookie },
+  });
+  assert.equal(opsPhotos.status, 200);
+
+  let maintOrderRow = db.prepare('SELECT id FROM maintenance_orders ORDER BY id DESC LIMIT 1').get();
+  if (!maintOrderRow) {
+    const insertedOrder = db.prepare(`
+      INSERT INTO maintenance_orders (order_code, client_id, area, status)
+      VALUES ('MNT-SEC-1', ?, 'القاهرة', 'in_progress')
+    `).run(client.id);
+    maintOrderRow = { id: Number(insertedOrder.lastInsertRowid) };
+  }
+  const deniedCustodyOps = await fetch(`${baseUrl}/api/maintenance/orders/${maintOrderRow.id}/custody-advance`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: opsCookie },
+    body: JSON.stringify({ amountCents: 100 }),
+  });
+  assert.equal(deniedCustodyOps.status, 403);
+
+  const deniedConsumableSales = await fetch(`${baseUrl}/api/maintenance/orders/${maintOrderRow.id}/consumables/issue`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: salesCookie },
+    body: JSON.stringify({ materialId: 1, quantity: 1 }),
+  });
+  assert.equal(deniedConsumableSales.status, 403);
+
+  const deniedMaintStatusSales = await fetch(`${baseUrl}/api/maintenance/orders/${maintOrderRow.id}/status`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Cookie: salesCookie },
+    body: JSON.stringify({}),
+  });
+  assert.equal(deniedMaintStatusSales.status, 403);
+});

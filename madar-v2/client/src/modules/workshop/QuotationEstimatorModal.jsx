@@ -157,7 +157,7 @@ export default function QuotationEstimatorModal({
 
   const { data: recipesData, reload: reloadRecipes } = useApi('/api/workshop/recipes', { enabled: open });
   const { data: offcutsData } = useApi('/api/warehouse/offcuts?status=available', { enabled: open });
-  const { data: ratesData, reload: reloadRates } = useApi('/api/workshop/costing-rates', { enabled: open });
+  const { data: ratesData, reload: reloadRates } = useApi('/api/workshop/costing-rates', { enabled: open && canViewFinance });
 
   const recipes = recipesData?.recipes ?? [];
   const offcuts = Array.isArray(offcutsData) ? offcutsData : [];
@@ -680,7 +680,7 @@ export default function QuotationEstimatorModal({
             <div className="madar-calc-card-head">
               <h3>1. المنتج والكمية</h3>
               <div className="madar-inline-wrap">
-                {canMutate && isPieceCalc && (
+                {canViewFinance && isPieceCalc && (
                   <Button size="small" variant="ghost" onClick={() => setRatesOpen((v) => !v)}>
                     {ratesOpen ? 'إخفاء المعدلات' : 'إعدادات المعدلات والمصاريف'}
                   </Button>
@@ -696,7 +696,7 @@ export default function QuotationEstimatorModal({
               </div>
             </div>
 
-            {ratesOpen && rateForm && (
+            {ratesOpen && canViewFinance && rateForm && (
               <div className="madar-calc-rates-box">
                 <div className="madar-form-grid">
                   <Input label="ساعة العمالة (جنيه)" type="number" min="0" step="0.01" value={rateForm.laborEgpPerHour}

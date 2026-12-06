@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { db } from '../../database/connection.js';
 import { recordAudit } from '../audit.js';
 import { setOrderArchiveMonth } from '../archive-period.js';
-import { requireAdmin, requireFinanceOrAdmin, requireSupervisorOrAdmin, isFinanceOrAdmin } from '../auth/authorization.js';
+import { requireAdmin, requireFinanceOrAdmin, requireRoles, requireSupervisorOrAdmin, isFinanceOrAdmin } from '../auth/authorization.js';
 import { safeOriginalName, asyncHandler, HttpError } from '../http.js';
 import { resolveStorageFile } from '../storage.js';
 import { memoryUpload } from '../upload.js';
@@ -132,12 +132,29 @@ router.post('/job-templates/:code/deactivate', requireWorkshopMutationAccess, (r
   catch (error) { next(error); }
 });
 
+const requireQuotationCreationAccess = requireRoles(
+  ['admin', 'supervisor', 'operations', 'sales', 'finance', 'accountant'],
+  'صلاحيات التسعير أو المبيعات أو العمليات أو الإدارة المالية مطلوبة لإنشاء عروض الأسعار.',
+);
+const requireQuotationDecisionAccess = requireRoles(
+  ['admin', 'supervisor', 'operations', 'finance', 'accountant'],
+  'صلاحيات الإدارة أو المشرف أو العمليات أو المالية مطلوبة لاعتماد أو رفض عروض الأسعار.',
+);
+const requireWorkshopExecutionAccess = requireRoles(
+  ['admin', 'supervisor', 'operations', 'technician'],
+  'صلاحية الورشة أو العمليات أو المشرف أو مدير النظام مطلوبة لتسجيل مراحل التشغيل.',
+);
+const requireWorkshopAnalyticsAccess = requireRoles(
+  ['admin', 'supervisor', 'operations', 'finance', 'accountant'],
+  'صلاحية المتابعة أو الإدارة مطلوبة لعرض تقارير وتكاليف أوامر الورشة.',
+);
+
 router.get('/costing-rates', (req, res, next) => {
   try { res.json(roleAware(getWorkshopCostingRates(), req)); }
   catch (error) { next(error); }
 });
 
-router.put('/costing-rates', requireWorkshopOrFinanceAccess, (req, res, next) => {
+router.put('/costing-rates', requireFinanceOrAdmin, (req, res, next) => {
   try { res.json(roleAware(updateWorkshopCostingRates(req.body, requestActorId(req)), req)); }
   catch (error) { next(error); }
 });
@@ -211,7 +228,7 @@ router.post('/cut-plan/preview', (req, res, next) => {
   }
 });
 
-router.post('/quotations', (req, res, next) => {
+router.post('/quotations', requireQuotationCreationAccess, (req, res, next) => {
   try {
     res.status(201).json(roleAware(createQuotation(req.body, requestActorId(req)), req));
   } catch (error) {
@@ -227,7 +244,7 @@ router.get('/quotations/:id', (req, res, next) => {
   }
 });
 
-router.post('/quotations/:id/approve', (req, res, next) => {
+router.post('/quotations/:id/approve', requireQuotationDecisionAccess, (req, res, next) => {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const unknown = Object.keys(body).find((key) => !['cutPlan', 'overrideReason', 'cutPlanOverrideReason', 'taxRateBps'].includes(key));
@@ -243,7 +260,7 @@ router.post('/quotations/:id/approve', (req, res, next) => {
   }
 });
 
-router.post('/quotations/:id/reject', (req, res, next) => {
+router.post('/quotations/:id/reject', requireQuotationDecisionAccess, (req, res, next) => {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const unknown = Object.keys(body).find((key) => !['reason'].includes(key));
@@ -285,7 +302,7 @@ router.get('/technician/jobs', (req, res, next) => {
   }
 });
 
-router.post('/orders/:id/stage-log', (req, res, next) => {
+router.post('/orders/:id/stage-log', requireWorkshopExecutionAccess, (req, res, next) => {
   try {
     if (req.user && req.user.role === 'technician') {
       const emp = db.prepare('SELECT id FROM employees WHERE user_id = ? AND active = 1 AND deleted_at IS NULL').get(req.user.id);
@@ -305,7 +322,7 @@ router.post('/orders/:id/stage-log', (req, res, next) => {
   }
 });
 
-router.post('/orders/:id/qa-submit', (req, res, next) => {
+router.post('/orders/:id/qa-submit', requireWorkshopExecutionAccess, (req, res, next) => {
   try {
     if (!req.user) {
       res.status(401).json({ error: 'Authentication is required.' });
@@ -526,7 +543,7 @@ router.get('/designs/:fileId/download', asyncHandler(async (req, res, next) => {
   });
 }));
 
-router.get('/profitability', (req, res, next) => {
+router.get('/profitability', requireWorkshopAnalyticsAccess, (req, res, next) => {
   try {
     res.json(roleAware(getWorkshopProfitabilitySummary(), req));
   } catch (error) {
@@ -534,7 +551,7 @@ router.get('/profitability', (req, res, next) => {
   }
 });
 
-router.get('/orders/:id/costing', (req, res, next) => {
+router.get('/orders/:id/costing', requireWorkshopAnalyticsAccess, (req, res, next) => {
   try {
     res.json(roleAware(getWorkshopOrderCosting(req.params.id), req));
   } catch (error) {
@@ -542,7 +559,7 @@ router.get('/orders/:id/costing', (req, res, next) => {
   }
 });
 
-router.get('/orders/:id/trace', (req, res, next) => {
+router.get('/orders/:id/trace', requireWorkshopAnalyticsAccess, (req, res, next) => {
   try {
     res.json(roleAware(getWorkshopOrderTrace(req.params.id), req));
   } catch (error) {

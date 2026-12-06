@@ -682,6 +682,9 @@ export function cashPurchase(input, actorId = null, database = db) {
   const effectiveActorId = actorId || database.prepare('SELECT id FROM users ORDER BY id ASC LIMIT 1').get()?.id || 1;
 
   return database.transaction(() => {
+    // Re-check treasury balance inside the IMMEDIATE write transaction to prevent concurrent TOCTOU overdraft.
+    assertCashAvailable(totalCostCents, database);
+
     // Double check idempotency inside transaction
     if (opId) {
       const existing = database.prepare(`

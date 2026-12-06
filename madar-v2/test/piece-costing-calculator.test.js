@@ -331,6 +331,34 @@ test('transport 3 modes, incomplete cut row, empty manual sale price, fractional
   assert.equal(fractionalFinishing.finishingCostCents, 30000);
 });
 
+test('unavailable/consumed/reserved offcuts are blocked and markup quotations ignore null manualNetSalePriceCents', () => {
+  const validCut = { name: 'لوح', materialCode: 'ACR-G1', dimensionUnit: 'mm', width: 2000, height: 1000, quantityPerProduct: 1 };
+  const consumedOffcutId = Number(db.prepare(`
+    INSERT INTO secondary_warehouse_offcuts (material_id, name, dimensions, quantity, unit, unit_cost_cents, status, is_scrap, material_kind, width_mm, length_mm, valuation_status)
+    VALUES (?, 'باقي مستهلك', '2000×1000 مم', 1, 'لوح', 40000, 'consumed', 0, 'sheet', 2000, 1000, 'documented')
+  `).run(acrG1Id).lastInsertRowid);
+
+  const blocked = calculatePieceCostEstimate({
+    productCount: 1,
+    cutComponents: [validCut],
+    selectedOffcutIds: [consumedOffcutId],
+    transport: { mode: 'none' },
+  }, { database: db, pricingMode: 'markup', targetMargin: 0.25 });
+  assert.equal(blocked.ready, false);
+  assert.ok(blocked.blockers.some((b) => b.code === 'OFFCUT_UNAVAILABLE'));
+
+  const quote = createQuotation({
+    clientId,
+    title: 'عرض إضافة مع حقل يدوي فارغ',
+    productType: 'piece_calculator',
+    pricingMode: 'markup',
+    targetMargin: 0.25,
+    manualNetSalePriceCents: null,
+    calculator: { productCount: 1, cutComponents: [validCut], transport: { mode: 'none' } },
+  }, adminId, db);
+  assert.ok(quote.net_sale_price_cents > quote.estimated_cost_cents);
+});
+
 test.after(() => {
   db.close();
   rmSync(temporaryDirectory, { recursive: true, force: true });

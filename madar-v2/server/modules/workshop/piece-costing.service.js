@@ -453,24 +453,37 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
     }
   }
 
-  // Selected offcuts
+  // Selected offcuts — validate availability, valuation, customer ownership, and reservations against live DB
   const selectedOffcutIds = Array.isArray(merged.selectedOffcutIds) ? merged.selectedOffcutIds : [];
   const offcutSources = [];
   const offcutProfiles = [];
+  const clientId = options.clientId ? Number(options.clientId) : null;
   for (const rawId of selectedOffcutIds) {
     const offcutId = Number(rawId);
     if (!Number.isSafeInteger(offcutId) || offcutId <= 0) continue;
     const offcut = database.prepare(`
-      SELECT o.*, m.code AS material_code, m.color AS material_color
+      SELECT o.*, m.code AS material_code, m.color AS material_color,
+        COALESCE((SELECT SUM(r.reserved_quantity) FROM inventory_reservations r
+          WHERE r.offcut_id = o.id AND r.status = 'active'), 0) AS reserved_quantity
       FROM secondary_warehouse_offcuts o
       LEFT JOIN materials m ON m.id = o.material_id
       WHERE o.id = ?
     `).get(offcutId);
-    if (!offcut || !offcut.material_code) {
-      blockers.push({ code: 'OFFCUT_UNAVAILABLE', detail: String(offcutId) });
+    const ownerMatches = offcut?.is_customer_owned !== 1
+      || (clientId && Number(offcut.client_id ?? 0) === clientId);
+    const availableQty = offcut
+      ? Math.max(0, Number(offcut.quantity ?? 0) - Number(offcut.reserved_quantity ?? 0))
+      : 0;
+    if (!offcut || !offcut.material_code || offcut.status !== 'available' || offcut.is_scrap === 1
+      || offcut.material_kind === 'unknown' || offcut.valuation_status !== 'documented'
+      || !ownerMatches || availableQty <= 0) {
+      blockers.push({
+        code: offcut?.valuation_status === 'review_required' ? 'MISSING_SOURCE_PRICE' : 'OFFCUT_UNAVAILABLE',
+        detail: String(offcutId),
+        fieldId: 'calc-offcuts',
+      });
       continue;
     }
-    const availableQty = Math.max(0, Number(offcut.quantity ?? 0));
     if (offcut.material_kind === 'profile') {
       offcutProfiles.push({
         code: offcut.material_code,
@@ -479,6 +492,8 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
         lengthMm: Number(offcut.length_mm),
         availableQuantity: availableQty,
         unitValueCents: offcut.unit_cost_cents,
+        valuationStatus: offcut.valuation_status,
+        _liveStatus: 'available',
         profile: {
           sectionWidthMm: Number(offcut.section_width_mm),
           sectionHeightMm: Number(offcut.section_height_mm),
@@ -494,6 +509,7 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
         availableQuantity: availableQty,
         unitValueCents: offcut.unit_cost_cents,
         valuationStatus: offcut.valuation_status,
+        _liveStatus: 'available',
       });
     }
   }

@@ -204,6 +204,7 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
       targetMargin: margin,
       manualNetSalePriceCents: options.manualNetSalePriceCents,
       salesTaxRateBps: options.salesTaxRateBps,
+      clientId: options.clientId,
     });
     if (options.requireCostReady && !estimate.ready) {
       throw new HttpError(409, 'لا يمكن حفظ عرض السعر قبل استكمال معدلات التكلفة والأسعار المطلوبة.', {
@@ -847,6 +848,7 @@ export function createQuotation(input, actorId = null, database = db) {
 
   const estimate = calculateSignageJobEstimate(productType, specifications, targetMargin, {
     database,
+    clientId,
     cutPlan: cutPlanInputs,
     calculator: body.calculator,
     pricingMode,
@@ -854,7 +856,11 @@ export function createQuotation(input, actorId = null, database = db) {
     salesTaxRateBps: body.salesTaxRateBps,
     requireCostReady: true,
   });
-  const netSalePriceCents = body.manualNetSalePriceCents !== undefined
+  const hasManualPriceInput = pricingMode === 'manual'
+    && body.manualNetSalePriceCents !== undefined
+    && body.manualNetSalePriceCents !== null
+    && body.manualNetSalePriceCents !== '';
+  const netSalePriceCents = hasManualPriceInput
     ? nonNegativeInteger(body.manualNetSalePriceCents, 'manualNetSalePriceCents')
     : estimate.netSalePriceCents;
 
