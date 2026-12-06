@@ -34,6 +34,8 @@
   --madar-warning-pale: #f6f0df;
   --madar-success: #216e4b;
   --madar-success-pale: #e9f2ec;
+  --madar-info: #1d5d8c;
+  --madar-info-pale: #e8f1f8;
   --madar-focus-ring: rgba(23, 109, 88, 0.32);
   --madar-shadow: 0 8px 24px rgba(18, 30, 38, 0.07);
   --madar-page-gutter: clamp(20px, 2.4vw, 32px);
@@ -106,6 +108,8 @@
   --madar-warning-pale: #352f21;
   --madar-success: #80d0a7;
   --madar-success-pale: #21372b;
+  --madar-info: #78b7e6;
+  --madar-info-pale: #1b2d3c;
   --madar-focus-ring: rgba(105, 200, 168, 0.42);
   --madar-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
 }

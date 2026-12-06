@@ -25,6 +25,7 @@ const AccountingPage = lazy(() => import('./modules/accounting/AccountingPage.js
 const StaffHubPage = lazy(() => import('./modules/employees/StaffHubPage.jsx'));
 const ArchivePage = lazy(() => import('./modules/archive/ArchivePage.jsx'));
 const SettingsPage = lazy(() => import('./modules/settings/SettingsPage.jsx'));
+const NotFoundPage = lazy(() => import('./modules/system/NotFoundPage.jsx'));
 
 function savedTheme() {
   try {
@@ -88,7 +89,7 @@ function BusinessRoutes({ user }) {
         <Route path="/rep-support" element={canViewSupervisor ? <RepSupportAdminPage isAdmin={role === 'admin'} /> : <Navigate to="/" replace />} />
         <Route path="/archive" element={<ArchivePage isAdmin={role === 'admin'} />} />
         <Route path="/settings" element={<SettingsPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </Suspense>
   );

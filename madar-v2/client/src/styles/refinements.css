@@ -72,6 +72,7 @@
   background: var(--madar-selected);
   font-weight: 500;
   box-shadow: inset -2px 0 0 var(--madar-accent);
+  border-inline-start: 2px solid var(--madar-accent);
 }
 #madar-app .madar-nav-link.active .madar-icon { color: var(--madar-accent); }
 #madar-app .madar-nav-label { line-height: 1.5; }
@@ -81,7 +82,7 @@
 #madar-app .madar-release-version,
 #madar-app .madar-sidebar-footnote { color: var(--madar-muted); font-size: 12px; }
 #madar-app .madar-release-dot { width: 7px; height: 7px; margin-inline-end: 6px; background: var(--madar-success); }
-#madar-app .madar-workspace { margin-right: 256px; }
+#madar-app .madar-workspace { margin-inline-start: 256px; }
 #madar-app .madar-topbar {
   min-height: 64px;
   gap: 16px;
@@ -600,3 +601,27 @@
 }
 #madar-app[data-theme="dark"] .rep-inline-error { border-color: var(--madar-border); }
 #madar-app[data-theme="dark"] .rep-photo-preview img { border-color: var(--madar-border); background: var(--madar-surface-alt); }
+
+/* Impeccable Operate-Mode polish: tabular numbers, crisp touch targets, and narrow-screen clarity */
+#madar-app .madar-money,
+#madar-app .madar-kpi-value,
+#madar-app .madar-table td strong {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  #madar-app .madar-mobile-menu,
+  #madar-app .madar-theme-button,
+  #madar-app .madar-notification-trigger,
+  #madar-app .madar-modal-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  #madar-app .madar-nav-link,
+  #madar-app .madar-button:not(.madar-button-small) {
+    min-height: 44px;
+  }
+  #madar-app .madar-topbar-context {
+    display: none;
+  }
+}
