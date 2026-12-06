@@ -80,7 +80,7 @@ function completeCutPlanInputs(input, database = db, clientId = null) {
   if (!cutPlan?.comparison) return cutPlan;
   const materials = database.prepare(`SELECT id, code, stock, COALESCE(reserved_stock, 0) AS reserved_stock,
       COALESCE(weighted_average_cost_cents, unit_cost_cents) AS cost_cents,
-      width_mm, height_mm, thickness_mm, thickness_microns, family, type, color, finish, face_orientation
+      width_mm, height_mm, thickness_mm, thickness_microns, family, type, color, finish
     FROM materials WHERE active = 1 AND deleted_at IS NULL`).all();
   const byCode = new Map(materials.map((material) => [material.code, material]));
   const catalogSnapshot = { ...(cutPlan.catalogSnapshot ?? {}) };
@@ -99,7 +99,6 @@ function completeCutPlanInputs(input, database = db, clientId = null) {
       materialType: entry.materialType ?? live.type,
       color: entry.color ?? live.color,
       finish: entry.finish ?? live.finish,
-      faceOrientation: live.face_orientation ?? entry.faceOrientation ?? 'none',
       thicknessMicrons: entry.thicknessMicrons ?? live.thickness_microns
         ?? (live.thickness_mm == null ? undefined : Math.round(Number(live.thickness_mm) * 1000)),
     };
@@ -177,17 +176,7 @@ function completeCutPlanInputs(input, database = db, clientId = null) {
       };
     });
   }
-  const itemLines = Array.isArray(cutPlan.itemLines)
-    ? cutPlan.itemLines.map((line) => {
-      const partKey = line?.part ? 'part' : line?.material ? 'material' : null;
-      const part = partKey ? line[partKey] : line;
-      const materialCode = part?.code ?? part?.sku ?? line?.materialCode;
-      if (!materialCode || byCode.get(materialCode)?.face_orientation !== 'fixed') return line;
-      const fixedPart = { ...part, faceOrientation: 'fixed' };
-      return partKey ? { ...line, [partKey]: fixedPart } : fixedPart;
-    })
-    : cutPlan.itemLines;
-  return { ...cutPlan, catalogSnapshot, stockSnapshot, itemLines };
+  return { ...cutPlan, catalogSnapshot, stockSnapshot };
 }
 
 export function calculateSignageJobEstimate(productType, specs = {}, targetMargin = 0.25, options = {}) {

@@ -729,7 +729,7 @@ export default function ProcurementHub({ canMutate = false, canViewFinance = fal
                     <option value="">اختر الخامة</option>
                     {(materials ?? []).map((m) => (
                       <option key={m.id} value={m.id}>
-                        {m.name} ({m.code}) - وحدة: {m.unit || 'قطعة'}
+                        {m.catalog_name || m.name}{m.grade_label ? ` · ${m.grade_label}` : ''} ({m.code}) - وحدة: {m.unit || 'قطعة'}
                       </option>
                     ))}
                   </Select>
@@ -975,7 +975,7 @@ export default function ProcurementHub({ canMutate = false, canViewFinance = fal
               <option value="">اختر الخامة</option>
               {(materials ?? []).map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.name} ({m.code}) - الرصيد الحالي: {m.stock}
+                  {m.catalog_name || m.name}{m.grade_label ? ` · ${m.grade_label}` : ''} ({m.code}) - الرصيد الحالي: {m.stock} {m.unit}
                 </option>
               ))}
             </Select>
@@ -1067,7 +1067,7 @@ export default function ProcurementHub({ canMutate = false, canViewFinance = fal
                 <option value="">-- اختر المادة --</option>
                 {(materials ?? []).map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.code} - {m.name} ({m.stock} {m.unit} متاح)
+                    {m.code} - {m.catalog_name || m.name}{m.grade_label ? ` · ${m.grade_label}` : ''} ({m.stock} {m.unit} متاح)
                   </option>
                 ))}
               </Select>

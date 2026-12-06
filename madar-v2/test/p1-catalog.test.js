@@ -102,3 +102,92 @@ test('existing data is preserved: create does not rewrite other rows', () => {
   warehouse.createMaterial({ code: 'NEW-ROW', name: 'New', unit: 'piece', minStock: 0, unitCostCents: 1 }, null, db);
   assert.equal(warehouse.listMaterials(db).length, before + 1);
 });
+
+test('flexible material groups normalize cm dimensions and keep each grade as a zero-stock SKU', () => {
+  const created = warehouse.createMaterialCatalog({
+    name: 'أكريليك أبيض صيني', category: 'أكريليك', itemKind: 'panel', stockUnit: 'لوح',
+    hasGrades: true, tracksLength: true, tracksWidth: true, tracksThickness: true,
+    tracksColor: true, tracksFinish: true, dimensionUnit: 'cm',
+    referencePriceListKey: 'consumer', referencePriceEffectiveDate: '2026-04-30',
+    referencePriceUnit: 'لوح كامل',
+    variants: [
+      { code: 'ACR-WHITE-G1', gradeLabel: 'أولى', length: '200', width: '130', thickness: '0.3', color: 'أبيض صيني', finish: 'لامع', referencePriceCents: 123400 },
+      { code: 'ACR-WHITE-G2', gradeLabel: 'ثانية', length: '200', width: '130', thickness: '0.3', color: 'أبيض صيني', finish: 'لامع', referencePriceCents: 98700 },
+    ],
+  }, null, db);
+
+  assert.equal(created.variants.length, 2);
+  const [first, second] = created.variants;
+  assert.notEqual(first.id, second.id);
+  assert.equal(first.catalog_id, created.catalog.id);
+  assert.equal(first.stock, 0);
+  assert.equal(second.stock, 0);
+  assert.equal(first.height_mm, 2000);
+  assert.equal(first.width_mm, 1300);
+  assert.equal(first.thickness_microns, 3000);
+  assert.equal(first.thickness_mm, 3);
+  assert.equal(first.catalog_reference_prices.find((price) => price.grade_label === 'أولى').price_cents, 123400);
+  assert.equal(first.catalog_reference_prices.find((price) => price.grade_label === 'ثانية').price_cents, 98700);
+
+  db.prepare('UPDATE materials SET stock = 4 WHERE id = ?').run(first.id);
+  assert.equal(warehouse.listMaterials(db).find((material) => material.id === first.id).stock, 4);
+  assert.equal(warehouse.listMaterials(db).find((material) => material.id === second.id).stock, 0);
+});
+
+test('a later grade inherits group properties and starts at zero with its own code', () => {
+  const catalog = warehouse.createMaterialCatalog({
+    name: 'خشب تجريبي', category: 'خشب', itemKind: 'panel', stockUnit: 'لوح',
+    hasGrades: true, tracksLength: true, tracksWidth: true, tracksThickness: false,
+    tracksColor: true, tracksFinish: false, dimensionUnit: 'mm',
+    variants: [{ code: 'WOOD-G1', gradeLabel: 'أولى', length: 2440, width: 1220, color: 'بني' }],
+  }, null, db);
+  const grade = warehouse.addMaterialGrade(catalog.catalog.id, {
+    code: 'WOOD-G2', gradeLabel: 'ثانية', length: 2440, width: 1220, color: 'بني',
+  }, null, db);
+  assert.equal(grade.stock, 0);
+  assert.equal(grade.catalog_id, catalog.catalog.id);
+  assert.equal(grade.height_mm, 2440);
+  assert.equal(grade.width_mm, 1220);
+  assert.throws(() => warehouse.addMaterialGrade(catalog.catalog.id, {
+    code: 'WOOD-G2-DUP', gradeLabel: 'ثانية', length: 2440, width: 1220, color: 'بني',
+  }, null, db), /already exists/i);
+});
+
+test('consumable catalogs can omit panel fields and invalid precision is rejected', () => {
+  const created = warehouse.createMaterialCatalog({
+    name: 'مسامير تجريبية', category: 'مستهلكات', itemKind: 'consumable', stockUnit: 'علبة',
+    hasGrades: false, tracksLength: false, tracksWidth: false, tracksThickness: false,
+    tracksColor: false, tracksFinish: false, dimensionUnit: 'mm',
+    variants: [{ code: 'SCREW-BOX', minStock: 2 }],
+  }, null, db);
+  assert.equal(created.variants[0].stock, 0);
+  assert.equal(created.variants[0].dimensions, null);
+  assert.equal(created.variants[0].catalog_category, 'مستهلكات');
+
+  assert.throws(() => warehouse.createMaterialCatalog({
+    name: 'مقاس غير دقيق', category: 'أكريليك', itemKind: 'panel', stockUnit: 'لوح',
+    hasGrades: false, tracksLength: true, tracksWidth: true, tracksThickness: false,
+    tracksColor: false, tracksFinish: false, dimensionUnit: 'mm',
+    variants: [{ code: 'BAD-PRECISION', length: 1000.5, width: 500 }],
+  }, null, db), /supported precision/i);
+});
+
+test('category templates support non-dimensional consumables with category-specific options', () => {
+  const category = warehouse.createMaterialCategory({
+    name: 'Fasteners', itemKind: 'consumable', stockUnit: 'علبة', hasGrades: false,
+    tracksLength: false, tracksWidth: false, tracksThickness: false, tracksColor: false, tracksFinish: false,
+    dimensionUnit: 'mm',
+    customFields: [{ key: 'package_size', label: 'حجم العبوة', type: 'select', required: true, options: ['100 قطعة', '500 قطعة'] }],
+  }, null, db);
+  const created = warehouse.createMaterialCatalog({
+    categoryId: category.id,
+    name: 'مسامير صاج',
+    variants: [{ code: 'FASTENER-100', customAttributes: { package_size: '100 قطعة' } }],
+  }, null, db);
+  const [material] = created.variants;
+  assert.equal(material.item_kind, 'consumable');
+  assert.equal(material.unit, 'علبة');
+  assert.equal(material.stock, 0);
+  assert.equal(material.dimensions, null);
+  assert.deepEqual(material.custom_attributes, { package_size: '100 قطعة' });
+});

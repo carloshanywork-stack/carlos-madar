@@ -16,6 +16,9 @@ import Modal from '../../components/ui/Modal.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Tabs from '../../components/ui/Tabs.jsx';
 import Toast from '../../components/ui/Toast.jsx';
+import MaterialCatalogForm from './MaterialCatalogForm.jsx';
+import MaterialCategoryManager from './MaterialCategoryManager.jsx';
+import MaterialGradeForm from './MaterialGradeForm.jsx';
 
 const inventoryTabs = [
   { value: 'materials', label: 'المخزن الرئيسي' },
@@ -31,11 +34,13 @@ const referencePriceLists = {
 
 export default function WarehousePage({ canMutate = false, canViewFinancialDetails = false }) {
   const [tab, setTab] = useState('materials');
+  const { data: categories, loading: categoriesLoading, error: categoriesError, reload: reloadCategories } = useApi('/api/warehouse/material-categories');
   const { data: materials, loading: materialsLoading, error: materialsError, reload: reloadMaterials } = useApi('/api/warehouse/materials');
   const { data: offcuts, loading: offcutsLoading, error: offcutsError, reload: reloadOffcuts } = useApi('/api/warehouse/offcuts?status=available');
   const { data: movements, loading: movementsLoading, error: movementsError, reload: reloadMovements } = useApi('/api/warehouse/movements');
   const { data: productionOrders } = useApi('/api/workshop/orders?status=in_production');
   const [modal, setModal] = useState('');
+  const [gradeCatalog, setGradeCatalog] = useState(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [sourceWarehouse, setSourceWarehouse] = useState('main');
@@ -47,7 +52,8 @@ export default function WarehousePage({ canMutate = false, canViewFinancialDetai
   const { notice, showToast, clearToast } = useToast();
 
   const filteredMaterials = useMemo(() => (materials ?? []).filter((item) =>
-    `${item.code} ${item.name} ${item.specification ?? ''}`.toLowerCase().includes(search.toLowerCase())), [materials, search]);
+    `${item.code} ${item.catalog_name ?? item.name} ${item.catalog_category ?? ''} ${item.grade_label ?? ''} ${item.specification ?? ''} ${item.color ?? ''} ${JSON.stringify(item.custom_attributes ?? {})}`
+      .toLowerCase().includes(search.toLowerCase())), [materials, search]);
   const filteredOffcuts = useMemo(() => (offcuts ?? []).filter((item) =>
     `${item.name} ${item.material_code ?? ''} ${item.dimensions} ${item.origin_workshop_order_code ?? ''}`.toLowerCase().includes(search.toLowerCase())), [offcuts, search]);
 
@@ -55,56 +61,16 @@ export default function WarehousePage({ canMutate = false, canViewFinancialDetai
     await Promise.all([reloadMaterials(), reloadOffcuts(), reloadMovements()]);
   }, [reloadMaterials, reloadMovements, reloadOffcuts]);
 
-  async function createMaterial(event) {
-    event.preventDefault();
-    setSaving(true);
-    setFormError('');
-    const form = new FormData(event.currentTarget);
-    try {
-      const unitCostCents = egpToCents(form.get('unitCost'), { allowZero: true });
-      const widthMm = form.get('widthMm') ? Number(form.get('widthMm')) : null;
-      const heightMm = form.get('heightMm') ? Number(form.get('heightMm')) : null;
-      const thicknessMm = form.get('thicknessMm') ? Number(form.get('thicknessMm')) : null;
-      const referencePriceListKey = form.get('referencePriceListKey') || null;
-      const referencePrices = ['1', '2', '3'].map((grade) => {
-        const value = form.get(`referenceGrade${grade}`);
-        return value ? egpToCents(value, { allowZero: true }) : null;
-      });
-      if ((widthMm === null) !== (heightMm === null)) throw new Error('أدخل العرض والطول الموثقين معًا، أو اتركهما فارغين.');
-      if (referencePrices.some((price) => price !== null) && !referencePriceListKey) {
-        throw new Error('اختر قائمة الأسعار المرجعية قبل إدخال أسعار الدرجات.');
-      }
-      await api.post('/api/warehouse/materials', {
-        code: form.get('code'), name: form.get('name'), specification: form.get('specification') || undefined,
-        unit: form.get('unit'), minStock: Number(form.get('minStock') || 0), unitCostCents,
-        initialStock: Number(form.get('initialStock') || 0),
-        family: form.get('family') || undefined, sku: form.get('sku') || undefined,
-        type: form.get('type') || undefined, faceOrientation: form.get('faceOrientation') || 'none',
-        ...(referencePriceListKey ? {
-          referencePriceListKey,
-          referencePriceEffectiveDate: form.get('referencePriceEffectiveDate') || undefined,
-          referenceGrade1PriceCents: referencePrices[0],
-          referenceGrade2PriceCents: referencePrices[1],
-          referenceGrade3PriceCents: referencePrices[2],
-          referencePriceUnit: form.get('referencePriceUnit') || 'لوح كامل',
-        } : {}),
-        ...(widthMm && heightMm ? { dimensionUnit: 'mm', dimensions: { widthMm, heightMm, ...(thicknessMm ? { thicknessMm } : {}) } } : {}),
-      });
-      setModal('');
-      await refreshInventory();
-      showToast('تم إنشاء بطاقة المادة.');
-    } catch (caught) { setFormError(errorMessage(caught)); }
-    finally { setSaving(false); }
+  async function afterCatalogCreated() {
+    setModal('');
+    await refreshInventory();
+    showToast('تم إنشاء مجموعة المادة ودرجاتها.');
   }
 
-  async function updateMaterialOrientation(materialId, faceOrientation) {
-    setSaving(true);
-    try {
-      await api.patch(`/api/warehouse/materials/${materialId}/face-orientation`, { faceOrientation });
-      await reloadMaterials();
-      showToast('تم حفظ اتجاه الخامة في الكتالوج.');
-    } catch (caught) { showToast(errorMessage(caught), 'error'); }
-    finally { setSaving(false); }
+  async function afterGradeCreated() {
+    setGradeCatalog(null);
+    await refreshInventory();
+    showToast('تمت إضافة الدرجة برصيد صفر.');
   }
 
   async function createOffcut(event) {
@@ -211,7 +177,7 @@ export default function WarehousePage({ canMutate = false, canViewFinancialDetai
 
   return (
     <>
-      <PageHeader kicker="المواد · المخازن" title="المخزون والمواد" description="متابعة رصيد الألواح في المخزن الرئيسي والقصاصات القابلة لإعادة الاستخدام في المخزن الثانوي." actions={<>{canViewFinancialDetails && <Button variant="secondary" icon="download" onClick={() => { window.location.href = '/api/warehouse/export.xlsx'; }}>تصدير Excel</Button>}{canMutate && <><Button variant="secondary" icon="check" onClick={startCount}>جلسة جرد</Button>{tab === 'materials' ? <Button icon="plus" onClick={() => { setFormError(''); setModal('material'); }}>مادة جديدة</Button> : <Button icon="plus" onClick={() => { setFormError(''); setModal('offcut'); }}>تسجيل باقي</Button>}</>}</>} />
+      <PageHeader kicker="المواد · المخازن" title="المخزون والمواد" description="متابعة رصيد المواد والدرجات والقصاصات بين المخزن الرئيسي والثانوي." actions={<>{canViewFinancialDetails && <Button variant="secondary" icon="download" onClick={() => { window.location.href = '/api/warehouse/export.xlsx'; }}>تصدير Excel</Button>}{canMutate && <><Button variant="secondary" icon="check" onClick={startCount}>جلسة جرد</Button>{tab === 'materials' ? <><Button variant="secondary" onClick={() => setModal('categories')}>إدارة الفئات</Button><Button icon="plus" disabled={categoriesLoading || !categories?.length} onClick={() => { setFormError(''); setModal('material'); }}>مادة جديدة</Button></> : <Button icon="plus" onClick={() => { setFormError(''); setModal('offcut'); }}>تسجيل باقي</Button>}</>}</>} />
       <div className="madar-warehouse-toolbar madar-section">
         <Tabs items={inventoryTabs} value={tab} onChange={(value) => { setTab(value); setSearch(''); }} ariaLabel="أقسام المخزون" />
         <label className="madar-field madar-search"><Icon name="search" size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="بحث في سجل المخزون" aria-label="بحث المخزون" /></label>
@@ -221,9 +187,23 @@ export default function WarehousePage({ canMutate = false, canViewFinancialDetai
         </div>
       </div>
       {currentError && <div className="madar-section"><Alert tone="error">{currentError}</Alert></div>}
+      {categoriesError && tab === 'materials' && <div className="madar-section"><Alert tone="error">{categoriesError}</Alert></div>}
+      {canMutate && tab === 'materials' && !categoriesLoading && !categories?.length && <div className="madar-section"><Alert tone="info">ابدأ بإنشاء فئة خامة، ثم أضف الأصناف والدرجات التابعة لها.</Alert><Button onClick={() => setModal('categories')}>إنشاء أول فئة</Button></div>}
       <section className="madar-panel madar-section">
         {currentLoading ? <LoadingState label="جارٍ تحميل سجل المخزون" /> : tab === 'materials' ? (
-          filteredMaterials.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>كود المادة</th><th>المادة والمواصفة</th><th>المقاس الموثق</th><th>اتجاه الخامة</th><th>الرصيد</th><th>حد الطلب</th>{canViewFinancialDetails && <><th>أسعار مرجعية حسب الدرجة</th><th>تكلفة الوحدة الفعلية</th></>}<th>الحالة</th></tr></thead><tbody>{filteredMaterials.map((item) => <tr key={item.id}><td className="madar-code">{item.code}</td><td><div className="madar-table-primary">{item.name}</div><small className="madar-table-muted">{item.specification || '—'}</small></td><td>{item.dimensions?.widthMm && item.dimensions?.heightMm ? `${item.dimensions.widthMm}×${item.dimensions.heightMm} مم` : 'المقاس غير مسجل'}</td><td>{canMutate ? <select aria-label={`اتجاه خامة ${item.code}`} value={item.face_orientation || 'none'} disabled={saving} onChange={(event) => void updateMaterialOrientation(item.id, event.target.value)}><option value="none">يمكن تدويرها</option><option value="fixed">اتجاه ثابت</option></select> : item.face_orientation === 'fixed' ? 'اتجاه ثابت' : 'غير محدد'}</td><td><strong>{item.stock}</strong> {item.unit}</td><td>{item.min_stock} {item.unit}</td>{canViewFinancialDetails && <><td>{item.reference_prices?.length ? item.reference_prices.map((reference) => <div key={`${reference.list_key}-${reference.effective_date}`}><small>{referencePriceLists[reference.list_key] || reference.list_key} · {reference.effective_date}</small><div className="madar-money">أولى {reference.grade_1_price_cents == null ? '—' : formatMoney(reference.grade_1_price_cents)} · ثانية {reference.grade_2_price_cents == null ? '—' : formatMoney(reference.grade_2_price_cents)} · ثالثة {reference.grade_3_price_cents == null ? '—' : formatMoney(reference.grade_3_price_cents)}</div></div>) : '—'}</td><td className="madar-money">{formatMoney(item.unit_cost_cents)}</td></>}<td>{item.is_low_stock ? <Badge tone="warning">مخزون منخفض</Badge> : <Badge tone="success">متاح</Badge>}</td></tr>)}</tbody></table></div> : <EmptyState icon="boxes" title="لا توجد مواد مسجلة" description="أنشئ بطاقة مادة ثم استخدم فاتورة مشتريات لزيادة الرصيد." action={canMutate && <Button icon="plus" onClick={() => setModal('material')}>إضافة مادة</Button>} />
+          filteredMaterials.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>كود الصنف</th><th>المادة والفئة والدرجة</th><th>الخصائص والمقاس</th><th>الرصيد</th><th>حد الطلب</th>{canViewFinancialDetails && <><th>السعر المرجعي</th><th>تكلفة المخزون</th></>}<th>الحالة</th>{canMutate && <th>إجراء</th>}</tr></thead><tbody>{filteredMaterials.map((item) => {
+            const prices = item.catalog_reference_prices ?? [];
+            const visiblePrices = item.grade_label ? prices.filter((price) => price.grade_label === item.grade_label) : prices;
+            return <tr key={item.id}>
+              <td className="madar-code">{item.code}<small className="madar-block madar-table-muted">{item.sku || '—'}</small></td>
+              <td><div className="madar-table-primary">{item.catalog_name || item.name}</div><small className="madar-table-muted">{item.catalog_category || item.family || 'مواد عامة'}</small>{item.grade_label && <div><Badge tone="info">{item.grade_label}</Badge></div>}{item.specification && <small className="madar-table-muted madar-block">{item.specification}</small>}</td>
+              <td>{formatMaterialDimensions(item)}{item.color && <small className="madar-table-muted madar-block">اللون: {item.color}</small>}{item.finish && <small className="madar-table-muted madar-block">التشطيب: {item.finish}</small>}{(item.custom_field_definitions ?? []).filter((field) => Object.hasOwn(item.custom_attributes ?? {}, field.key)).map((field) => <small className="madar-table-muted madar-block" key={field.key}>{field.label}: {String(item.custom_attributes[field.key])}{field.unit ? ` ${field.unit}` : ''}</small>)}</td>
+              <td><strong>{item.stock}</strong> {item.unit}</td><td>{item.min_stock} {item.unit}</td>
+              {canViewFinancialDetails && <><td>{visiblePrices.length ? visiblePrices.map((price) => <div key={`${price.grade_label}-${price.list_key}-${price.effective_date}`}><small>{price.grade_label} · {referencePriceLists[price.list_key] || price.list_key} · {price.effective_date}</small><div className="madar-money">{formatMoney(price.price_cents)} / {price.price_unit}</div></div>) : '—'}</td><td className="madar-money">{formatMoney(item.unit_cost_cents)}</td></>}
+              <td>{item.is_low_stock ? <Badge tone="warning">مخزون منخفض</Badge> : <Badge tone="success">متاح</Badge>}</td>
+              {canMutate && <td>{item.has_grades === 1 && materials?.find((candidate) => candidate.catalog_id === item.catalog_id)?.id === item.id && <Button size="small" variant="secondary" disabled={saving} onClick={() => { setGradeCatalog(item); setModal('grade'); }}>إضافة درجة</Button>}</td>}
+            </tr>;
+          })}</tbody></table></div> : <EmptyState icon="boxes" title="لا توجد مواد مسجلة" description="أنشئ مجموعة مادة وحدد خصائصها ودرجاتها، ثم أضف الرصيد من فاتورة الشراء." action={canMutate && <Button icon="plus" onClick={() => setModal('material')}>إضافة مادة</Button>} />
         ) : tab === 'offcuts' ? (
           filteredOffcuts.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>الباقي</th><th>الأبعاد</th><th>الكمية</th><th>المادة المرتبطة</th><th>مصدره</th><th>تاريخ التسجيل</th></tr></thead><tbody>{filteredOffcuts.map((item) => <tr key={item.id}><td><div className="madar-table-primary">{item.name}</div><small className="madar-code">#{item.id}</small></td><td>{item.dimensions}</td><td>{item.quantity} {item.unit}</td><td>{item.material_code || 'غير مصنف'}</td><td>{item.origin_workshop_order_code ? <Link className="madar-code madar-table-link" to={`/workshop/${item.origin_workshop_order_id}`}>{item.origin_workshop_order_code}</Link> : 'تسجيل يدوي'}</td><td>{formatDate(item.created_at)}</td></tr>)}</tbody></table></div> : <EmptyState icon="boxes" title="المخزن الثانوي فارغ" description="سجل بواقي الإنتاج القابلة لإعادة الاستخدام من أوامر الورشة أو يدوياً." action={canMutate && <Button icon="plus" onClick={() => setModal('offcut')}>تسجيل باقي</Button>} />
         ) : (
@@ -231,31 +211,16 @@ export default function WarehousePage({ canMutate = false, canViewFinancialDetai
         )}
       </section>
 
-      <Modal open={modal === 'material'} onClose={() => setModal('')} title="إضافة مادة للمخزن الرئيسي" description="الرصيد الابتدائي صفر افتراضيًا. أسعار الدرجات مرجعية ولا تُسجل كتكلفة شراء." wide>
-        <form onSubmit={createMaterial}><div className="madar-form-grid">
-          <Input label="كود المادة *" name="code" required maxLength={64} placeholder="ACR-3MM-WHITE" />
-          <Input label="اسم المادة *" name="name" required maxLength={200} />
-          <Input label="العائلة" name="family" maxLength={80} placeholder="خشب، معدن، أكريليك..." />
-          <Input label="SKU" name="sku" maxLength={64} />
-          <Input label="النوع" name="type" maxLength={80} />
-          <Input label="المواصفة" name="specification" maxLength={1000} />
-          <Input label="العرض الموثق (مم)" name="widthMm" type="number" min="1" step="1" />
-          <Input label="الطول الموثق (مم)" name="heightMm" type="number" min="1" step="1" />
-          <Input label="السمك (مم)" name="thicknessMm" type="number" min="0" step="0.1" />
-          <Select label="اتجاه الخامة" name="faceOrientation" defaultValue="none"><option value="none">يمكن تدويرها</option><option value="fixed">اتجاه ثابت</option></Select>
-          <Input label="وحدة القياس *" name="unit" required maxLength={50} placeholder="لوح" />
-          <Input label="الرصيد الافتتاحي" name="initialStock" type="number" min="0" step="1" defaultValue="0" />
-          <Input label="حد إعادة الطلب" name="minStock" type="number" min="0" step="1" defaultValue="0" />
-          <Input label="تكلفة الوحدة (جنيه) *" name="unitCost" type="text" inputMode="decimal" required defaultValue="0.00" />
-          {canViewFinancialDetails && <>
-            <Select className="madar-form-full" label="قائمة السعر المرجعي" name="referencePriceListKey" defaultValue=""><option value="">بدون أسعار مرجعية</option><option value="consumer">أسعار المستهلك</option><option value="economic">أسعار اقتصادي</option><option value="glass_alternative">بدائل الزجاج</option></Select>
-            <Input label="تاريخ السعر المرجعي" name="referencePriceEffectiveDate" type="date" defaultValue={new Date().toISOString().slice(0, 10)} />
-            <Input label="الدرجة الأولى (جنيه/لوح)" name="referenceGrade1" type="text" inputMode="decimal" />
-            <Input label="الدرجة الثانية (جنيه/لوح)" name="referenceGrade2" type="text" inputMode="decimal" />
-            <Input label="الدرجة الثالثة (جنيه/لوح)" name="referenceGrade3" type="text" inputMode="decimal" />
-            <p className="madar-form-full madar-table-muted">الأسعار المرجعية منفصلة عن تكلفة الوحدة التي تتحدد من فواتير الشراء.</p>
-          </>}
-        </div>{formError && <div className="madar-form-error"><Alert tone="error">{formError}</Alert></div>}<div className="madar-form-actions"><Button variant="secondary" onClick={() => setModal('')}>إلغاء</Button><Button type="submit" disabled={saving}>{saving ? 'جارٍ الحفظ…' : 'حفظ المادة'}</Button></div></form>
+      <Modal open={modal === 'categories'} onClose={() => setModal('')} title="قوالب فئات الخامات" description="اضبط خصائص الفئة مرة واحدة. الإعدادات الجديدة تطبق على الأصناف التي تنشئها لاحقًا." wide>
+        <MaterialCategoryManager categories={categories ?? []} onCancel={() => setModal('')} onChanged={reloadCategories} />
+      </Modal>
+
+      <Modal open={modal === 'material'} onClose={() => setModal('')} title="إضافة مجموعة مادة" description="اختر فئة ليظهر قالبها، ثم خصص خصائص هذه المجموعة عند الحاجة." wide>
+        <MaterialCatalogForm categories={categories ?? []} canViewFinancialDetails={canViewFinancialDetails} onCancel={() => setModal('')} onCreated={afterCatalogCreated} />
+      </Modal>
+
+      <Modal open={modal === 'grade' && Boolean(gradeCatalog)} onClose={() => { setModal(''); setGradeCatalog(null); }} title={`إضافة درجة — ${gradeCatalog?.catalog_name || ''}`} description="ستتبع الدرجة خصائص المجموعة ووحدة المخزون ووحدة الأبعاد نفسها." wide>
+        {gradeCatalog && <MaterialGradeForm catalog={gradeCatalog} canViewFinancialDetails={canViewFinancialDetails} onCancel={() => { setModal(''); setGradeCatalog(null); }} onCreated={afterGradeCreated} />}
       </Modal>
 
       <Modal open={modal === 'offcut'} onClose={() => setModal('')} title="تسجيل باقي خامة" description="تبقى القصاصات في المخزن الثانوي ويمكن صرفها جزئياً لأمر ورشة.">
@@ -264,7 +229,7 @@ export default function WarehousePage({ canMutate = false, canViewFinancialDetai
           <Input label="الأبعاد أو الوصف *" name="dimensions" required maxLength={200} />
           <Input label="الكمية *" name="quantity" type="number" step="any" min="0.000001" required />
           <Input label="الوحدة *" name="unit" required maxLength={50} />
-          <Select className="madar-form-full" label="المادة المرتبطة (اختياري)" name="materialId" defaultValue=""><option value="">بدون ربط</option>{(materials ?? []).map((item) => <option key={item.id} value={item.id}>{item.code} · {item.name}</option>)}</Select>
+          <Select className="madar-form-full" label="المادة المرتبطة (اختياري)" name="materialId" defaultValue=""><option value="">بدون ربط</option>{(materials ?? []).map((item) => <option key={item.id} value={item.id}>{item.code} · {item.catalog_name || item.name}{item.grade_label ? ` · ${item.grade_label}` : ''}</option>)}</Select>
           <Input label="تكلفة الوحدة (جنيه)" name="unitCost" type="text" inputMode="decimal" defaultValue="0.00" />
           <Textarea className="madar-form-full" label="ملاحظات" name="notes" maxLength={2000} />
         </div>{formError && <div className="madar-form-error"><Alert tone="error">{formError}</Alert></div>}<div className="madar-form-actions"><Button variant="secondary" onClick={() => setModal('')}>إلغاء</Button><Button type="submit" disabled={saving}>{saving ? 'جارٍ التسجيل…' : 'تسجيل الباقي'}</Button></div></form>
@@ -274,7 +239,7 @@ export default function WarehousePage({ canMutate = false, canViewFinancialDetai
         <form onSubmit={issueMaterial}><div className="madar-form-stack">
           <Select label="أمر الورشة *" name="workshopOrderId" required defaultValue=""><option value="" disabled>اختر أمر الإنتاج</option>{(productionOrders ?? []).map((order) => <option key={order.id} value={order.id}>{order.order_code} · {order.product_name} · {order.client_name}</option>)}</Select>
           <Select label="طريقة الصرف *" value={sourceWarehouse} onChange={(event) => setSourceWarehouse(event.target.value)}><option value="main">وحدات كاملة من الرئيسي (تقريب لأعلى وتسجيل المتبقي كباقٍ)</option><option value="secondary">باقٍ جزئي موجود في المخزن الثانوي</option></Select>
-          {sourceWarehouse === 'main' ? <Select label="المادة *" name="materialId" required defaultValue=""><option value="" disabled>اختر المادة</option>{(materials ?? []).map((item) => <option key={item.id} value={item.id}>{item.code} · {item.name} ({item.stock} {item.unit})</option>)}</Select> : <Select label="الباقي *" name="offcutId" required defaultValue=""><option value="" disabled>اختر الباقي</option>{(offcuts ?? []).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.quantity} {item.unit}</option>)}</Select>}
+          {sourceWarehouse === 'main' ? <Select label="المادة / الدرجة *" name="materialId" required defaultValue=""><option value="" disabled>اختر المادة والدرجة</option>{(materials ?? []).map((item) => <option key={item.id} value={item.id}>{item.code} · {item.catalog_name || item.name}{item.grade_label ? ` · ${item.grade_label}` : ''} ({item.stock} {item.unit})</option>)}</Select> : <Select label="الباقي *" name="offcutId" required defaultValue=""><option value="" disabled>اختر الباقي</option>{(offcuts ?? []).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.quantity} {item.unit}</option>)}</Select>}
           <Input label="الكمية المطلوبة *" name="quantity" type="number" min="0.000001" step="any" required value={issueQuantity} onChange={(event) => setIssueQuantity(event.target.value)} />
           {sourceWarehouse === 'main' && Number(issueQuantity) > 0 && !Number.isInteger(Number(issueQuantity)) && <>
             <Alert tone="info">سيُسحب العدد الكامل التالي من المخزن الرئيسي؛ سيُحفظ الفرق كباقٍ قابل لإعادة الاستخدام في المخزن الثانوي.</Alert>
@@ -311,6 +276,28 @@ function MovementBadge({ kind }) {
   const labels = { purchase: 'شراء / استلام', issue: 'صرف للإنتاج', offcut_return: 'إرجاع باقي للمخزن الثانوي', scrap_sale: 'بيع خردة', variance_gain: 'زيادة جرد', variance_loss: 'نقص جرد' };
   const tones = { purchase: 'success', issue: 'info', offcut_return: 'warning', scrap_sale: 'warning', variance_gain: 'success', variance_loss: 'danger' };
   return <Badge tone={tones[kind] ?? 'info'}>{labels[kind] ?? kind}</Badge>;
+}
+
+function formatMaterialDimensions(item) {
+  const unit = item.dimension_unit || 'mm';
+  const factor = unit === 'm' ? 1000 : unit === 'cm' ? 10 : 1;
+  const fmt = (value) => Number(value / factor).toLocaleString('ar-EG', { maximumFractionDigits: 3 });
+  const pieces = [];
+  const tracksLength = item.tracks_length == null ? item.dimensions?.heightMm != null : item.tracks_length === 1;
+  const tracksWidth = item.tracks_width == null ? item.dimensions?.widthMm != null : item.tracks_width === 1;
+  const tracksThickness = item.tracks_thickness == null
+    ? item.dimensions?.thicknessMicrons != null || item.dimensions?.thicknessMm != null
+    : item.tracks_thickness === 1;
+  if (tracksLength && item.dimensions?.heightMm != null) pieces.push(`طول ${fmt(item.dimensions.heightMm)} ${unit}`);
+  if (tracksWidth && item.dimensions?.widthMm != null) pieces.push(`عرض ${fmt(item.dimensions.widthMm)} ${unit}`);
+  const thicknessMicrons = item.dimensions?.thicknessMicrons
+    ?? (item.dimensions?.thicknessMm == null ? null : Number(item.dimensions.thicknessMm) * 1000);
+  if (tracksThickness && thicknessMicrons != null) {
+    const thickness = thicknessMicrons / (factor * 1000);
+    pieces.push(`سمك ${Number(thickness).toLocaleString('ar-EG', { maximumFractionDigits: 3 })} ${unit}`);
+  }
+  if (!tracksLength && !tracksWidth && !tracksThickness) return 'بدون أبعاد';
+  return pieces.length ? pieces.join(' · ') : 'الأبعاد غير مسجلة';
 }
 
 function CountSection({ title, rows, keyPrefix, countValues, setCountValues }) {

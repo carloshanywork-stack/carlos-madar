@@ -5,12 +5,27 @@ export function buildWarehouseWorkbook(database) {
   const workbook = XLSX.utils.book_new();
   const materials = listMaterials(database).map((item) => ({
     'كود الصنف': item.code,
-    'اسم الصنف': item.name,
+    'المجموعة': item.catalog_name ?? item.name,
+    'الفئة': item.catalog_category ?? item.family ?? '',
+    'الدرجة': item.grade_label ?? '',
     'المواصفات': item.specification ?? '',
-    'الوحدة': item.unit,
+    'وحدة المخزون': item.unit,
+    'وحدة الأبعاد': item.dimension_unit ?? '',
+    'الطول (مم)': item.dimensions?.heightMm ?? '',
+    'العرض (مم)': item.dimensions?.widthMm ?? '',
+    'السمك (ميكرون)': item.dimensions?.thicknessMicrons ?? '',
+    'اللون': item.color ?? '',
+    'التشطيب': item.finish ?? '',
+    'خصائص الفئة': (item.custom_field_definitions ?? [])
+      .filter((field) => Object.hasOwn(item.custom_attributes ?? {}, field.key))
+      .map((field) => `${field.label}: ${item.custom_attributes[field.key]}${field.unit ? ` ${field.unit}` : ''}`)
+      .join(' | '),
     'الرصيد الرئيسي': item.stock,
     'حد إعادة الطلب': item.min_stock,
     'تكلفة الوحدة (قرش)': item.unit_cost_cents,
+    'أسعار مرجعية': (item.catalog_reference_prices ?? []).map((price) =>
+      `${price.grade_label} · ${price.list_key}: ${price.price_cents} قرش/${price.price_unit} · ${price.effective_date}`
+    ).join(' | '),
     'نشط': item.active ? 'نعم' : 'لا',
   }));
   const offcuts = listOffcuts('all', database).map((item) => ({

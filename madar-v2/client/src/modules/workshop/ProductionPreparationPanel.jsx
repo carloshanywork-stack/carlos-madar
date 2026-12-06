@@ -181,7 +181,7 @@ export default function ProductionPreparationPanel({ order, reservations = [], o
               <select aria-label="الخامة المطلوبة" value={item.materialId}
                 onChange={(event) => updateRequirement(index, 'materialId', event.target.value)}>
                 <option value="">اختر مادة</option>
-                {(materials ?? []).map((entry) => <option key={entry.id} value={entry.id}>{entry.code} · {entry.name}</option>)}
+                {(materials ?? []).map((entry) => <option key={entry.id} value={entry.id}>{entry.code} · {entry.catalog_name || entry.name}{entry.grade_label ? ` · ${entry.grade_label}` : ''}</option>)}
               </select>
               <input type="number" min="0.001" step="any" value={item.quantity}
                 onChange={(event) => updateRequirement(index, 'quantity', event.target.value)} aria-label="الكمية المطلوبة" />

@@ -17,6 +17,8 @@ const PRIVATE_FINANCE_KEYS = new Set([
   'unit_cost_cents',
   'unitCostCents',
   'reference_prices',
+  'catalog_reference_prices',
+  'price_cents',
   'bookValueCents',
   'unit_price_cents',
   'line_total_cents',

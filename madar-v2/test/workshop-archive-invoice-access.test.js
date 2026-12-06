@@ -133,7 +133,7 @@ test('template management follows workshop mutation roles and keeps its saved ve
   assert.equal((await listed.json()).templates.find((entry) => entry.code === saved.code).payload.parts[0].name, 'واجهة');
 });
 
-test('legacy archived orders without invoices stay readable without generating one, and material direction stays role-protected', async () => {
+test('legacy archived orders stay readable, and the retired material-orientation route is unavailable', async () => {
   const invoiceCount = db.prepare("SELECT COUNT(*) AS count FROM invoices WHERE kind = 'sales'").get().count;
   const legacyResponse = await request(`/api/workshop/orders/${legacyOrderId}`, { actor: 'sales' });
   assert.equal(legacyResponse.status, 200);
@@ -146,19 +146,18 @@ test('legacy archived orders without invoices stay readable without generating o
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM invoices WHERE kind = 'sales'").get().count, invoiceCount);
 
   const material = warehouse.createMaterial({
-    code: 'MFG-DIRECTION-ACCESS', name: 'اختبار اتجاه النقشة', unit: 'sheet', minStock: 0,
+    code: 'MFG-ORIENTATION-REMOVED', name: 'اختبار خامة قديمة', unit: 'sheet', minStock: 0,
     unitCostCents: 1000, initialStock: 1,
     dimensions: { widthMm: 1000, heightMm: 500, thicknessMm: 5 },
   }, 1);
-  const denied = await request(`/api/warehouse/materials/${material.id}/face-orientation`, {
+  const removedRoute = await request(`/api/warehouse/materials/${material.id}/face-orientation`, {
     method: 'PATCH', body: { faceOrientation: 'fixed' }, actor: 'sales',
   });
-  assert.equal(denied.status, 403);
-  const saved = await request(`/api/warehouse/materials/${material.id}/face-orientation`, {
+  assert.equal(removedRoute.status, 404);
+  const removedRouteForWarehouseRole = await request(`/api/warehouse/materials/${material.id}/face-orientation`, {
     method: 'PATCH', body: { faceOrientation: 'fixed' }, actor: 'operations',
   });
-  assert.equal(saved.status, 200);
-  assert.equal((await saved.json()).face_orientation, 'fixed');
+  assert.equal(removedRouteForWarehouseRole.status, 404);
 });
 
 after(async () => {

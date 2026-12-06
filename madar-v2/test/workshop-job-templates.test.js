@@ -48,13 +48,16 @@ function memoryDatabase() {
   return database;
 }
 
-test('workshop templates persist, version immutably, duplicate, deactivate and retain audit history', () => {
+test('workshop templates reject retired material orientation, version immutably and retain audit history', () => {
   const database = memoryDatabase();
   try {
     const input = { label: 'MFG-1001 — شغل أكريليك', payload: {
       family: 'sheet', kerfMm: 3, rotationAllowed: false,
-      parts: [{ name: 'واجهة', materialCode: 'ACR-TEST', widthMm: 400, heightMm: 250, quantity: 2, faceOrientation: 'fixed' }],
+      parts: [{ name: 'واجهة', materialCode: 'ACR-TEST', widthMm: 400, heightMm: 250, quantity: 2 }],
     } };
+    assert.throws(() => createWorkshopJobTemplate({ ...input, payload: {
+      ...input.payload, parts: [{ ...input.payload.parts[0], faceOrientation: 'fixed' }],
+    } }, null, database), /Unsupported template part field/);
     const first = createWorkshopJobTemplate(input, null, database);
     assert.equal(first.version, 1);
     assert.equal(first.payload.parts[0].materialCode, 'ACR-TEST');
@@ -84,12 +87,12 @@ test('workshop templates persist, version immutably, duplicate, deactivate and r
   }
 });
 
-test('workshop template migration is idempotent and keeps existing materials unoriented by default', () => {
+test('workshop template migration is idempotent and does not add material orientation', () => {
   const database = memoryDatabase();
   try {
     database.exec("INSERT INTO materials (id) VALUES (1)");
     migrateWorkshopJobTemplates(database);
-    assert.equal(database.prepare('SELECT face_orientation FROM materials WHERE id = 1').get().face_orientation, 'none');
+    assert.equal(database.prepare('PRAGMA table_info(materials)').all().some((column) => column.name === 'face_orientation'), false);
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM workshop_job_templates').get().count, 0);
   } finally {
     database.close();

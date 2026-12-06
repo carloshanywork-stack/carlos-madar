@@ -11,7 +11,7 @@
  *   catalogSnapshot  { cutting?: { kerfMm, edgeTrimMm, rotationAllowed,
  *                    minRemnantWidthMm, minRemnantLengthMm, batchSize, businessDate },
  *                    materials?: [{ code, family, materialType, thicknessMm|
- *                    thicknessMicrons, finish, faceOrientation,
+ *                    thicknessMicrons, finish,
  *                    dimensions: {widthMm,heightMm}, weightedAverageCostCents|
  *                    unitCostCents|supplierPriceCents }] }
  *   rateSnapshot     { asOfDate?, rates?: [{effectiveDate, laborCentsPerHour,
@@ -179,7 +179,6 @@ function compatibilityOf(entry, dimensions) {
     thicknessOf(entry, dimensions),
     text(entry.color),
     text(entry.finish),
-    text(entry.faceOrientation, 'none'),
   ].join('\u001f');
 }
 
@@ -271,11 +270,6 @@ function normalizeSources(stockSnapshot, catalogByCode) {
   });
 }
 
-function hasFixedOrientation(value) {
-  const orientation = String(value ?? '').trim().toLowerCase();
-  return orientation !== '' && !['none', 'any', 'unrestricted', 'غير محدد', 'غير ثابت'].includes(orientation);
-}
-
 function normalizeParts(itemLines, batchSize, catalogByCode, cutting) {
   const parts = [];
   itemLines.forEach((raw, linePosition) => {
@@ -309,9 +303,6 @@ function normalizeParts(itemLines, batchSize, catalogByCode, cutting) {
         thicknessMicrons: thicknessOf(ref.catalogCompatibility ?? partCompatibility, dimensions),
         color: text(ref.color ?? catalogEntry?.color),
         finish: text(ref.finish ?? catalogEntry?.finish),
-        faceOrientation: text(ref.faceOrientation ?? catalogEntry?.faceOrientation, 'none'),
-        rotationBlocked: hasFixedOrientation(ref.faceOrientation)
-          || hasFixedOrientation(catalogEntry?.faceOrientation),
         unitPriceCents: unitPriceCents === undefined ? null : nonNegativeInteger(unitPriceCents, `${code} unit price`),
       });
     }
@@ -360,7 +351,7 @@ function fits(free, width, height) {
 
 function orientations(part, rotationAllowed) {
   const original = { width: part.widthMm, height: part.heightMm, rotation: 'original' };
-  if (!rotationAllowed || part.rotationBlocked || part.widthMm === part.heightMm) return [original];
+  if (!rotationAllowed || part.widthMm === part.heightMm) return [original];
   return [original, { width: part.heightMm, height: part.widthMm, rotation: 'rotated' }];
 }
 
@@ -662,7 +653,6 @@ function planCuts(parts, sources, cutting, blockers) {
         materialType: part.materialType,
         thicknessMicrons: part.thicknessMicrons,
         finish: part.finish,
-        faceOrientation: part.faceOrientation,
         partCodes: [],
         requestedPieces: 0,
         placedPieces: 0,
@@ -760,7 +750,6 @@ function normalizeShortages(shortageParts, catalogByCode, blockers) {
         materialType: part.materialType,
         thicknessMicrons: part.thicknessMicrons,
         finish: part.finish,
-        faceOrientation: part.faceOrientation,
         unitPriceCents: price,
         status: 'open',
       });

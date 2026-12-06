@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
+import * as XLSX from 'xlsx';
 
 const temporaryDirectory = mkdtempSync(join(tmpdir(), 'madar-v2-phase3-'));
 process.env.MADAR_V2_DATABASE_PATH = join(temporaryDirectory, 'data', 'phase3.sqlite');
@@ -14,6 +15,7 @@ const [{ app }, { db }, { initializeDatabase }] = await Promise.all([
   import('../server/database/connection.js'),
   import('../server/database/init.js'),
 ]);
+const { buildWarehouseWorkbook } = await import('../server/modules/warehouse/export.js');
 
 const adminPassword = 'phase3-test-admin-password';
 initializeDatabase({ initialAdminPassword: adminPassword });
@@ -403,4 +405,133 @@ test('Phase 3 warehouse lifecycle preserves Phase 1/2 domains and reconciles phy
   }));
   assert.equal(emptyStockMaterial.response.status, 201);
   assert.equal(emptyStockMaterial.body.is_low_stock, true);
+});
+
+test('material catalog API creates zero-stock grades and keeps reference prices finance-only', async () => {
+  const catalogResponse = await request('/api/warehouse/materials/catalogs', jsonOptions('POST', {
+    name: 'Acrylic API test', category: 'Acrylic', itemKind: 'panel', stockUnit: 'sheet',
+    hasGrades: true, tracksLength: true, tracksWidth: true, tracksThickness: true,
+    tracksColor: true, tracksFinish: false, dimensionUnit: 'cm',
+    referencePriceListKey: 'consumer', referencePriceEffectiveDate: '2026-12-06',
+    referencePriceUnit: 'sheet',
+    variants: [{ code: 'ACR-API-G1', gradeLabel: 'First', length: 200, width: 130,
+      thickness: 0.3, color: 'white', referencePriceCents: 123400 }],
+  }));
+  assert.equal(catalogResponse.response.status, 201, JSON.stringify(catalogResponse.body));
+  const firstGrade = catalogResponse.body.variants[0];
+  assert.equal(firstGrade.stock, 0);
+  assert.equal(firstGrade.height_mm, 2000);
+  assert.equal(firstGrade.width_mm, 1300);
+  assert.equal(firstGrade.thickness_microns, 3000);
+  assert.equal(firstGrade.catalog_reference_prices[0].price_cents, 123400);
+
+  const addedGrade = await request(`/api/warehouse/materials/catalogs/${catalogResponse.body.catalog.id}/grades`, jsonOptions('POST', {
+    code: 'ACR-API-G2', gradeLabel: 'Second', length: 200, width: 130,
+    thickness: 0.3, color: 'white',
+  }));
+  assert.equal(addedGrade.response.status, 201, JSON.stringify(addedGrade.body));
+  assert.equal(addedGrade.body.stock, 0);
+  assert.equal(addedGrade.body.grade_label, 'Second');
+
+  const salesUser = await request('/api/users', jsonOptions('POST', {
+    username: 'catalog-sales-reader', role: 'sales', full_name: 'Catalog Sales Reader',
+    password: 'catalog-sales-test-password',
+  }));
+  assert.equal(salesUser.response.status, 201);
+  const salesLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'catalog-sales-reader', password: 'catalog-sales-test-password' }),
+  });
+  assert.equal(salesLogin.status, 200);
+  const salesCookie = (salesLogin.headers.getSetCookie?.()[0] ?? salesLogin.headers.get('set-cookie'))?.split(';', 1)[0];
+  assert.ok(salesCookie);
+  const salesMaterials = await request('/api/warehouse/materials', {}, salesCookie);
+  const salesGrade = salesMaterials.body.find((material) => material.id === firstGrade.id);
+  assert.equal(Object.hasOwn(salesGrade, 'catalog_reference_prices'), false);
+  const forbiddenPriceWrite = await request('/api/warehouse/materials/catalogs', jsonOptions('POST', {
+    name: 'Restricted price catalog', category: 'Acrylic', itemKind: 'panel', stockUnit: 'sheet',
+    hasGrades: false, tracksLength: true, tracksWidth: true, tracksThickness: false,
+    tracksColor: false, tracksFinish: false, dimensionUnit: 'mm',
+    referencePriceListKey: 'consumer',
+    variants: [{ code: 'ACR-RESTRICTED', length: 1000, width: 500, referencePriceCents: 10000 }],
+  }), salesCookie);
+  assert.equal(forbiddenPriceWrite.response.status, 403);
+});
+
+test('material category templates apply typed defaults while existing catalogs retain their property snapshot', async () => {
+  const categoryPayload = {
+    name: 'Template acrylic panels', itemKind: 'panel', stockUnit: 'sheet', hasGrades: true,
+    tracksLength: true, tracksWidth: true, tracksThickness: true, tracksColor: true, tracksFinish: false,
+    dimensionUnit: 'cm',
+    customFields: [
+      { key: 'origin', label: 'المنشأ', type: 'select', required: true, options: ['صيني', 'محلي'] },
+      { key: 'waterproof', label: 'مقاوم للماء', type: 'boolean', required: true, options: [] },
+      { key: 'density', label: 'الكثافة', type: 'number', required: false, options: [], unit: 'g/cm3' },
+    ],
+  };
+  const createdCategory = await request('/api/warehouse/material-categories', jsonOptions('POST', categoryPayload));
+  assert.equal(createdCategory.response.status, 201, JSON.stringify(createdCategory.body));
+  const categoryId = createdCategory.body.id;
+  assert.deepEqual(createdCategory.body.custom_fields.map((field) => field.key), ['origin', 'waterproof', 'density']);
+
+  const duplicateCategory = await request('/api/warehouse/material-categories', jsonOptions('POST', {
+    ...categoryPayload, name: 'template ACRYLIC panels',
+  }));
+  assert.equal(duplicateCategory.response.status, 409);
+
+  const invalidCategory = await request('/api/warehouse/material-categories', jsonOptions('POST', {
+    ...categoryPayload, name: 'Invalid select category',
+    customFields: [{ key: 'head', label: 'نوع الرأس', type: 'select', required: true, options: [] }],
+  }));
+  assert.equal(invalidCategory.response.status, 400);
+
+  const catalogResponse = await request('/api/warehouse/materials/catalogs', jsonOptions('POST', {
+    categoryId,
+    name: 'Template acrylic white',
+    variants: [{ code: 'TPL-ACR-G1', gradeLabel: 'أولى', length: 200, width: 130,
+      thickness: 0.3, color: 'أبيض', customAttributes: { origin: 'صيني', waterproof: false, density: 1.19 } }],
+  }));
+  assert.equal(catalogResponse.response.status, 201, JSON.stringify(catalogResponse.body));
+  const createdMaterial = catalogResponse.body.variants[0];
+  assert.equal(createdMaterial.stock, 0);
+  assert.equal(createdMaterial.height_mm, 2000);
+  assert.equal(createdMaterial.width_mm, 1300);
+  assert.deepEqual(createdMaterial.custom_attributes, { origin: 'صيني', waterproof: false, density: 1.19 });
+  assert.equal(createdMaterial.custom_field_definitions.length, 3);
+
+  const renamedTemplate = await request(`/api/warehouse/material-categories/${categoryId}`, jsonOptions('PATCH', {
+    ...categoryPayload,
+    name: 'Template acrylic renamed',
+    customFields: [
+      { key: 'origin', label: 'المنشأ', type: 'select', required: true, options: ['محلي'] },
+      { key: 'waterproof', label: 'مقاوم للماء', type: 'boolean', required: true, options: [] },
+    ],
+  }));
+  assert.equal(renamedTemplate.response.status, 200, JSON.stringify(renamedTemplate.body));
+  const renamedMaterial = (await request('/api/warehouse/materials')).body.find((material) => material.code === 'TPL-ACR-G1');
+  assert.equal(renamedMaterial.catalog_category, 'Template acrylic renamed');
+
+  const addedGrade = await request(`/api/warehouse/materials/catalogs/${catalogResponse.body.catalog.id}/grades`, jsonOptions('POST', {
+    code: 'TPL-ACR-G2', gradeLabel: 'ثانية', length: 200, width: 130, thickness: 0.3, color: 'أبيض',
+    customAttributes: { origin: 'صيني', waterproof: true, density: 1.2 },
+  }));
+  assert.equal(addedGrade.response.status, 201, JSON.stringify(addedGrade.body));
+  assert.deepEqual(addedGrade.body.custom_attributes, { origin: 'صيني', waterproof: true, density: 1.2 });
+
+  const invalidAttribute = await request('/api/warehouse/materials/catalogs', jsonOptions('POST', {
+    categoryId, name: 'Invalid acrylic', variants: [{ code: 'TPL-ACR-BAD', gradeLabel: 'أولى',
+      length: 200, width: 130, thickness: 0.3, color: 'أبيض', customAttributes: { origin: 'مستورد', waterproof: true } }],
+  }));
+  assert.equal(invalidAttribute.response.status, 400);
+
+  const missingRequiredAttribute = await request('/api/warehouse/materials/catalogs', jsonOptions('POST', {
+    categoryId, name: 'Missing required attribute', variants: [{ code: 'TPL-ACR-MISSING', gradeLabel: 'أولى',
+      length: 200, width: 130, thickness: 0.3, color: 'أبيض', customAttributes: { origin: 'صيني' } }],
+  }));
+  assert.equal(missingRequiredAttribute.response.status, 400);
+
+  const workbook = XLSX.read(buildWarehouseWorkbook(db), { type: 'buffer' });
+  const exportedRows = XLSX.utils.sheet_to_json(workbook.Sheets['المخزون الرئيسي']);
+  const exportedMaterial = exportedRows.find((row) => row['كود الصنف'] === 'TPL-ACR-G1');
+  assert.equal(exportedMaterial['خصائص الفئة'], 'المنشأ: صيني | مقاوم للماء: false | الكثافة: 1.19 g/cm3');
 });

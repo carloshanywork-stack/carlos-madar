@@ -3062,6 +3062,207 @@ export function migrateMaterialReferencePrices(database) {
   })();
 }
 
+export const flexibleMaterialCatalogMigration = '20261206-flexible-material-catalog';
+
+/**
+ * Store catalog configuration separately from stock-keeping material rows.
+ * Every grade remains a normal `materials` row so existing purchase, issue,
+ * reservation, cost, and audit relations keep their stable material IDs.
+ */
+export function migrateFlexibleMaterialCatalog(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+    .get(flexibleMaterialCatalogMigration)) return;
+
+  database.transaction(() => {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS material_catalogs (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'مواد عامة',
+        item_kind TEXT NOT NULL DEFAULT 'other' CHECK (item_kind IN ('panel', 'profile', 'consumable', 'other')),
+        stock_unit TEXT NOT NULL,
+        has_grades INTEGER NOT NULL DEFAULT 0 CHECK (has_grades IN (0, 1)),
+        tracks_length INTEGER NOT NULL DEFAULT 0 CHECK (tracks_length IN (0, 1)),
+        tracks_width INTEGER NOT NULL DEFAULT 0 CHECK (tracks_width IN (0, 1)),
+        tracks_thickness INTEGER NOT NULL DEFAULT 0 CHECK (tracks_thickness IN (0, 1)),
+        tracks_color INTEGER NOT NULL DEFAULT 0 CHECK (tracks_color IN (0, 1)),
+        tracks_finish INTEGER NOT NULL DEFAULT 0 CHECK (tracks_finish IN (0, 1)),
+        dimension_unit TEXT NOT NULL DEFAULT 'mm' CHECK (dimension_unit IN ('mm', 'cm', 'm')),
+        active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        created_by INTEGER REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
+    const materialColumns = new Set(database.prepare('PRAGMA table_info(materials)').all().map((column) => column.name));
+    if (!materialColumns.has('catalog_id')) {
+      database.exec('ALTER TABLE materials ADD COLUMN catalog_id INTEGER REFERENCES material_catalogs(id)');
+    }
+    if (!materialColumns.has('grade_label')) database.exec('ALTER TABLE materials ADD COLUMN grade_label TEXT');
+
+    database.exec(`
+      CREATE INDEX IF NOT EXISTS idx_material_catalogs_category
+        ON material_catalogs(category COLLATE NOCASE, name COLLATE NOCASE);
+      CREATE INDEX IF NOT EXISTS idx_materials_catalog_grade
+        ON materials(catalog_id, grade_label COLLATE NOCASE, active);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_materials_catalog_grade_unique
+        ON materials(catalog_id, grade_label COLLATE NOCASE)
+        WHERE catalog_id IS NOT NULL AND grade_label IS NOT NULL AND active = 1 AND deleted_at IS NULL;
+      CREATE TABLE IF NOT EXISTS material_catalog_reference_prices (
+        id INTEGER PRIMARY KEY,
+        catalog_id INTEGER NOT NULL REFERENCES material_catalogs(id),
+        grade_label TEXT NOT NULL,
+        list_key TEXT NOT NULL CHECK (list_key IN ('consumer', 'economic', 'glass_alternative')),
+        price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+        currency TEXT NOT NULL DEFAULT 'EGP' CHECK (currency = 'EGP'),
+        price_unit TEXT NOT NULL DEFAULT 'لوح كامل',
+        effective_date TEXT NOT NULL,
+        source_document TEXT,
+        source_sha256 TEXT,
+        source_page INTEGER CHECK (source_page IS NULL OR source_page > 0),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (catalog_id, grade_label COLLATE NOCASE, list_key, effective_date)
+      );
+      CREATE INDEX IF NOT EXISTS idx_material_catalog_reference_prices
+        ON material_catalog_reference_prices(catalog_id, list_key, effective_date DESC);
+    `);
+
+    const materials = database.prepare(`
+      SELECT id, name, family, unit, type, color, finish, width_mm, height_mm, thickness_mm
+      FROM materials WHERE catalog_id IS NULL ORDER BY id
+    `).all();
+    const createCatalog = database.prepare(`
+      INSERT INTO material_catalogs (
+        name, category, item_kind, stock_unit, has_grades, tracks_length, tracks_width,
+        tracks_thickness, tracks_color, tracks_finish, dimension_unit
+      ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 'mm')
+    `);
+    const attachMaterial = database.prepare('UPDATE materials SET catalog_id = ? WHERE id = ? AND catalog_id IS NULL');
+    for (const material of materials) {
+      const hasDimensions = material.width_mm != null || material.height_mm != null;
+      const itemKind = hasDimensions ? 'panel'
+        : /profile|قطاع|ماسورة|قضيب/i.test(`${material.type ?? ''} ${material.name ?? ''}`) ? 'profile'
+          : /screw|nail|glue|adhesive|مسمار|مادة لاصقة|لزق/i.test(`${material.type ?? ''} ${material.name ?? ''}`) ? 'consumable'
+            : 'other';
+      const result = createCatalog.run(
+        material.name,
+        material.family || 'مواد عامة',
+        itemKind,
+        material.unit,
+        material.height_mm == null ? 0 : 1,
+        material.width_mm == null ? 0 : 1,
+        material.thickness_mm == null ? 0 : 1,
+        material.color == null || material.color === '' ? 0 : 1,
+        material.finish == null || material.finish === '' ? 0 : 1,
+      );
+      attachMaterial.run(Number(result.lastInsertRowid), material.id);
+    }
+
+    // Keep the original three-column price history untouched and copy each
+    // non-empty grade into the extensible table for the new catalog UI.
+    if (database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='material_reference_prices'").get()) {
+      const oldPrices = database.prepare(`
+        SELECT material.catalog_id, prices.list_key, prices.grade_1_price_cents,
+          prices.grade_2_price_cents, prices.grade_3_price_cents, prices.price_unit,
+          prices.effective_date, prices.source_document, prices.source_sha256, prices.source_page
+        FROM material_reference_prices prices
+        JOIN materials material ON material.id = prices.material_id
+        WHERE material.catalog_id IS NOT NULL
+      `).all();
+      const insertPrice = database.prepare(`
+        INSERT OR IGNORE INTO material_catalog_reference_prices (
+          catalog_id, grade_label, list_key, price_cents, price_unit, effective_date,
+          source_document, source_sha256, source_page
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const gradeColumns = [
+        ['الدرجة الأولى', 'grade_1_price_cents'],
+        ['الدرجة الثانية', 'grade_2_price_cents'],
+        ['الدرجة الثالثة', 'grade_3_price_cents'],
+      ];
+      for (const row of oldPrices) {
+        for (const [gradeLabel, column] of gradeColumns) {
+          const price = row[column];
+          if (price == null) continue;
+          insertPrice.run(row.catalog_id, gradeLabel, row.list_key, price, row.price_unit,
+            row.effective_date, row.source_document, row.source_sha256, row.source_page);
+        }
+      }
+    }
+
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(flexibleMaterialCatalogMigration);
+  }).immediate();
+}
+
+export const materialCategoryTemplatesMigration = '20261206-material-category-templates';
+
+export function migrateMaterialCategoryTemplates(database) {
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+    .get(materialCategoryTemplatesMigration)) return;
+
+  database.transaction(() => {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS material_categories (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        item_kind TEXT NOT NULL DEFAULT 'other' CHECK (item_kind IN ('panel', 'profile', 'consumable', 'other')),
+        stock_unit TEXT NOT NULL DEFAULT 'قطعة',
+        has_grades INTEGER NOT NULL DEFAULT 0 CHECK (has_grades IN (0, 1)),
+        tracks_length INTEGER NOT NULL DEFAULT 0 CHECK (tracks_length IN (0, 1)),
+        tracks_width INTEGER NOT NULL DEFAULT 0 CHECK (tracks_width IN (0, 1)),
+        tracks_thickness INTEGER NOT NULL DEFAULT 0 CHECK (tracks_thickness IN (0, 1)),
+        tracks_color INTEGER NOT NULL DEFAULT 0 CHECK (tracks_color IN (0, 1)),
+        tracks_finish INTEGER NOT NULL DEFAULT 0 CHECK (tracks_finish IN (0, 1)),
+        dimension_unit TEXT NOT NULL DEFAULT 'mm' CHECK (dimension_unit IN ('mm', 'cm', 'm')),
+        custom_fields_json TEXT NOT NULL DEFAULT '[]',
+        active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        created_by INTEGER REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
+    const catalogColumns = new Set(database.prepare('PRAGMA table_info(material_catalogs)').all().map((column) => column.name));
+    if (!catalogColumns.has('category_id')) {
+      database.exec('ALTER TABLE material_catalogs ADD COLUMN category_id INTEGER REFERENCES material_categories(id)');
+    }
+    if (!catalogColumns.has('custom_fields_json')) {
+      database.exec("ALTER TABLE material_catalogs ADD COLUMN custom_fields_json TEXT NOT NULL DEFAULT '[]'");
+    }
+    const materialColumns = new Set(database.prepare('PRAGMA table_info(materials)').all().map((column) => column.name));
+    if (!materialColumns.has('custom_attributes_json')) {
+      database.exec("ALTER TABLE materials ADD COLUMN custom_attributes_json TEXT NOT NULL DEFAULT '{}'");
+    }
+
+    const categories = database.prepare(`
+      SELECT trim(category) AS category,
+        MIN(id) AS first_catalog_id
+      FROM material_catalogs
+      WHERE trim(category) <> ''
+      GROUP BY trim(category) COLLATE NOCASE
+      ORDER BY MIN(id)
+    `).all();
+    const insertCategory = database.prepare(`
+      INSERT OR IGNORE INTO material_categories (
+        name, item_kind, stock_unit, has_grades, tracks_length, tracks_width,
+        tracks_thickness, tracks_color, tracks_finish, dimension_unit
+      )
+      SELECT trim(category), item_kind, stock_unit, has_grades, tracks_length, tracks_width,
+        tracks_thickness, tracks_color, tracks_finish, dimension_unit
+      FROM material_catalogs WHERE id = ?
+    `);
+    const linkCatalogs = database.prepare(`
+      UPDATE material_catalogs SET category_id = (
+        SELECT id FROM material_categories WHERE name = trim(material_catalogs.category) COLLATE NOCASE
+      ) WHERE category_id IS NULL
+    `);
+    for (const category of categories) insertCategory.run(category.first_catalog_id);
+    linkCatalogs.run();
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(materialCategoryTemplatesMigration);
+  }).immediate();
+}
+
 export const warehouseSchemaFreezeMigration = '20261202-warehouse-schema-freeze';
 
 /**
@@ -3346,6 +3547,8 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateMaterialsCatalogFields(database);
     migrateWarehouseSchemaFreeze(database);
     migrateMaterialReferencePrices(database);
+    migrateFlexibleMaterialCatalog(database);
+    migrateMaterialCategoryTemplates(database);
     migrateQuotationCutSnapshots(database);
     migrateWorkshopCostCloseoutMetrics(database);
     migrateQuotationIssueDocuments(database);
@@ -3860,10 +4063,6 @@ export function migrateWorkshopJobTemplates(database) {
     if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
       .get(workshopJobTemplatesMigration)) return;
 
-    const materialColumns = new Set(database.prepare('PRAGMA table_info(materials)').all().map((column) => column.name));
-    if (!materialColumns.has('face_orientation')) {
-      database.exec("ALTER TABLE materials ADD COLUMN face_orientation TEXT NOT NULL DEFAULT 'none' CHECK (face_orientation IN ('none', 'fixed'))");
-    }
     database.exec(`
       CREATE TABLE IF NOT EXISTS workshop_job_templates (
         id INTEGER PRIMARY KEY,

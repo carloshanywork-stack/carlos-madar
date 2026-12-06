@@ -6,7 +6,7 @@ import { HttpError, allowOnlyKeys, optionalText, requireObject, requireText } fr
 const TEMPLATE_FAMILIES = new Set(['sheet', 'profile', 'mixed', 'free']);
 const PART_KEYS = new Set([
   'name', 'materialCode', 'widthMm', 'heightMm', 'lengthMm', 'quantity',
-  'thicknessMm', 'color', 'finish', 'faceOrientation',
+  'thicknessMm', 'color', 'finish',
 ]);
 
 function cleanPart(value, index) {
@@ -17,10 +17,7 @@ function cleanPart(value, index) {
   for (const key of PART_KEYS) {
     const field = value[key];
     if (field === undefined || field === null) continue;
-    if (key === 'faceOrientation') {
-      if (!['none', 'fixed'].includes(field)) throw new HttpError(400, `parts[${index}].faceOrientation must be none or fixed.`);
-      part[key] = field;
-    } else if (['widthMm', 'heightMm', 'lengthMm', 'quantity', 'thicknessMm'].includes(key)) {
+    if (['widthMm', 'heightMm', 'lengthMm', 'quantity', 'thicknessMm'].includes(key)) {
       const parsed = field === '' ? '' : Number(field);
       if (parsed !== '' && (!Number.isSafeInteger(parsed) || parsed < 0)) {
         throw new HttpError(400, `parts[${index}].${key} must be a non-negative integer or blank.`);
@@ -54,11 +51,18 @@ function normalizePayload(value) {
 }
 
 function rowToTemplate(row) {
+  const payload = JSON.parse(row.payload_json);
+  if (Array.isArray(payload.parts)) {
+    payload.parts = payload.parts.map((part) => {
+      const { faceOrientation, ...currentPart } = part;
+      return currentPart;
+    });
+  }
   return {
     code: row.template_code,
     version: Number(row.version_number),
     label: row.label,
-    payload: JSON.parse(row.payload_json),
+    payload,
     active: row.active === 1,
     createdBy: row.created_by,
     createdAt: row.created_at,

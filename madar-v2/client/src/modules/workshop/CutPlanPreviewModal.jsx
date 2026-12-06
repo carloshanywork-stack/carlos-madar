@@ -8,20 +8,31 @@ import Modal from '../../components/ui/Modal.jsx';
 import { Input, Select } from '../../components/ui/Field.jsx';
 
 function emptyPart() {
-  return { name: '', materialCode: '', widthMm: '', heightMm: '', lengthMm: '', quantity: '1', thicknessMm: '', color: '', finish: '', faceOrientation: 'none' };
+  return { name: '', materialCode: '', widthMm: '', heightMm: '', lengthMm: '', quantity: '1', thicknessMm: '', color: '', finish: '' };
 }
 
 function profileDimensions(material) {
-  if (String(material.family ?? '').toLowerCase() !== 'profile') return null;
+  const isProfile = String(material.item_kind ?? material.type ?? '').toLowerCase() === 'profile'
+    || String(material.family ?? '').toLowerCase() === 'profile';
+  if (!isProfile) return null;
   const spec = String(material.specification ?? '');
-  const match = /([0-9]+(?:\.[0-9]+)?)\s*[×xX]\s*([0-9]+(?:\.[0-9]+)?)\s*[×xX]\s*([0-9]+(?:\.[0-9]+)?)\s*مم\s*[؛;]\s*طول العود\s*([0-9]+(?:\.[0-9]+)?)\s*مم/u.exec(spec);
+  const match = /([0-9]+(?:\.[0-9]+)?)\s*[×xX]\s*([0-9]+(?:\.[0-9]+)?)\s*[×xX]\s*([0-9]+(?:\.[0-9]+)?)\s*مم(?:\s*[؛;]\s*طول العود\s*([0-9]+(?:\.[0-9]+)?)\s*مم)?/u.exec(spec);
   if (!match) return null;
+  const lengthMm = material.dimensions?.heightMm ?? (match[4] ? Number(match[4]) : null);
+  if (!lengthMm) return null;
   return {
     sectionWidthMm: Number(match[1]),
     sectionHeightMm: Number(match[2]),
     thicknessMicrons: Math.round(Number(match[3]) * 1000),
-    lengthMm: Number(match[4]),
+    lengthMm: Number(lengthMm),
   };
+}
+
+function materialThicknessMm(material) {
+  const thickness = material?.dimensions?.thicknessMm;
+  if (thickness !== null && thickness !== undefined) return thickness;
+  const profile = profileDimensions(material);
+  return profile ? profile.thicknessMicrons / 1000 : null;
 }
 
 function offcutDimensionsMm(dimensions) {
@@ -50,7 +61,6 @@ function catalogEntry(material) {
     materialType: material.type ?? null,
     color: material.color ?? null,
     finish: material.finish ?? null,
-    faceOrientation: material.face_orientation ?? 'none',
     thicknessMicrons: dimensions.thicknessMicrons ?? (dimensions.thicknessMm == null ? null : Math.round(dimensions.thicknessMm * 1000)),
     dimensions: dimensions.widthMm && dimensions.heightMm
       ? { widthMm: dimensions.widthMm, heightMm: dimensions.heightMm }
@@ -71,13 +81,42 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
   const offcuts = Array.isArray(offcutsData) ? offcutsData : [];
   const templates = templatesData?.templates ?? [];
   const managedTemplates = managedTemplatesData?.templates ?? [];
-  const selectableMaterials = useMemo(() => materials.filter((material) => (
-    material.dimensions?.widthMm && material.dimensions?.heightMm
-  ) || profileDimensions(material)), [materials]);
-  const materialByCode = useMemo(() => new Map(selectableMaterials.map((material) => [material.code, material])), [selectableMaterials]);
+  const [parts, setParts] = useState([emptyPart()]);
+  const [materialFilters, setMaterialFilters] = useState({ category: '', color: '', thickness: '', grade: '' });
+  const cuttableMaterials = useMemo(() => materials.filter((material) => {
+    if (profileDimensions(material)) return true;
+    if (material.item_kind === 'profile') return false;
+    return Boolean(material.dimensions?.widthMm && material.dimensions?.heightMm);
+  }), [materials]);
+  const categoryOptions = useMemo(() => [...new Set(cuttableMaterials.map((material) => material.catalog_category || material.family || 'مواد عامة'))].sort(), [cuttableMaterials]);
+  const categoryMaterials = useMemo(() => cuttableMaterials.filter((material) =>
+    !materialFilters.category || (material.catalog_category || material.family || 'مواد عامة') === materialFilters.category),
+  [cuttableMaterials, materialFilters.category]);
+  const colorOptions = useMemo(() => [...new Set(categoryMaterials.map((material) => material.color).filter(Boolean))].sort(), [categoryMaterials]);
+  const colorMaterials = useMemo(() => categoryMaterials.filter((material) =>
+    !materialFilters.color || material.color === materialFilters.color), [categoryMaterials, materialFilters.color]);
+  const thicknessOptions = useMemo(() => [...new Set(colorMaterials.map((material) => {
+    const thickness = materialThicknessMm(material);
+    return thickness == null ? null : String(thickness);
+  }).filter(Boolean))].sort((first, second) => Number(first) - Number(second)), [colorMaterials]);
+  const thicknessMaterials = useMemo(() => colorMaterials.filter((material) => {
+    if (!materialFilters.thickness) return true;
+    const thickness = materialThicknessMm(material);
+    return thickness != null && String(thickness) === materialFilters.thickness;
+  }), [colorMaterials, materialFilters.thickness]);
+  const gradeOptions = useMemo(() => [...new Set(thicknessMaterials.map((material) => material.grade_label).filter(Boolean))].sort(), [thicknessMaterials]);
+  const filteredMaterials = useMemo(() => {
+    const selectedCodes = new Set(parts.map((part) => part.materialCode).filter(Boolean));
+    return cuttableMaterials.filter((material) => selectedCodes.has(material.code)
+      || ((!materialFilters.category || (material.catalog_category || material.family || 'مواد عامة') === materialFilters.category)
+        && (!materialFilters.color || material.color === materialFilters.color)
+        && (!materialFilters.thickness || String(materialThicknessMm(material)) === materialFilters.thickness)
+        && (!materialFilters.grade || material.grade_label === materialFilters.grade)));
+  }, [cuttableMaterials, materialFilters, parts]);
+  const materialByCode = useMemo(() => new Map(cuttableMaterials.map((material) => [material.code, material])), [cuttableMaterials]);
+  const selectableMaterials = filteredMaterials;
   const [kerfMm, setKerfMm] = useState('3');
   const [rotationAllowed, setRotationAllowed] = useState('no');
-  const [parts, setParts] = useState([emptyPart()]);
   const [templateCode, setTemplateCode] = useState('manual');
   const [templateSnapshot, setTemplateSnapshot] = useState(null);
   const [templateManagerOpen, setTemplateManagerOpen] = useState(false);
@@ -101,7 +140,6 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
         thicknessMm: material?.dimensions?.thicknessMm ?? (profile ? profile.thicknessMicrons / 1000 : ''),
         color: material?.color ?? '',
         finish: material?.finish ?? '',
-        faceOrientation: material?.face_orientation === 'fixed' ? 'fixed' : 'none',
       };
     }));
   }
@@ -120,7 +158,7 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
     return kerfMm !== '3' || rotationAllowed !== 'no' || selectedOffcutIds.length > 0
       || parts.some((part) => Object.entries(part).some(([key, value]) => {
         if (key === 'quantity') return value !== '1';
-        return key !== 'faceOrientation' && value !== '' && value !== 'none';
+        return value !== '' && value !== 'none';
       }));
   }
 
@@ -139,13 +177,13 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
     const nextParts = (payload.parts ?? []).map((saved) => {
       const requestedMaterial = String(saved.materialCode ?? '');
       const material = materialByCode.get(requestedMaterial);
+      const savedPart = Object.fromEntries(Object.entries(saved).filter(([key]) => key !== 'faceOrientation'));
       return {
-        ...emptyPart(), ...saved,
+        ...emptyPart(), ...savedPart,
         materialCode: material ? requestedMaterial : '',
         thicknessMm: saved.thicknessMm ?? material?.dimensions?.thicknessMm ?? '',
         color: saved.color ?? material?.color ?? '',
         finish: saved.finish ?? material?.finish ?? '',
-        faceOrientation: saved.faceOrientation === 'fixed' || material?.face_orientation === 'fixed' ? 'fixed' : 'none',
       };
     });
     setParts(nextParts.length ? nextParts : [emptyPart()]);
@@ -161,7 +199,6 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
     if (nextParts.some((part) => part.widthMm || part.heightMm || part.lengthMm)) filled.push('الأبعاد');
     if (nextParts.some((part) => part.quantity)) filled.push('العدد');
     if (nextParts.some((part) => part.thicknessMm !== '' || part.color || part.finish)) filled.push('السمك واللون والتشطيب');
-    if (nextParts.some((part) => part.faceOrientation === 'fixed')) filled.push('اتجاه القطعة');
     if (payload.kerfMm !== '' && payload.kerfMm !== undefined) filled.push('عرض القطع (Kerf)');
     if (payload.rotationAllowed !== undefined) filled.push(`خيار اللف 90° (${payload.rotationAllowed ? 'مفعّل' : 'مغلق'})`);
     const missingCodes = [...new Set((payload.parts ?? []).map((part) => part.materialCode).filter((materialCode) => materialCode && !materialByCode.has(materialCode)))];
@@ -262,7 +299,6 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
             thicknessMicrons: part.thicknessMm !== '' ? Math.round(Number(part.thicknessMm) * 1000) : catalogEntry(material).thicknessMicrons ?? 0,
             color: part.color || material.color || '',
             finish: part.finish || material.finish || '',
-            faceOrientation: part.faceOrientation === 'fixed' || material.face_orientation === 'fixed' ? 'fixed' : 'none',
           },
         });
       }
@@ -400,11 +436,24 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
         </div>
         {templateMessage && <div className="madar-alert madar-alert-info" role="status">{templateMessage}</div>}
 
+        <div className="madar-cut-material-filters" aria-label="تصفية خامات القص">
+          <Select label="الفئة" value={materialFilters.category} onChange={(event) => setMaterialFilters({ category: event.target.value, color: '', thickness: '', grade: '' })}>
+            <option value="">كل الفئات</option>{categoryOptions.map((category) => <option key={category} value={category}>{category}</option>)}
+          </Select>
+          <Select label="اللون" value={materialFilters.color} onChange={(event) => setMaterialFilters((current) => ({ ...current, color: event.target.value, thickness: '', grade: '' }))}>
+            <option value="">كل الألوان</option>{colorOptions.map((color) => <option key={color} value={color}>{color}</option>)}
+          </Select>
+          <Select label="السمك (مم)" value={materialFilters.thickness} onChange={(event) => setMaterialFilters((current) => ({ ...current, thickness: event.target.value, grade: '' }))}>
+            <option value="">كل السماكات</option>{thicknessOptions.map((thickness) => <option key={thickness} value={thickness}>{thickness}</option>)}
+          </Select>
+          <Select label="الدرجة" value={materialFilters.grade} onChange={(event) => setMaterialFilters((current) => ({ ...current, grade: event.target.value }))}>
+            <option value="">كل الدرجات</option>{gradeOptions.map((grade) => <option key={grade} value={grade}>{grade}</option>)}
+          </Select>
+        </div>
         <div className="madar-cut-plan-parts">
           {parts.map((part, index) => {
             const material = materialByCode.get(part.materialCode);
             const profile = material ? profileDimensions(material) : null;
-            const materialFixed = material?.face_orientation === 'fixed';
             return (
               <div key={index} className="madar-cut-plan-part-row">
                 <Input className="madar-cut-part-name" label="اسم القطعة" value={part.name}
@@ -421,7 +470,10 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
                     const price = canViewFinance
                       ? ` · ${unitCost == null ? 'سعر غير مسجل' : formatMoney(unitCost)}`
                       : '';
-                    return <option key={option.id} value={option.code} title={`${option.name} · SKU ${option.sku || option.code}`}>{option.name} · SKU {option.sku || option.code} · {available}{reserved}{price}{option.face_orientation === 'fixed' ? ' · اتجاه ثابت' : ''}</option>;
+                    const grade = option.grade_label ? ` · ${option.grade_label}` : '';
+                    const stockDimensions = option.dimensions?.widthMm && option.dimensions?.heightMm
+                      ? ` · خامة ${option.dimensions.widthMm}×${option.dimensions.heightMm} مم` : '';
+                    return <option key={option.id} value={option.code} title={`${option.catalog_name || option.name} · ${grade} · SKU ${option.sku || option.code}`}>{option.catalog_name || option.name}{grade} · SKU {option.sku || option.code}{stockDimensions} · {available}{reserved}{price}</option>;
                   })}
                 </Select>
                 {profile ? (
@@ -429,9 +481,9 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
                     type="number" min="1" value={part.lengthMm} onChange={(event) => updatePart(index, 'lengthMm', event.target.value)} />
                 ) : (
                   <>
-                    <Input label="الطول (مم)" type="number" min="1" value={part.widthMm}
+                    <Input label="طول القطعة المطلوبة (مم)" type="number" min="1" value={part.widthMm}
                       onChange={(event) => updatePart(index, 'widthMm', event.target.value)} />
-                    <Input label="العرض (مم)" type="number" min="1" value={part.heightMm}
+                    <Input label="عرض القطعة المطلوبة (مم)" type="number" min="1" value={part.heightMm}
                       onChange={(event) => updatePart(index, 'heightMm', event.target.value)} />
                   </>
                 )}
@@ -446,11 +498,6 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
                     onChange={(event) => updatePart(index, 'color', event.target.value)} />
                   <Input label="التشطيب" value={part.finish}
                     onChange={(event) => updatePart(index, 'finish', event.target.value)} />
-                  {!profile && <Select label="اتجاه القطعة" value={materialFixed ? 'fixed' : part.faceOrientation}
-                    disabled={materialFixed} onChange={(event) => updatePart(index, 'faceOrientation', event.target.value)}>
-                    <option value="none">يمكن تدويرها</option><option value="fixed">اتجاه ثابت</option>
-                  </Select>}
-                  {materialFixed && <div className="madar-small madar-alert madar-alert-warning">اللف ممنوع: اتجاه الخامة ثابت حسب بطاقة المخزون.</div>}
                 </div>}
               </div>
             );
@@ -472,8 +519,6 @@ export default function CutPlanPreviewModal({ open, onClose, materials = [], can
                 <option value="yes">السماح باللف 90°</option>
               </select>
               <small>ممكن يوفر خامة. اقفله لو اتجاه النقشة أو عروق الخشب لازم يفضل ثابت</small>
-              {parts.some((part) => part.faceOrientation === 'fixed' || materialByCode.get(part.materialCode)?.face_orientation === 'fixed')
-                && <small className="madar-cut-fixed-note">القطع ذات الاتجاه الثابت ستظل بلا لف حتى مع تفعيل هذا الخيار.</small>}
             </label>
           </div>
         </details>}

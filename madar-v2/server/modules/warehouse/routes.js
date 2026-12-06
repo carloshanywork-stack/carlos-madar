@@ -4,6 +4,11 @@ import { isFinanceOrAdmin, requireFinanceOrAdmin, requireWarehouseMutationAccess
 import { financeAware as roleAware } from '../visibility.js';
 import {
   createMaterial,
+  createMaterialCatalog,
+  createMaterialCategory,
+  listMaterialCategories,
+  updateMaterialCategory,
+  addMaterialGrade,
   createOffcut,
   getLowStockMaterials,
   getMaterialCostFigures,
@@ -17,7 +22,6 @@ import {
   scanCatalogIdentityConflicts,
   sellScrap,
   updateMaterialReplacementCost,
-  updateMaterialFaceOrientation,
 } from './service.js';
 import { reconcileStockCount, startStockCount } from './stock-count.service.js';
 import { buildWarehouseWorkbook } from './export.js';
@@ -28,9 +32,12 @@ function requireMaterialReferencePriceAccess(req, res, next) {
   const referencePriceFields = [
     'referencePriceListKey', 'referencePriceEffectiveDate', 'referencePriceUnit',
     'referenceGrade1PriceCents', 'referenceGrade2PriceCents', 'referenceGrade3PriceCents',
+    'referencePriceCents',
   ];
   const includesReferencePrices = referencePriceFields.some((key) =>
-    Object.prototype.hasOwnProperty.call(req.body ?? {}, key));
+    Object.prototype.hasOwnProperty.call(req.body ?? {}, key))
+    || (Array.isArray(req.body?.variants) && req.body.variants.some((variant) =>
+      Object.prototype.hasOwnProperty.call(variant ?? {}, 'referencePriceCents')));
   if (!includesReferencePrices) {
     next();
     return;
@@ -61,6 +68,26 @@ router.get('/materials', (req, res) => {
   res.json(roleAware(materials, req));
 });
 
+router.get('/material-categories', (req, res) => {
+  res.json(listMaterialCategories());
+});
+
+router.post('/material-categories', requireWarehouseMutationAccess, (req, res, next) => {
+  try {
+    res.status(201).json(createMaterialCategory(req.body, requestActorId(req)));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.patch('/material-categories/:id', requireWarehouseMutationAccess, (req, res, next) => {
+  try {
+    res.json(updateMaterialCategory(req.params.id, req.body, requestActorId(req)));
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/materials/low-stock', (req, res) => {
   res.json(roleAware(getLowStockMaterials(), req));
 });
@@ -69,18 +96,22 @@ router.post('/materials', requireWarehouseMutationAccess, requireMaterialReferen
   res.status(201).json(roleAware(createMaterial(req.body, requestActorId(req)), req));
 });
 
-router.post('/materials/:id/replacement-cost', requireWarehouseMutationAccess, (req, res, next) => {
+router.post('/materials/catalogs', requireWarehouseMutationAccess, requireMaterialReferencePriceAccess, (req, res) => {
+  res.status(201).json(roleAware(createMaterialCatalog(req.body, requestActorId(req)), req));
+});
+
+router.post('/materials/catalogs/:catalogId/grades', requireWarehouseMutationAccess, requireMaterialReferencePriceAccess, (req, res, next) => {
   try {
-    const costCents = req.body?.replacementCostCents ?? req.body?.replacement_cost_cents;
-    res.json(roleAware(updateMaterialReplacementCost(req.params.id, costCents, requestActorId(req)), req));
+    res.status(201).json(roleAware(addMaterialGrade(req.params.catalogId, req.body, requestActorId(req)), req));
   } catch (error) {
     next(error);
   }
 });
 
-router.patch('/materials/:id/face-orientation', requireWarehouseMutationAccess, (req, res, next) => {
+router.post('/materials/:id/replacement-cost', requireWarehouseMutationAccess, (req, res, next) => {
   try {
-    res.json(roleAware(updateMaterialFaceOrientation(req.params.id, req.body?.faceOrientation, requestActorId(req)), req));
+    const costCents = req.body?.replacementCostCents ?? req.body?.replacement_cost_cents;
+    res.json(roleAware(updateMaterialReplacementCost(req.params.id, costCents, requestActorId(req)), req));
   } catch (error) {
     next(error);
   }

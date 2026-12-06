@@ -50,7 +50,15 @@ function postWorkshopMovementLedger(database, movementId, eventKey, amountCents,
 // runtime code only verifies them so a half-migrated database fails closed
 // instead of silently mutating its own schema during a business operation.
 const REQUIRED_WAREHOUSE_COLUMNS = Object.freeze({
-  materials: ['is_customer_owned', 'client_id', 'weighted_average_cost_cents', 'replacement_cost_cents', 'face_orientation'],
+  materials: ['is_customer_owned', 'client_id', 'weighted_average_cost_cents', 'replacement_cost_cents', 'catalog_id', 'grade_label', 'custom_attributes_json'],
+  material_catalogs: [
+    'category_id', 'custom_fields_json', 'name', 'category', 'item_kind', 'stock_unit', 'has_grades',
+    'tracks_length', 'tracks_width', 'tracks_thickness', 'tracks_color', 'tracks_finish', 'dimension_unit', 'active',
+  ],
+  material_categories: [
+    'name', 'item_kind', 'stock_unit', 'has_grades', 'tracks_length', 'tracks_width', 'tracks_thickness',
+    'tracks_color', 'tracks_finish', 'dimension_unit', 'custom_fields_json', 'active',
+  ],
   secondary_warehouse_offcuts: [
     'is_scrap', 'client_id', 'is_customer_owned', 'location', 'finish', 'tag_code', 'material_kind',
     'length_mm', 'width_mm', 'section_width_mm', 'section_height_mm', 'thickness_microns', 'color',
@@ -244,6 +252,7 @@ function recordStockAudit(database, actorId, entityType, entityId, action, oldVa
 }
 
 export function listMaterials(database = db) {
+  ensureWarehouseSchema(database);
   const tableCols = database.prepare('PRAGMA table_info(materials)').all();
   const hasReserved = tableCols.some((c) => c.name === 'reserved_stock');
   const reservedCol = hasReserved ? 'COALESCE(reserved_stock, 0) AS reserved_stock,' : '0 AS reserved_stock,';
@@ -252,14 +261,26 @@ export function listMaterials(database = db) {
   const hasReplacement = tableCols.some((c) => c.name === 'replacement_cost_cents');
   const replacementCol = hasReplacement ? 'COALESCE(replacement_cost_cents, unit_cost_cents, 0) AS replacement_cost_cents,' : 'unit_cost_cents AS replacement_cost_cents,';
   const materials = database.prepare(`
-    SELECT id, code, name, specification, unit, stock, ${reservedCol} ${weightedCol} ${replacementCol} min_stock,
-      unit_cost_cents, active, created_at,${['family','sku','type','color','finish','thickness_mm','thickness_microns','width_mm','height_mm','barcode','face_orientation'].map((c)=>`\n      ${tableCols.some((col)=>col.name===c) ? c : `NULL AS ${c}`}`).join(',')}
+    SELECT materials.id, materials.code, materials.name, materials.specification, materials.unit,
+      materials.stock, ${reservedCol} ${weightedCol} ${replacementCol} materials.min_stock,
+      materials.unit_cost_cents, materials.active, materials.created_at, materials.catalog_id, materials.grade_label,
+      catalogs.name AS catalog_name, catalogs.category AS catalog_category,
+      catalogs.category_id, catalogs.custom_fields_json AS catalog_custom_fields_json,
+      materials.custom_attributes_json,
+      catalogs.item_kind, catalogs.has_grades, catalogs.tracks_length, catalogs.tracks_width,
+      catalogs.tracks_thickness, catalogs.tracks_color, catalogs.tracks_finish,
+      catalogs.dimension_unit,
+      ${['family','sku','type','color','finish','thickness_mm','thickness_microns','width_mm','height_mm','barcode'].map((c)=>`\n      ${tableCols.some((col)=>col.name===c) ? `materials.${c}` : `NULL AS ${c}`}`).join(',')}
     FROM materials
-    WHERE active = 1 AND deleted_at IS NULL
-    ORDER BY name COLLATE NOCASE, code COLLATE NOCASE, id
+    LEFT JOIN material_catalogs catalogs ON catalogs.id = materials.catalog_id
+    WHERE materials.active = 1 AND materials.deleted_at IS NULL
+    ORDER BY COALESCE(catalogs.category, materials.family, 'مواد عامة') COLLATE NOCASE,
+      COALESCE(catalogs.name, materials.name) COLLATE NOCASE, materials.grade_label COLLATE NOCASE,
+      materials.code COLLATE NOCASE, materials.id
   `).all();
   const materialIds = new Set(materials.map((material) => material.id));
   const referencesByMaterial = new Map();
+  const referencesByCatalog = new Map();
   if (materialIds.size) {
     for (const reference of database.prepare(`
       SELECT material_id, list_key, grade_1_price_cents, grade_2_price_cents,
@@ -275,9 +296,27 @@ export function listMaterials(database = db) {
       referencesByMaterial.set(reference.material_id, items);
     }
   }
+  const catalogIds = new Set(materials.map((material) => material.catalog_id).filter(Boolean));
+  if (catalogIds.size) {
+    for (const reference of database.prepare(`
+      SELECT catalog_id, grade_label, list_key, price_cents, currency, price_unit,
+        effective_date, source_document, source_page
+      FROM material_catalog_reference_prices
+      WHERE catalog_id IN (SELECT id FROM material_catalogs WHERE active = 1)
+      ORDER BY effective_date DESC, id DESC
+    `).all()) {
+      if (!catalogIds.has(reference.catalog_id)) continue;
+      const items = referencesByCatalog.get(reference.catalog_id) ?? [];
+      items.push(reference);
+      referencesByCatalog.set(reference.catalog_id, items);
+    }
+  }
   return materials.map((material) => ({
     ...material,
+    custom_attributes: JSON.parse(material.custom_attributes_json || '{}'),
+    custom_field_definitions: JSON.parse(material.catalog_custom_fields_json || '[]'),
     reference_prices: referencesByMaterial.get(material.id) ?? [],
+    catalog_reference_prices: referencesByCatalog.get(material.catalog_id) ?? [],
     is_low_stock: material.stock <= material.min_stock,
     dimensions: materialDimensionsOf(material),
     dimension_review_required: materialDimensionReviewRequired(material),
@@ -292,7 +331,8 @@ export function materialDimensionsOf(material) {
   const thicknessMicrons = material.thickness_microns ?? null;
   if (widthMm == null && heightMm == null && thicknessMicrons == null && material.thickness_mm == null) return null;
   return {
-    ...(widthMm != null && heightMm != null ? { widthMm, heightMm } : {}),
+    ...(widthMm != null ? { widthMm } : {}),
+    ...(heightMm != null ? { heightMm } : {}),
     ...(thicknessMicrons != null ? { thicknessMicrons, thicknessMm: Math.round(thicknessMicrons / 1000) }
       : material.thickness_mm != null ? { thicknessMm: material.thickness_mm } : {}),
   };
@@ -386,13 +426,485 @@ function assertCatalogIdentityAvailable(database, { sku, barcode }) {
   }
 }
 
+const CATALOG_UNIT_TO_MM = Object.freeze({ mm: 1, cm: 10, m: 1000 });
+const MATERIAL_REFERENCE_LISTS = new Set(['consumer', 'economic', 'glass_alternative']);
+const CUSTOM_FIELD_TYPES = new Set(['text', 'number', 'select', 'boolean']);
+
+function normalizeCustomFieldDefinitions(value) {
+  if (!Array.isArray(value) || value.length > 30) {
+    throw new HttpError(400, 'customFields must contain no more than 30 field definitions.');
+  }
+  const keys = new Set();
+  return value.map((raw, index) => {
+    const field = requireObject(raw, `customFields[${index}]`);
+    allowOnlyKeys(field, ['key', 'label', 'type', 'required', 'options', 'unit']);
+    const key = requireText(field.key, `customFields[${index}].key`, { maxLength: 40 })
+      .trim().toLowerCase();
+    if (!/^[a-z][a-z0-9_]*$/.test(key)) {
+      throw new HttpError(400, `customFields[${index}].key must use lowercase English letters, digits, and underscores.`);
+    }
+    if (keys.has(key)) throw new HttpError(400, `Custom field key ${key} is duplicated.`);
+    keys.add(key);
+    const type = field.type ?? 'text';
+    if (!CUSTOM_FIELD_TYPES.has(type)) throw new HttpError(400, `customFields[${index}].type is unsupported.`);
+    const options = field.options === undefined ? [] : field.options;
+    if (!Array.isArray(options) || options.length > 100) {
+      throw new HttpError(400, `customFields[${index}].options must be a list of at most 100 values.`);
+    }
+    const normalizedOptions = options.map((option, optionIndex) =>
+      requireText(option, `customFields[${index}].options[${optionIndex}]`, { maxLength: 80 }));
+    if (type === 'select' && (!normalizedOptions.length || new Set(normalizedOptions).size !== normalizedOptions.length)) {
+      throw new HttpError(400, `customFields[${index}] select fields require unique options.`);
+    }
+    if (type !== 'select' && normalizedOptions.length) {
+      throw new HttpError(400, `customFields[${index}] options are only valid for select fields.`);
+    }
+    const unit = field.unit === undefined || field.unit === ''
+      ? null : requireText(field.unit, `customFields[${index}].unit`, { maxLength: 20 });
+    if (unit && type !== 'number') {
+      throw new HttpError(400, `customFields[${index}].unit is only valid for number fields.`);
+    }
+    return {
+      key,
+      label: requireText(field.label, `customFields[${index}].label`, { maxLength: 80 }),
+      type,
+      required: field.required === undefined ? false : catalogFlag(field.required, `customFields[${index}].required`),
+      options: normalizedOptions,
+      ...(unit ? { unit } : {}),
+    };
+  });
+}
+
+function normalizeMaterialCategory(input) {
+  const body = requireObject(input, 'category');
+  allowOnlyKeys(body, [
+    'name', 'itemKind', 'stockUnit', 'hasGrades', 'tracksLength', 'tracksWidth',
+    'tracksThickness', 'tracksColor', 'tracksFinish', 'dimensionUnit', 'customFields',
+  ]);
+  const itemKind = body.itemKind ?? 'other';
+  if (!['panel', 'profile', 'consumable', 'other'].includes(itemKind)) {
+    throw new HttpError(400, 'itemKind must be panel, profile, consumable, or other.');
+  }
+  const dimensionUnit = body.dimensionUnit ?? 'mm';
+  if (!Object.hasOwn(CATALOG_UNIT_TO_MM, dimensionUnit)) throw new HttpError(400, 'dimensionUnit must be mm, cm, or m.');
+  const category = {
+    name: requireText(body.name, 'name', { maxLength: 100 }).trim(),
+    itemKind,
+    stockUnit: requireText(body.stockUnit, 'stockUnit', { maxLength: 50 }).trim(),
+    hasGrades: body.hasGrades === undefined ? false : catalogFlag(body.hasGrades, 'hasGrades'),
+    tracksLength: body.tracksLength === undefined ? false : catalogFlag(body.tracksLength, 'tracksLength'),
+    tracksWidth: body.tracksWidth === undefined ? false : catalogFlag(body.tracksWidth, 'tracksWidth'),
+    tracksThickness: body.tracksThickness === undefined ? false : catalogFlag(body.tracksThickness, 'tracksThickness'),
+    tracksColor: body.tracksColor === undefined ? false : catalogFlag(body.tracksColor, 'tracksColor'),
+    tracksFinish: body.tracksFinish === undefined ? false : catalogFlag(body.tracksFinish, 'tracksFinish'),
+    dimensionUnit,
+    customFields: normalizeCustomFieldDefinitions(body.customFields ?? []),
+  };
+  if (category.itemKind === 'panel' && (!category.tracksLength || !category.tracksWidth)) {
+    throw new HttpError(400, 'Panel categories must track length and width.');
+  }
+  if (category.itemKind === 'consumable'
+    && (category.tracksLength || category.tracksWidth || category.tracksThickness || category.tracksColor || category.tracksFinish)) {
+    throw new HttpError(400, 'Consumable categories cannot track panel dimensions or surface properties.');
+  }
+  return category;
+}
+
+function categoryRow(row) {
+  if (!row) return null;
+  return { ...row, custom_fields: JSON.parse(row.custom_fields_json || '[]') };
+}
+
+export function listMaterialCategories(database = db) {
+  ensureWarehouseSchema(database);
+  return database.prepare('SELECT * FROM material_categories WHERE active = 1 ORDER BY name COLLATE NOCASE')
+    .all().map(categoryRow);
+}
+
+export function createMaterialCategory(input, actorId = null, database = db) {
+  ensureWarehouseSchema(database);
+  const category = normalizeMaterialCategory(input);
+  try {
+    const result = database.prepare(`
+      INSERT INTO material_categories (
+        name, item_kind, stock_unit, has_grades, tracks_length, tracks_width,
+        tracks_thickness, tracks_color, tracks_finish, dimension_unit, custom_fields_json, created_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(category.name, category.itemKind, category.stockUnit, Number(category.hasGrades),
+      Number(category.tracksLength), Number(category.tracksWidth), Number(category.tracksThickness),
+      Number(category.tracksColor), Number(category.tracksFinish), category.dimensionUnit,
+      JSON.stringify(category.customFields), actorId);
+    const created = database.prepare('SELECT * FROM material_categories WHERE id = ?').get(Number(result.lastInsertRowid));
+    recordStockAudit(database, actorId, 'material_category', created.id, 'create', null, category);
+    return categoryRow(created);
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw new HttpError(409, 'A material category with this name already exists.');
+    throw error;
+  }
+}
+
+export function updateMaterialCategory(categoryIdValue, input, actorId = null, database = db) {
+  ensureWarehouseSchema(database);
+  const categoryId = positiveId(categoryIdValue, 'categoryId');
+  const existing = database.prepare('SELECT * FROM material_categories WHERE id = ? AND active = 1').get(categoryId);
+  if (!existing) throw new HttpError(404, 'Active material category was not found.');
+  const category = normalizeMaterialCategory(input);
+  try {
+    database.transaction(() => {
+      database.prepare(`
+        UPDATE material_categories SET name = ?, item_kind = ?, stock_unit = ?, has_grades = ?,
+          tracks_length = ?, tracks_width = ?, tracks_thickness = ?, tracks_color = ?, tracks_finish = ?,
+          dimension_unit = ?, custom_fields_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+      `).run(category.name, category.itemKind, category.stockUnit, Number(category.hasGrades),
+        Number(category.tracksLength), Number(category.tracksWidth), Number(category.tracksThickness),
+        Number(category.tracksColor), Number(category.tracksFinish), category.dimensionUnit,
+        JSON.stringify(category.customFields), categoryId);
+      if (existing.name !== category.name) {
+        database.prepare('UPDATE material_catalogs SET category = ? WHERE category_id = ?')
+          .run(category.name, categoryId);
+        database.prepare(`UPDATE materials SET family = ? WHERE catalog_id IN (
+          SELECT id FROM material_catalogs WHERE category_id = ?
+        )`).run(category.name, categoryId);
+      }
+      recordStockAudit(database, actorId, 'material_category', categoryId, 'update',
+        categoryRow(existing), category);
+    }).immediate();
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw new HttpError(409, 'A material category with this name already exists.');
+    throw error;
+  }
+  return categoryRow(database.prepare('SELECT * FROM material_categories WHERE id = ?').get(categoryId));
+}
+
+function normalizeCustomAttributes(value, fields, index) {
+  const attributes = requireObject(value ?? {}, `variants[${index}].customAttributes`);
+  const allowedKeys = new Set(fields.map((field) => field.key));
+  for (const key of Object.keys(attributes)) {
+    if (!allowedKeys.has(key)) throw new HttpError(400, `Custom attribute ${key} is not defined for this category.`);
+  }
+  return Object.fromEntries(fields.flatMap((field) => {
+    const raw = attributes[field.key];
+    if (raw === undefined || raw === null || raw === '') {
+      if (field.required) throw new HttpError(400, `variants[${index}].${field.key} is required.`);
+      return [];
+    }
+    if (field.type === 'text') return [[field.key, requireText(raw, field.key, { maxLength: 500 }).trim()]];
+    if (field.type === 'number') {
+      const number = typeof raw === 'number' ? raw : Number(raw);
+      if (!Number.isFinite(number)) throw new HttpError(400, `variants[${index}].${field.key} must be a number.`);
+      return [[field.key, number]];
+    }
+    if (field.type === 'select') {
+      const option = requireText(raw, field.key, { maxLength: 80 }).trim();
+      if (!field.options.includes(option)) throw new HttpError(400, `variants[${index}].${field.key} is not an allowed option.`);
+      return [[field.key, option]];
+    }
+    if (typeof raw !== 'boolean') throw new HttpError(400, `variants[${index}].${field.key} must be true or false.`);
+    return [[field.key, raw]];
+  }));
+}
+
+function catalogFlag(value, label) {
+  if (typeof value !== 'boolean') throw new HttpError(400, `${label} must be true or false.`);
+  return value;
+}
+
+function catalogDimension(value, unit, label, multiplier = 1) {
+  if (value === undefined || value === null || value === '') return null;
+  const validString = typeof value === 'string' && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim());
+  if (!(typeof value === 'number' && Number.isFinite(value)) && !validString) {
+    throw new HttpError(400, `${label} must be a finite positive number.`);
+  }
+  const number = Number(value);
+  const canonical = number * CATALOG_UNIT_TO_MM[unit] * multiplier;
+  if (!Number.isFinite(canonical) || canonical <= 0 || !Number.isSafeInteger(canonical)) {
+    throw new HttpError(400, `${label} cannot be represented at the supported precision for ${unit}.`);
+  }
+  return canonical;
+}
+
+function normalizeCatalogConfig(input) {
+  const body = requireObject(input, 'catalog');
+  allowOnlyKeys(body, [
+    'name', 'category', 'categoryId', 'itemKind', 'stockUnit', 'hasGrades', 'tracksLength', 'tracksWidth',
+    'tracksThickness', 'tracksColor', 'tracksFinish', 'dimensionUnit', 'referencePriceListKey',
+    'referencePriceEffectiveDate', 'referencePriceUnit', 'variants',
+  ]);
+  const itemKind = body.itemKind ?? 'other';
+  if (!['panel', 'profile', 'consumable', 'other'].includes(itemKind)) {
+    throw new HttpError(400, 'itemKind must be panel, profile, consumable, or other.');
+  }
+  const dimensionUnit = body.dimensionUnit ?? 'mm';
+  if (!Object.hasOwn(CATALOG_UNIT_TO_MM, dimensionUnit)) {
+    throw new HttpError(400, 'dimensionUnit must be mm, cm, or m.');
+  }
+  const category = optionalCatalogText(body.category, 'category') ?? 'مواد عامة';
+  if (category.length > 100) throw new HttpError(400, 'category must not exceed 100 characters.');
+  const config = {
+    name: requireText(body.name, 'name', { maxLength: 200 }),
+    category,
+    itemKind,
+    stockUnit: requireText(body.stockUnit, 'stockUnit', { maxLength: 50 }),
+    hasGrades: catalogFlag(body.hasGrades, 'hasGrades'),
+    tracksLength: catalogFlag(body.tracksLength, 'tracksLength'),
+    tracksWidth: catalogFlag(body.tracksWidth, 'tracksWidth'),
+    tracksThickness: catalogFlag(body.tracksThickness, 'tracksThickness'),
+    tracksColor: catalogFlag(body.tracksColor, 'tracksColor'),
+    tracksFinish: catalogFlag(body.tracksFinish, 'tracksFinish'),
+    dimensionUnit,
+    categoryId: body.categoryId === undefined || body.categoryId === null
+      ? null : positiveId(body.categoryId, 'categoryId'),
+    customFields: [],
+  };
+  if (config.itemKind === 'panel' && (!config.tracksLength || !config.tracksWidth)) {
+    throw new HttpError(400, 'A panel catalog must track both length and width.');
+  }
+  if (config.itemKind === 'consumable'
+    && (config.tracksLength || config.tracksWidth || config.tracksThickness || config.tracksColor || config.tracksFinish)) {
+    throw new HttpError(400, 'Consumable catalogs do not use panel dimensions or surface properties.');
+  }
+  const listKey = body.referencePriceListKey ?? null;
+  if (listKey !== null && !MATERIAL_REFERENCE_LISTS.has(listKey)) {
+    throw new HttpError(400, 'referencePriceListKey is not supported.');
+  }
+  const effectiveDate = body.referencePriceEffectiveDate ?? new Date().toISOString().slice(0, 10);
+  const parsedDate = typeof effectiveDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(effectiveDate)
+    ? new Date(`${effectiveDate}T00:00:00.000Z`) : null;
+  if (listKey && (!parsedDate || parsedDate.toISOString().slice(0, 10) !== effectiveDate)) {
+    throw new HttpError(400, 'referencePriceEffectiveDate must use YYYY-MM-DD.');
+  }
+  config.referencePriceListKey = listKey;
+  config.referencePriceEffectiveDate = effectiveDate;
+  config.referencePriceUnit = body.referencePriceUnit === undefined
+    ? config.stockUnit
+    : requireText(body.referencePriceUnit, 'referencePriceUnit', { maxLength: 40 });
+  return config;
+}
+
+function normalizeCatalogVariant(input, config, index) {
+  const variant = requireObject(input, `variants[${index}]`);
+  allowOnlyKeys(variant, [
+    'code', 'gradeLabel', 'sku', 'barcode', 'specification', 'color', 'finish',
+    'length', 'width', 'thickness', 'minStock', 'referencePriceCents', 'customAttributes',
+  ]);
+  const gradeLabel = config.hasGrades
+    ? requireText(variant.gradeLabel, `variants[${index}].gradeLabel`, { maxLength: 80 })
+    : null;
+  const widthMm = config.tracksWidth
+    ? catalogDimension(variant.width, config.dimensionUnit, `variants[${index}].width`)
+    : null;
+  const lengthMm = config.tracksLength
+    ? catalogDimension(variant.length, config.dimensionUnit, `variants[${index}].length`)
+    : null;
+  const thicknessMicrons = config.tracksThickness
+    ? catalogDimension(variant.thickness, config.dimensionUnit, `variants[${index}].thickness`, 1000)
+    : null;
+  const color = config.tracksColor
+    ? requireText(variant.color, `variants[${index}].color`, { maxLength: 80 })
+    : null;
+  const finish = config.tracksFinish
+    ? requireText(variant.finish, `variants[${index}].finish`, { maxLength: 80 })
+    : null;
+  for (const [key, enabled] of [
+    ['length', config.tracksLength], ['width', config.tracksWidth], ['thickness', config.tracksThickness],
+    ['color', config.tracksColor], ['finish', config.tracksFinish],
+  ]) {
+    if (!enabled && variant[key] !== undefined && variant[key] !== null && variant[key] !== '') {
+      throw new HttpError(400, `variants[${index}].${key} was supplied but is disabled for this catalog.`);
+    }
+  }
+  const referencePriceCents = variant.referencePriceCents === undefined
+    || variant.referencePriceCents === null || variant.referencePriceCents === ''
+    ? null : nonNegativeInteger(variant.referencePriceCents, `variants[${index}].referencePriceCents`);
+  if (referencePriceCents !== null && !config.referencePriceListKey) {
+    throw new HttpError(400, 'Choose a reference price list before entering a reference price.');
+  }
+  return {
+    code: materialCode(variant.code),
+    gradeLabel,
+    sku: catalogIdentity(variant.sku, `variants[${index}].sku`),
+    barcode: catalogIdentity(variant.barcode, `variants[${index}].barcode`),
+    specification: optionalText(variant.specification, `variants[${index}].specification`, { maxLength: 1000 }),
+    color,
+    finish,
+    widthMm,
+    heightMm: lengthMm,
+    thicknessMicrons,
+    thicknessMm: thicknessMicrons == null ? null : Math.round(thicknessMicrons / 1000),
+    minStock: variant.minStock === undefined
+      ? 0 : nonNegativeInteger(variant.minStock, `variants[${index}].minStock`),
+    referencePriceCents,
+    customAttributes: normalizeCustomAttributes(variant.customAttributes, config.customFields ?? [], index),
+  };
+}
+
+function insertCatalogVariant(database, catalogId, config, variant, actorId) {
+  assertCatalogIdentityAvailable(database, { sku: variant.sku, barcode: variant.barcode });
+  const created = database.prepare(`
+    INSERT INTO materials (
+      code, name, specification, unit, stock, min_stock, unit_cost_cents,
+      weighted_average_cost_cents, replacement_cost_cents, family, sku, type, color,
+      finish, barcode, width_mm, height_mm, thickness_mm, thickness_microns,
+      catalog_id, grade_label, custom_attributes_json
+    ) VALUES (?, ?, ?, ?, 0, ?, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    variant.code, config.name, variant.specification, config.stockUnit, variant.minStock,
+    config.category, variant.sku, config.itemKind, variant.color, variant.finish,
+    variant.barcode, variant.widthMm, variant.heightMm, variant.thicknessMm,
+    variant.thicknessMicrons, catalogId, variant.gradeLabel, JSON.stringify(variant.customAttributes),
+  );
+  const materialId = Number(created.lastInsertRowid);
+  if (variant.referencePriceCents !== null) {
+    database.prepare(`
+      INSERT INTO material_catalog_reference_prices (
+        catalog_id, grade_label, list_key, price_cents, price_unit, effective_date
+      ) VALUES (?, ?, ?, ?, ?, ?)
+    `).run(catalogId, variant.gradeLabel ?? 'بدون درجة', config.referencePriceListKey,
+      variant.referencePriceCents, config.referencePriceUnit, config.referencePriceEffectiveDate);
+  }
+  recordStockAudit(database, actorId, 'material', materialId, 'create_catalog_variant', null, {
+    catalog_id: catalogId,
+    code: variant.code,
+    grade_label: variant.gradeLabel,
+    stock: 0,
+    unit: config.stockUnit,
+    dimension_unit: config.dimensionUnit,
+    dimensions: {
+      length_mm: variant.heightMm,
+      width_mm: variant.widthMm,
+      thickness_microns: variant.thicknessMicrons,
+    },
+  });
+  return materialId;
+}
+
+export function createMaterialCatalog(input, actorId = null, database = db) {
+  ensureWarehouseSchema(database);
+  const body = requireObject(input, 'catalog');
+  let catalogInput = body;
+  let category = null;
+  if (body.categoryId !== undefined && body.categoryId !== null) {
+    const categoryId = positiveId(body.categoryId, 'categoryId');
+    category = database.prepare('SELECT * FROM material_categories WHERE id = ? AND active = 1').get(categoryId);
+    if (!category) throw new HttpError(404, 'Active material category was not found.');
+    catalogInput = {
+      ...body,
+      categoryId,
+      category: category.name,
+      itemKind: body.itemKind ?? category.item_kind,
+      stockUnit: body.stockUnit ?? category.stock_unit,
+      hasGrades: body.hasGrades ?? Boolean(category.has_grades),
+      tracksLength: body.tracksLength ?? Boolean(category.tracks_length),
+      tracksWidth: body.tracksWidth ?? Boolean(category.tracks_width),
+      tracksThickness: body.tracksThickness ?? Boolean(category.tracks_thickness),
+      tracksColor: body.tracksColor ?? Boolean(category.tracks_color),
+      tracksFinish: body.tracksFinish ?? Boolean(category.tracks_finish),
+      dimensionUnit: body.dimensionUnit ?? category.dimension_unit,
+    };
+  }
+  const config = normalizeCatalogConfig(catalogInput);
+  config.customFields = categoryRow(category)?.custom_fields ?? [];
+  const variantsInput = body.variants;
+  if (!Array.isArray(variantsInput) || variantsInput.length < 1 || variantsInput.length > 100) {
+    throw new HttpError(400, 'variants must contain between 1 and 100 material rows.');
+  }
+  if (!config.hasGrades && variantsInput.length !== 1) {
+    throw new HttpError(400, 'A catalog without grades must have exactly one material row.');
+  }
+  const variants = variantsInput.map((variant, index) => normalizeCatalogVariant(variant, config, index));
+  if (config.hasGrades && new Set(variants.map((variant) => (
+    variant.gradeLabel.normalize('NFKC').toLocaleLowerCase('ar')
+  ))).size !== variants.length) {
+    throw new HttpError(400, 'Grade labels must be unique within a material catalog.');
+  }
+  if (new Set(variants.map((variant) => variant.code.toLowerCase())).size !== variants.length) {
+    throw new HttpError(400, 'Material codes must be unique within the new catalog.');
+  }
+  let catalogId;
+  try {
+    catalogId = database.transaction(() => {
+      const catalogResult = database.prepare(`
+        INSERT INTO material_catalogs (
+          name, category, item_kind, stock_unit, has_grades, tracks_length, tracks_width,
+          tracks_thickness, tracks_color, tracks_finish, dimension_unit, created_by, category_id,
+          custom_fields_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(config.name, config.category, config.itemKind, config.stockUnit,
+        Number(config.hasGrades), Number(config.tracksLength), Number(config.tracksWidth),
+        Number(config.tracksThickness), Number(config.tracksColor), Number(config.tracksFinish),
+        config.dimensionUnit, actorId, config.categoryId, JSON.stringify(config.customFields));
+      const id = Number(catalogResult.lastInsertRowid);
+      for (const variant of variants) insertCatalogVariant(database, id, config, variant, actorId);
+      recordStockAudit(database, actorId, 'material_catalog', id, 'create', null, {
+        name: config.name, category: config.category, item_kind: config.itemKind,
+        stock_unit: config.stockUnit, has_grades: config.hasGrades,
+        tracks_length: config.tracksLength, tracks_width: config.tracksWidth,
+        tracks_thickness: config.tracksThickness, tracks_color: config.tracksColor,
+        tracks_finish: config.tracksFinish, dimension_unit: config.dimensionUnit,
+        material_codes: variants.map((variant) => variant.code),
+      });
+      return id;
+    }).immediate();
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+      throw new HttpError(409, 'Material code, SKU, or barcode is already in use.');
+    }
+    throw error;
+  }
+  return {
+    catalog: database.prepare('SELECT * FROM material_catalogs WHERE id = ?').get(catalogId),
+    variants: listMaterials(database).filter((material) => material.catalog_id === catalogId),
+  };
+}
+
+export function addMaterialGrade(catalogIdValue, input, actorId = null, database = db) {
+  ensureWarehouseSchema(database);
+  const catalogId = positiveId(catalogIdValue, 'catalogId');
+  const catalog = database.prepare('SELECT * FROM material_catalogs WHERE id = ? AND active = 1').get(catalogId);
+  if (!catalog) throw new HttpError(404, 'Active material catalog was not found.');
+  if (!catalog.has_grades) throw new HttpError(409, 'This catalog is configured without material grades.');
+  const variantInput = { ...requireObject(input) };
+  const referencePriceListKey = variantInput.referencePriceListKey ?? null;
+  const referencePriceEffectiveDate = variantInput.referencePriceEffectiveDate;
+  const referencePriceUnit = variantInput.referencePriceUnit;
+  delete variantInput.referencePriceListKey;
+  delete variantInput.referencePriceEffectiveDate;
+  delete variantInput.referencePriceUnit;
+  const config = normalizeCatalogConfig({
+    name: catalog.name, category: catalog.category, categoryId: catalog.category_id || undefined, itemKind: catalog.item_kind,
+    stockUnit: catalog.stock_unit, hasGrades: true,
+    tracksLength: Boolean(catalog.tracks_length), tracksWidth: Boolean(catalog.tracks_width),
+    tracksThickness: Boolean(catalog.tracks_thickness), tracksColor: Boolean(catalog.tracks_color),
+    tracksFinish: Boolean(catalog.tracks_finish), dimensionUnit: catalog.dimension_unit,
+    ...(referencePriceListKey ? {
+      referencePriceListKey,
+      referencePriceEffectiveDate,
+      referencePriceUnit: referencePriceUnit || catalog.stock_unit,
+    } : {}),
+  });
+  config.customFields = JSON.parse(catalog.custom_fields_json || '[]');
+  const variant = normalizeCatalogVariant(variantInput, config, 0);
+  const existing = database.prepare(`
+    SELECT id FROM materials WHERE catalog_id = ? AND grade_label = ? COLLATE NOCASE
+      AND active = 1 AND deleted_at IS NULL LIMIT 1
+  `).get(catalogId, variant.gradeLabel);
+  if (existing) throw new HttpError(409, `Grade ${variant.gradeLabel} already exists in this catalog.`);
+  try {
+    const materialId = database.transaction(() => insertCatalogVariant(database, catalogId, config, variant, actorId)).immediate();
+    return listMaterials(database).find((material) => material.id === materialId);
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw new HttpError(409, 'Material code, SKU, or barcode is already in use.');
+    throw error;
+  }
+}
+
 export function createMaterial(input, actorId = null, database = db) {
   const body = requireObject(input);
   allowOnlyKeys(body, [
     'code', 'name', 'specification', 'unit', 'minStock', 'unitCostCents', 'initialStock',
     'isCustomerOwned', 'is_customer_owned', 'clientId', 'client_id',
     'replacementCostCents', 'replacement_cost_cents', 'weightedAverageCostCents', 'weighted_average_cost_cents',
-    'family', 'sku', 'type', 'color', 'finish', 'barcode', 'dimensions', 'dimensionUnit', 'dimension_unit', 'faceOrientation',
+    'family', 'sku', 'type', 'color', 'finish', 'barcode', 'dimensions', 'dimensionUnit', 'dimension_unit',
     'referencePriceListKey', 'referencePriceEffectiveDate', 'referencePriceUnit',
     'referenceGrade1PriceCents', 'referenceGrade2PriceCents', 'referenceGrade3PriceCents',
   ]);
@@ -424,8 +936,6 @@ export function createMaterial(input, actorId = null, database = db) {
   const color = optionalCatalogText(body.color, 'color');
   const finish = optionalCatalogText(body.finish, 'finish');
   const barcode = catalogIdentity(body.barcode, 'barcode');
-  const faceOrientation = body.faceOrientation ?? 'none';
-  if (!['none', 'fixed'].includes(faceOrientation)) throw new HttpError(400, 'faceOrientation must be none or fixed.');
   const referencePriceListKey = body.referencePriceListKey ?? null;
   if (referencePriceListKey !== null && !['consumer', 'economic', 'glass_alternative'].includes(referencePriceListKey)) {
     throw new HttpError(400, 'referencePriceListKey is not supported.');
@@ -475,10 +985,10 @@ export function createMaterial(input, actorId = null, database = db) {
       assertCatalogIdentityAvailable(database, { sku, barcode });
       const result = database.prepare(`
         INSERT INTO materials (code, name, specification, unit, stock, min_stock, unit_cost_cents, weighted_average_cost_cents, replacement_cost_cents, is_customer_owned, client_id,
-          family, sku, type, color, finish, barcode, width_mm, height_mm, thickness_mm, thickness_microns, face_orientation)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          family, sku, type, color, finish, barcode, width_mm, height_mm, thickness_mm, thickness_microns)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(code, name, specification, unit, initialStock, minStock, unitCostCents, weightedAverageCostCents, replacementCostCents, isCustomerOwned, clientId,
-        family, sku, materialType, color, finish, barcode, widthMm, heightMm, thicknessMm, thicknessMicrons, faceOrientation);
+        family, sku, materialType, color, finish, barcode, widthMm, heightMm, thicknessMm, thicknessMicrons);
       const id = Number(result.lastInsertRowid);
       if (referencePriceListKey) {
         database.prepare(`
@@ -511,7 +1021,6 @@ export function createMaterial(input, actorId = null, database = db) {
         is_customer_owned: isCustomerOwned, client_id: clientId,
         family, sku, type: materialType, color, finish, barcode,
         width_mm: widthMm, height_mm: heightMm, thickness_mm: thicknessMm, thickness_microns: thicknessMicrons,
-        face_orientation: faceOrientation,
         reference_prices: referencePriceListKey ? [{
           list_key: referencePriceListKey,
           effective_date: referencePriceEffectiveDate,
@@ -537,20 +1046,6 @@ export function createMaterial(input, actorId = null, database = db) {
     }
     throw error;
   }
-}
-
-export function updateMaterialFaceOrientation(materialId, faceOrientation, actorId = null, database = db) {
-  const id = positiveId(materialId, 'materialId');
-  if (!['none', 'fixed'].includes(faceOrientation)) throw new HttpError(400, 'faceOrientation must be none or fixed.');
-  ensureWarehouseSchema(database);
-  return database.transaction(() => {
-    const current = database.prepare('SELECT id, code, face_orientation FROM materials WHERE id = ? AND active = 1 AND deleted_at IS NULL').get(id);
-    if (!current) throw new HttpError(404, 'Active material was not found.');
-    database.prepare('UPDATE materials SET face_orientation = ? WHERE id = ?').run(faceOrientation, id);
-    recordStockAudit(database, actorId, 'material', id, 'update_face_orientation',
-      { face_orientation: current.face_orientation }, { face_orientation: faceOrientation, code: current.code });
-    return listMaterials(database).find((material) => material.id === id);
-  }).immediate();
 }
 
 export function updateMaterialReplacementCost(materialId, replacementCostCents, actorId = null, database = db) {

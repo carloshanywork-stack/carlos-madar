@@ -509,7 +509,7 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
                   <Input label="الوحدة *" name="offcutUnit" required maxLength={50} placeholder="لوح، متر، كجم…" />
                   <Select className="madar-form-full" label="ربط بمادة (اختياري)" name="materialId" defaultValue="">
                     <option value="">بدون ربط</option>
-                    {(materials ?? []).map((material) => <option key={material.id} value={material.id}>{material.code} · {material.name}</option>)}
+                    {(materials ?? []).map((material) => <option key={material.id} value={material.id}>{material.code} · {material.catalog_name || material.name}{material.grade_label ? ` · ${material.grade_label}` : ''}</option>)}
                   </Select>
                 </div>
               )}
