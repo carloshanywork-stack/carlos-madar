@@ -67,32 +67,59 @@ function BusinessRoutes({ user }) {
   const staffHubAccountingTabs = new Set(['staff', 'employees', 'employee', 'directory', 'attendance', 'live', 'overtime', 'monthly', 'payroll']);
   const legacyAccountingTab = staffHubAccountingTabs.has(accountingTab);
   return (
-    <Suspense fallback={<LoadingState label="جارٍ تحميل الصفحة" />}>
-      <Routes>
-        <Route path="/" element={<DashboardPage canViewFinance={canViewFinance} />} />
-        <Route path="/clients" element={<ClientsPage canViewFinancialDetails={canViewFinance} />} />
-        <Route path="/maintenance" element={<MaintenancePage isAdmin={user?.role === 'admin'} />} />
-        <Route path="/maintenance/:id" element={<MaintenanceOrderDetail />} />
-        <Route path="/supervisor" element={canViewSupervisor ? <SupervisorRadarPage /> : <Navigate to="/" replace />} />
-        <Route path="/attendance" element={canViewAttendance ? <StaffHubPage isAdmin={role === 'admin'} /> : <Navigate to="/" replace />} />
-        <Route path="/workshop" element={<WorkshopPage canMutate={canMutateWorkshop} canViewFinance={canViewFinance} canManageCatalog={canMutateWarehouse} />} />
-        <Route path="/workshop/procurement" element={<WorkshopPage canMutate={canMutateWorkshop} canViewFinance={canViewFinance} canManageCatalog={canMutateWarehouse} defaultStage="procurement" />} />
-        <Route path="/workshop/:id" element={<WorkshopOrderDetail canMutate={canMutateWorkshop} canViewFinance={canViewFinance} />} />
-        <Route path="/my-workshop" element={<TechnicianWorkspacePage />} />
-        <Route path="/warehouse" element={<WarehousePage canMutate={canMutateWarehouse} canViewFinancialDetails={canViewFinance} />} />
-        <Route path="/finance" element={canViewFinance ? <FinancePage /> : <Navigate to="/" replace />} />
-        <Route path="/accounting" element={canViewFinance ? legacyAccountingTab
-          ? <Navigate to={`/attendance?tab=${encodeURIComponent(accountingTab)}`} replace />
-          : <AccountingPage isAdmin={role === 'admin'} initialTab={['tools', 'treasury', 'ledger'].includes(accountingTab) ? accountingTab : 'treasury'} />
-          : <Navigate to="/" replace />} />
-        <Route path="/staff" element={<Navigate to="/attendance?tab=employees" replace />} />
-        <Route path="/rep-support" element={canViewSupervisor ? <RepSupportAdminPage isAdmin={role === 'admin'} /> : <Navigate to="/" replace />} />
-        <Route path="/archive" element={<ArchivePage isAdmin={role === 'admin'} />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="*" element={<NotFoundPage />} />
-      </Routes>
-    </Suspense>
+    <RoutePageErrorBoundary key={location.pathname}>
+      <Suspense fallback={<LoadingState label="جارٍ تحميل الصفحة" />}>
+        <Routes>
+          <Route path="/" element={<DashboardPage canViewFinance={canViewFinance} />} />
+          <Route path="/clients" element={<ClientsPage canViewFinancialDetails={canViewFinance} />} />
+          <Route path="/maintenance" element={<MaintenancePage isAdmin={user?.role === 'admin'} />} />
+          <Route path="/maintenance/:id" element={<MaintenanceOrderDetail />} />
+          <Route path="/supervisor" element={canViewSupervisor ? <SupervisorRadarPage /> : <Navigate to="/" replace />} />
+          <Route path="/attendance" element={canViewAttendance ? <StaffHubPage isAdmin={role === 'admin'} /> : <Navigate to="/" replace />} />
+          <Route path="/workshop" element={<WorkshopPage canMutate={canMutateWorkshop} canViewFinance={canViewFinance} canManageCatalog={canMutateWarehouse} />} />
+          <Route path="/workshop/procurement" element={<WorkshopPage canMutate={canMutateWorkshop} canViewFinance={canViewFinance} canManageCatalog={canMutateWarehouse} defaultStage="procurement" />} />
+          <Route path="/workshop/:id" element={<WorkshopOrderDetail canMutate={canMutateWorkshop} canViewFinance={canViewFinance} />} />
+          <Route path="/my-workshop" element={<TechnicianWorkspacePage />} />
+          <Route path="/warehouse" element={<WarehousePage canMutate={canMutateWarehouse} canViewFinancialDetails={canViewFinance} />} />
+          <Route path="/finance" element={canViewFinance ? <FinancePage /> : <Navigate to="/" replace />} />
+          <Route path="/accounting" element={canViewFinance ? legacyAccountingTab
+            ? <Navigate to={`/attendance?tab=${encodeURIComponent(accountingTab)}`} replace />
+            : <AccountingPage isAdmin={role === 'admin'} initialTab={['tools', 'treasury', 'ledger'].includes(accountingTab) ? accountingTab : 'treasury'} />
+            : <Navigate to="/" replace />} />
+          <Route path="/staff" element={<Navigate to="/attendance?tab=employees" replace />} />
+          <Route path="/rep-support" element={canViewSupervisor ? <RepSupportAdminPage isAdmin={role === 'admin'} /> : <Navigate to="/" replace />} />
+          <Route path="/archive" element={<ArchivePage isAdmin={role === 'admin'} />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </Suspense>
+    </RoutePageErrorBoundary>
   );
+}
+
+class RoutePageErrorBoundary extends React.Component {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error, info) {
+    console.error(`MADAR route failed to render: ${window.location.pathname}`, error, info.componentStack);
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <section className="madar-panel madar-panel-pad madar-section" role="alert">
+        <h1 className="madar-section-title">تعذر فتح هذا القسم</h1>
+        <p className="madar-muted">حدث خطأ أثناء تحميل الصفحة. لم يتم تغيير أي بيانات.</p>
+        <button className="madar-button madar-button-secondary" type="button" onClick={() => window.location.reload()}>
+          إعادة تحميل الصفحة
+        </button>
+      </section>
+    );
+  }
 }
 
 function AuthenticatedApplication() {

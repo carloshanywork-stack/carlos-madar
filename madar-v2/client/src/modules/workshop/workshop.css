@@ -465,9 +465,9 @@
 .madar-piece-calc-summary { display: grid; gap: 12px; min-width: 0; }
 .madar-piece-calc-layout .madar-field { min-width: 0; width: 100%; }
 .madar-piece-calc-layout .madar-field :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; }
-.madar-piece-calc-main .madar-form-grid,
-.madar-calc-row-box .madar-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
-.madar-piece-calc-summary .madar-form-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+#madar-app .madar-piece-calc-main .madar-form-grid,
+#madar-app .madar-calc-row-box .madar-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; }
+#madar-app .madar-piece-calc-summary .madar-form-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .madar-calc-card { display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--madar-border); border-radius: var(--madar-radius-md); background: var(--madar-surface); color: var(--madar-text); }
 .madar-calc-card h3 { margin: 0; font-size: 1rem; color: var(--madar-text); }
 .madar-calc-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
@@ -520,7 +520,7 @@
   .madar-job-variance-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .madar-quotation-preview-grid,
   .madar-cut-plan-breakdown,
-  .madar-piece-calc-main .madar-form-grid,
-  .madar-calc-row-box .madar-form-grid,
+  #madar-app .madar-piece-calc-main .madar-form-grid,
+  #madar-app .madar-calc-row-box .madar-form-grid,
   .madar-cut-material-filters { grid-template-columns: minmax(0, 1fr); }
 }

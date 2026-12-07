@@ -79,7 +79,7 @@ export function listWorkshopOrders(status, database = db, filters = {}) {
     SELECT order_record.id, order_record.order_code, order_record.client_id, order_record.quotation_id,
       client.code AS client_code, client.name AS client_name,
       order_record.product_name, order_record.description, order_record.machine_type,
-      order_record.status, order_record.production_gate_version, order_record.production_started_at,
+      order_record.status, order_record.inventory_mode, order_record.production_gate_version, order_record.production_started_at,
       order_record.target_delivery_date, order_record.sale_price_cents,
       order_record.delivered_at, order_record.archive_month, order_record.created_at, order_record.updated_at,
       (SELECT COUNT(*) FROM workshop_order_technicians assigned WHERE assigned.order_id = order_record.id) AS technician_count,
@@ -288,8 +288,8 @@ export function saveProductionPreparation(orderId, input, actorId, database = db
   const body = requireObject(input);
   allowOnlyKeys(body, ['designFileId', 'materialsMode', 'materials', 'offcuts']);
   const designFileId = positiveId(body.designFileId, 'designFileId');
-  const materialsMode = body.materialsMode;
-  if (!['required', 'none'].includes(materialsMode)) {
+  const requestedMaterialsMode = body.materialsMode;
+  if (!['required', 'none'].includes(requestedMaterialsMode)) {
     throw new HttpError(400, 'materialsMode must be required or none.');
   }
   if (!Array.isArray(body.materials)) throw new HttpError(400, 'materials must be an array.');
@@ -303,10 +303,10 @@ export function saveProductionPreparation(orderId, input, actorId, database = db
     if (!Number.isFinite(requestedQuantity) || requestedQuantity <= 0) throw new HttpError(400, `offcuts[${index}].quantity must be positive.`);
     return { offcutId, quantity: requestedQuantity };
   });
-  if (materialsMode === 'required' && body.materials.length === 0 && offcuts.length === 0) {
+  if (requestedMaterialsMode === 'required' && body.materials.length === 0 && offcuts.length === 0) {
     throw new HttpError(400, 'Add at least one new-material or offcut requirement.');
   }
-  if (materialsMode === 'none' && (body.materials.length !== 0 || offcuts.length !== 0)) {
+  if (requestedMaterialsMode === 'none' && (body.materials.length !== 0 || offcuts.length !== 0)) {
     throw new HttpError(400, 'Materials and offcuts must be empty when materialsMode is none.');
   }
   const materials = body.materials.map((item, index) => {
@@ -328,16 +328,23 @@ export function saveProductionPreparation(orderId, input, actorId, database = db
     if (order.production_gate_version !== 1 || order.production_started_at) {
       throw new HttpError(409, 'Production preparation can only be changed before production starts.');
     }
+    const catalogOnly = order.inventory_mode === 'catalog_only';
+    if (catalogOnly && (requestedMaterialsMode !== 'none' || materials.length || offcuts.length)) {
+      throw new HttpError(409, 'Catalog-only workshop orders do not accept stock requirements or offcut reservations.');
+    }
+    const materialsMode = catalogOnly ? 'none' : requestedMaterialsMode;
     const design = database.prepare(`
       SELECT id FROM workshop_design_files WHERE order_id = ? ORDER BY id DESC LIMIT 1
     `).get(id);
     if (!design || Number(design.id) !== designFileId) {
       throw new HttpError(409, 'The approved design must be the latest file for this order.');
     }
-    const { snapshot: cutSnapshot, offcuts: plannedOffcuts } = approvedCutOffcuts(order, database);
-    if (cutSnapshot?.stale === 1) throw new HttpError(409, 'The approved cut plan is stale; refresh and reapprove it before preparing production.');
+    const { snapshot: cutSnapshot, offcuts: plannedOffcuts } = catalogOnly
+      ? { snapshot: null, offcuts: [] }
+      : approvedCutOffcuts(order, database);
+    if (!catalogOnly && cutSnapshot?.stale === 1) throw new HttpError(409, 'The approved cut plan is stale; refresh and reapprove it before preparing production.');
     const expectedOffcuts = plannedOffcuts.map((item) => ({ offcutId: item.offcutId, quantity: item.quantity }));
-    if (JSON.stringify(offcuts.slice().sort((a, b) => a.offcutId - b.offcutId)) !== JSON.stringify(expectedOffcuts)) {
+    if (!catalogOnly && JSON.stringify(offcuts.slice().sort((a, b) => a.offcutId - b.offcutId)) !== JSON.stringify(expectedOffcuts)) {
       throw new HttpError(409, 'Preparation offcuts must exactly match the latest approved cut-plan identities and quantities.', {
         apiCode: 'PREPARATION_OFFCUT_PLAN_MISMATCH',
       });
@@ -356,7 +363,7 @@ export function saveProductionPreparation(orderId, input, actorId, database = db
         materials_mode = excluded.materials_mode, cut_snapshot_id = excluded.cut_snapshot_id, updated_by = excluded.updated_by,
         updated_at = CURRENT_TIMESTAMP
     `).run(id, designFileId, materialsMode, cutSnapshot?.id ?? null, actorId);
-    const oldReservations = database.prepare(`SELECT requirement.reservation_id
+    const oldReservations = catalogOnly ? [] : database.prepare(`SELECT requirement.reservation_id
       FROM workshop_production_offcut_requirements requirement WHERE requirement.order_id = ?`).all(id);
     for (const requirement of oldReservations) {
       const existingReservation = database.prepare('SELECT status FROM inventory_reservations WHERE id = ?').get(requirement.reservation_id);
@@ -399,8 +406,9 @@ export function startWorkshopProduction(orderId, actorId, database = db) {
     if (order.status !== 'in_production') blockers.push('ORDER_NOT_IN_PRODUCTION');
     if (!database.prepare(`SELECT 1 FROM workshop_order_technicians t JOIN employees e ON e.id=t.employee_id
       WHERE t.order_id=? AND e.active=1 AND e.deleted_at IS NULL LIMIT 1`).get(id)) blockers.push('ACTIVE_TECHNICIAN_REQUIRED');
-    if (!prep || prep.materials_mode === 'unset') blockers.push('MATERIALS_DECISION_REQUIRED');
-    if (prep?.materials_mode === 'required') {
+    const catalogOnly = order.inventory_mode === 'catalog_only';
+    if (!prep || prep.materials_mode === 'unset' || (catalogOnly && prep.materials_mode !== 'none')) blockers.push('MATERIALS_DECISION_REQUIRED');
+    if (!catalogOnly && prep?.materials_mode === 'required') {
       const requirements = database.prepare('SELECT material_id, required_quantity FROM workshop_production_material_requirements WHERE order_id=?').all(id);
       if (!requirements.length && !database.prepare('SELECT 1 FROM workshop_production_offcut_requirements WHERE order_id=? LIMIT 1').get(id)) {
         blockers.push('MATERIAL_REQUIREMENTS_MISSING');
@@ -413,9 +421,11 @@ export function startWorkshopProduction(orderId, actorId, database = db) {
             Number(reservations.quantity) < requirement.required_quantity) blockers.push('MATERIAL_RESERVATION_INSUFFICIENT');
       }
     }
-    const { snapshot: approvedSnapshot, offcuts: plannedOffcuts } = approvedCutOffcuts(order, database);
-    if (approvedSnapshot?.stale === 1) blockers.push('CUT_PLAN_STALE');
-    if (Number(prep?.cut_snapshot_id ?? 0) !== Number(approvedSnapshot?.id ?? 0)) blockers.push('CUT_PLAN_SNAPSHOT_CHANGED');
+    const { snapshot: approvedSnapshot, offcuts: plannedOffcuts } = catalogOnly
+      ? { snapshot: null, offcuts: [] }
+      : approvedCutOffcuts(order, database);
+    if (!catalogOnly && approvedSnapshot?.stale === 1) blockers.push('CUT_PLAN_STALE');
+    if (!catalogOnly && Number(prep?.cut_snapshot_id ?? 0) !== Number(approvedSnapshot?.id ?? 0)) blockers.push('CUT_PLAN_SNAPSHOT_CHANGED');
     const reservedOffcuts = database.prepare(`SELECT requirement.offcut_id, requirement.required_quantity,
         requirement.design_file_id, requirement.cut_snapshot_id, requirement.reservation_id,
         reservation.status AS reservation_status, reservation.reserved_quantity,
@@ -427,8 +437,8 @@ export function startWorkshopProduction(orderId, actorId, database = db) {
       JOIN inventory_reservations reservation ON reservation.id = requirement.reservation_id
       JOIN secondary_warehouse_offcuts offcut ON offcut.id = requirement.offcut_id
       WHERE requirement.order_id = ? ORDER BY requirement.offcut_id`).all(id);
-    if (reservedOffcuts.length !== plannedOffcuts.length) blockers.push('OFFCUT_RESERVATIONS_INSUFFICIENT');
-    for (const planned of plannedOffcuts) {
+    if (!catalogOnly && reservedOffcuts.length !== plannedOffcuts.length) blockers.push('OFFCUT_RESERVATIONS_INSUFFICIENT');
+    for (const planned of catalogOnly ? [] : plannedOffcuts) {
       const requirement = reservedOffcuts.find((entry) => Number(entry.offcut_id) === planned.offcutId);
       if (!requirement || requirement.reservation_status !== 'active'
           || Number(requirement.reserved_quantity) < planned.quantity
@@ -483,7 +493,7 @@ export function getWorkshopOrderTraveler(orderId, database = db) {
   const id = positiveId(orderId, 'orderId');
   const order = database.prepare(`SELECT order_record.id, order_record.order_code, order_record.quotation_id,
       order_record.product_name, order_record.description, order_record.machine_type, order_record.status,
-      order_record.production_gate_version, order_record.production_started_at, order_record.target_delivery_date,
+      order_record.inventory_mode, order_record.production_gate_version, order_record.production_started_at, order_record.target_delivery_date,
       client.name AS client_name
     FROM workshop_orders order_record JOIN clients client ON client.id = order_record.client_id
     WHERE order_record.id = ? AND order_record.deleted_at IS NULL`).get(id);
@@ -565,12 +575,13 @@ export function getWorkshopOrderTraveler(orderId, database = db) {
   if (order.production_gate_version === 1 && !order.production_started_at) {
     const latestDesignId = Number(designFile?.id ?? 0);
     if (!preparation || Number(preparation.approved_design_file_id ?? 0) !== latestDesignId) blockers.push('يلزم اعتماد أحدث رسم في تجهيز الإنتاج.');
-    if (!preparation || preparation.materials_mode === 'unset') blockers.push('يلزم تحديد احتياج الخامات.');
+    const catalogOnly = order.inventory_mode === 'catalog_only';
+    if (!preparation || preparation.materials_mode === 'unset' || (catalogOnly && preparation.materials_mode !== 'none')) blockers.push('يلزم اعتماد الرسم وحفظ أمر الإنتاج دون حجز مخزون.');
     const requirementCount = database.prepare(`SELECT
         (SELECT COUNT(*) FROM workshop_production_material_requirements WHERE order_id = ?) +
         (SELECT COUNT(*) FROM workshop_production_offcut_requirements WHERE order_id = ?) AS count`).get(id, id).count;
-    if (preparation?.materials_mode === 'required' && requirementCount === 0) blockers.push('لم تُسجل بنود الخامات المطلوبة.');
-    if (snapshotStale || Number(preparation?.cut_snapshot_id ?? 0) !== Number(snapshotId ?? 0)) {
+    if (!catalogOnly && preparation?.materials_mode === 'required' && requirementCount === 0) blockers.push('لم تُسجل بنود الخامات المطلوبة.');
+    if (!catalogOnly && (snapshotStale || Number(preparation?.cut_snapshot_id ?? 0) !== Number(snapshotId ?? 0))) {
       blockers.push('يلزم تحديث لقطة خطة القص.');
     }
     const missingMaterials = database.prepare(`SELECT COUNT(*) AS count
@@ -586,8 +597,8 @@ export function getWorkshopOrderTraveler(orderId, database = db) {
         OR reservation.workshop_order_id <> requirement.order_id
         OR reservation.design_file_id IS NOT requirement.design_file_id
         OR reservation.cut_snapshot_id IS NOT requirement.cut_snapshot_id)`).get(id).count;
-    if (missingMaterials) blockers.push('حجوزات الخامات لا تغطي الكمية المطلوبة.');
-    if (missingOffcuts) blockers.push('حجوزات البواقي لا تطابق الخطة المعتمدة.');
+    if (!catalogOnly && missingMaterials) blockers.push('حجوزات الخامات لا تغطي الكمية المطلوبة.');
+    if (!catalogOnly && missingOffcuts) blockers.push('حجوزات البواقي لا تطابق الخطة المعتمدة.');
   }
   return {
     order, technicians, designFile: designFile ? {

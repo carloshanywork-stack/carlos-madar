@@ -8,6 +8,8 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import { Input, Select } from '../../components/ui/Field.jsx';
 import LoadingState from '../../components/ui/LoadingState.jsx';
 
+const EMPTY_LIST = [];
+
 function queryString(from, to, reasonId, month) {
   const query = new URLSearchParams();
   if (from) query.set('from', from);
@@ -26,12 +28,18 @@ export default function MaintenanceAreaAnalysis({ month = '' }) {
   const path = `/api/maintenance/analysis/areas${search ? `?${search}` : ''}`;
   const { data: areas, loading, error } = useApi(path);
   const { data: reasons } = useApi('/api/maintenance/reasons');
+  const areaRows = Array.isArray(areas)
+    ? areas.filter((area) => area && typeof area === 'object')
+    : Array.isArray(areas?.areas) ? areas.areas.filter((area) => area && typeof area === 'object') : EMPTY_LIST;
+  const reasonRows = Array.isArray(reasons)
+    ? reasons.filter((reason) => reason && typeof reason === 'object')
+    : Array.isArray(reasons?.reasons) ? reasons.reasons.filter((reason) => reason && typeof reason === 'object') : EMPTY_LIST;
 
-  const totals = useMemo(() => (areas ?? []).reduce((sum, area) => ({
-    total: sum.total + area.total_count,
-    completed: sum.completed + area.completed_count,
-    missing: sum.missing + area.missing_count,
-  }), { total: 0, completed: 0, missing: 0 }), [areas]);
+  const totals = useMemo(() => areaRows.reduce((sum, area) => ({
+    total: sum.total + (Number(area.total_count) || 0),
+    completed: sum.completed + (Number(area.completed_count) || 0),
+    missing: sum.missing + (Number(area.missing_count) || 0),
+  }), { total: 0, completed: 0, missing: 0 }), [areaRows]);
 
   function downloadMaintenanceExcel() {
     const query = queryString(month ? '' : from, month ? '' : to, reasonId, month);
@@ -55,7 +63,7 @@ export default function MaintenanceAreaAnalysis({ month = '' }) {
         <Input label="إلى تاريخ الخدمة" type="date" disabled={Boolean(month)} value={to} onChange={(event) => setTo(event.target.value)} />
         <Select label="سبب العطل" value={reasonId} onChange={(event) => setReasonId(event.target.value)}>
           <option value="">كل الأسباب</option>
-          {(reasons ?? []).filter((r) => r.active !== 0 && r.active !== false).map((reason) => <option key={reason.id} value={reason.id}>{reason.name}</option>)}
+          {reasonRows.filter((r) => r.active !== 0 && r.active !== false).map((reason) => <option key={reason.id} value={reason.id}>{reason.name}</option>)}
         </Select>
       </div>
 
@@ -67,27 +75,36 @@ export default function MaintenanceAreaAnalysis({ month = '' }) {
           <article className="madar-analysis-metric"><span>الماكينات المتبقية</span><strong>{totals.missing.toLocaleString('ar-EG')}</strong></article>
         </div>
 
-        {areas?.length ? <div className="madar-analysis-areas madar-section">
-          {areas.map((area) => {
-            const percent = Math.min(100, Math.max(0, Math.round(area.completion_ratio * 100)));
-            const complete = area.missing_count === 0;
+        {areaRows.length ? <div className="madar-analysis-areas madar-section">
+          {areaRows.map((area) => {
+            const areaName = typeof area.area === 'string' && area.area.trim() ? area.area : 'منطقة غير محددة';
+            const completedCount = Number(area.completed_count) || 0;
+            const totalCount = Number(area.total_count) || 0;
+            const missingCount = Number(area.missing_count) || 0;
+            const ratio = Number(area.completion_ratio);
+            const percent = totalCount > 0
+              ? Math.min(100, Math.max(0, Math.round((Number.isFinite(ratio) ? ratio : completedCount / totalCount) * 100)))
+              : 0;
+            const complete = missingCount === 0;
             return (
-              <article className="madar-area-progress-card" key={area.area}>
+              <article className="madar-area-progress-card" key={area.id ?? areaName}>
                 <div className="madar-area-progress-heading">
-                  <h3>{area.area}</h3>
+                  <h3>{areaName}</h3>
                   <Badge tone={complete ? 'success' : 'warning'}>{percent}%</Badge>
                 </div>
-                <div className="madar-area-progress-track" role="progressbar" aria-label={`نسبة إنجاز ${area.area}`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent}>
+                <div className="madar-area-progress-track" role="progressbar" aria-label={`نسبة إنجاز ${areaName}`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent}>
                   <div className={`madar-area-progress-fill ${complete ? 'complete' : ''}`} style={{ width: `${percent}%` }} />
                 </div>
                 <div className="madar-area-progress-count">
-                  <span><strong>{area.completed_count.toLocaleString('ar-EG')} من {area.total_count.toLocaleString('ar-EG')}</strong> ماكينة أُنجزت</span>
-                  <span>{area.missing_count.toLocaleString('ar-EG')} متبقية</span>
+                  <span><strong>{completedCount.toLocaleString('ar-EG')} من {totalCount.toLocaleString('ar-EG')}</strong> ماكينة أُنجزت</span>
+                  <span>{missingCount.toLocaleString('ar-EG')} متبقية</span>
                 </div>
-                {area.missing_count > 0 && <details className="madar-area-missing">
-                  <summary>عرض الماكينات المتبقية ({area.missing_count})</summary>
+                {missingCount > 0 && <details className="madar-area-missing">
+                  <summary>عرض الماكينات المتبقية ({missingCount})</summary>
                   <ul className="madar-area-missing-list">
-                    {area.missing_machines.map((machine) => <li key={machine.id}><span>{machine.name_ar}</span><span className="madar-code">{machine.code}</span></li>)}
+                    {(Array.isArray(area.missing_machines) ? area.missing_machines : [])
+                      .filter((machine) => machine && typeof machine === 'object')
+                      .map((machine, index) => <li key={machine.id ?? `${machine.code ?? 'machine'}-${index}`}><span>{machine.name_ar || machine.name || 'ماكينة'}</span><span className="madar-code">{machine.code || '—'}</span></li>)}
                   </ul>
                 </details>}
                 {complete && <p className="madar-small madar-muted">اكتملت تغطية ماكينات المنطقة ضمن الفلاتر المحددة.</p>}

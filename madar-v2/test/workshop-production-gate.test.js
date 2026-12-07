@@ -51,3 +51,22 @@ test('production requires an approved drawing and actual reservations, and start
   assert.equal(startWorkshopProduction(order.id, null).startedAt, started.startedAt);
   assert.deepEqual(db.pragma('foreign_key_check'), []);
 });
+
+test('catalog-only production keeps the approved drawing gate without stock movements', () => {
+  initializeDatabase();
+  const clientId = Number(db.prepare("INSERT INTO clients(code, name) VALUES ('CATALOG-GATE-CLIENT', 'Catalog-only client')").run().lastInsertRowid);
+  const employeeId = Number(db.prepare("INSERT INTO employees(name, department) VALUES ('Catalog-only technician', 'Workshop')").run().lastInsertRowid);
+  const order = createWorkshopOrder({ clientId, productName: 'Catalog-only item', machineType: 'manual', technicianIds: [employeeId], salePriceCents: 1000 });
+  db.prepare("UPDATE workshop_orders SET inventory_mode = 'catalog_only' WHERE id = ?").run(order.id);
+  const designFileId = Number(db.prepare(`
+    INSERT INTO workshop_design_files(order_id, original_name, stored_path, extension, byte_size)
+    VALUES (?, 'design.pdf', 'catalog-only/design.pdf', '.pdf', 25)
+  `).run(order.id).lastInsertRowid);
+
+  saveProductionPreparation(order.id, { designFileId, materialsMode: 'none', materials: [], offcuts: [] }, null);
+  assert.ok(startWorkshopProduction(order.id, null).startedAt);
+  assert.throws(() => reserveMaterial({ workshopOrderId: order.id, materialId: 999999, warehouse: 'main', quantity: 1 }), { status: 409 });
+  assert.throws(() => issueMaterial({ workshopOrderId: order.id, sourceWarehouse: 'main', materialId: 999999, quantity: 1 }), { status: 409 });
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM inventory_movements WHERE source_type = ? AND source_id = ?')
+    .get('workshop_order', order.id).count, 0);
+});

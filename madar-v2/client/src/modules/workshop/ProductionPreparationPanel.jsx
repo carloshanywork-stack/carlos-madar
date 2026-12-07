@@ -7,7 +7,8 @@ import Alert from '../../components/ui/Alert.jsx';
 import Button from '../../components/ui/Button.jsx';
 
 export default function ProductionPreparationPanel({ order, reservations = [], onSaved }) {
-  const { data: materials, error: materialsError } = useApi('/api/warehouse/materials');
+  const catalogOnly = order.inventory_mode === 'catalog_only';
+  const { data: materials, error: materialsError } = useApi('/api/warehouse/materials', { enabled: !catalogOnly });
   const preparation = order.productionPreparation;
   const latestDesign = order.designFiles?.at(-1);
   const [designFileId, setDesignFileId] = useState(preparation?.designFileId ? String(preparation.designFileId) : '');
@@ -23,14 +24,14 @@ export default function ProductionPreparationPanel({ order, reservations = [], o
 
   useEffect(() => {
     setDesignFileId(preparation?.designFileId ? String(preparation.designFileId) : '');
-    setMaterialsMode(preparation?.materialsMode && preparation.materialsMode !== 'unset'
+    setMaterialsMode(catalogOnly ? 'none' : preparation?.materialsMode && preparation.materialsMode !== 'unset'
       ? preparation.materialsMode : (preparation?.plannedOffcuts?.length ? 'required' : ''));
     setRequirements(preparation?.materials?.map((item) => ({
       materialId: String(item.materialId), quantity: String(item.quantity),
     })) ?? []);
     const selected = preparation?.offcuts?.length ? preparation.offcuts : preparation?.plannedOffcuts ?? [];
     setSelectedOffcuts(selected.map((item) => ({ offcutId: Number(item.offcutId), quantity: Number(item.quantity) })));
-  }, [preparation]);
+  }, [catalogOnly, preparation]);
 
   function updateRequirement(index, field, value) {
     setRequirements((current) => current.map((item, position) =>
@@ -42,17 +43,19 @@ export default function ProductionPreparationPanel({ order, reservations = [], o
       setError('اختر أحدث ملف رسم لهذا الأمر.');
       return false;
     }
-    if (!['required', 'none'].includes(materialsMode)) {
+    const selectedMode = catalogOnly ? 'none' : materialsMode;
+    if (!['required', 'none'].includes(selectedMode)) {
       setError('اختر وضع الخامات صراحةً.');
       return false;
     }
-    const selected = requirements.map((item) => ({ materialId: Number(item.materialId), quantity: Number(item.quantity) }));
-    if (materialsMode === 'required' && ((!selected.length && !selectedOffcuts.length)
+    const selected = catalogOnly ? [] : requirements.map((item) => ({ materialId: Number(item.materialId), quantity: Number(item.quantity) }));
+    const offcuts = catalogOnly ? [] : selectedOffcuts;
+    if (selectedMode === 'required' && ((!selected.length && !offcuts.length)
         || selected.some((item) => !item.materialId || !(item.quantity > 0)))) {
       setError('أضف مادة جديدة أو اعتمد البواقي المعتمدة بالخطة.');
       return false;
     }
-    if (materialsMode === 'none' && (selected.length || selectedOffcuts.length)) {
+    if (selectedMode === 'none' && (selected.length || offcuts.length)) {
       setError('احذف متطلبات الخامات والبواقي عند اختيار عدم الحاجة إلى خامات.');
       return false;
     }
@@ -60,7 +63,7 @@ export default function ProductionPreparationPanel({ order, reservations = [], o
     setError('');
     try {
       await api.put(`/api/workshop/orders/${order.id}/production-preparation`, {
-        designFileId: Number(designFileId), materialsMode, materials: selected, offcuts: selectedOffcuts,
+        designFileId: Number(designFileId), materialsMode: selectedMode, materials: selected, offcuts,
       });
       setMessage('تم حفظ تحضير الإنتاج.');
       await onSaved?.();
@@ -146,14 +149,16 @@ export default function ProductionPreparationPanel({ order, reservations = [], o
           {latestDesign && <option value={latestDesign.id}>{latestDesign.original_name} · أحدث ملف</option>}
         </select>
       </label>
-      <label>متطلبات الخامات
+      {catalogOnly ? (
+        <Alert tone="info">هذا أمر تسعير من دليل الخامات فقط. صرف الخامات وإدارة الرصيد تتم خارج هذا الأمر، ولن تُنشأ له حجوزات أو حركات مخزون.</Alert>
+      ) : <label>متطلبات الخامات
         <select value={materialsMode} onChange={(event) => setMaterialsMode(event.target.value)}>
           <option value="">اختر قرار الخامات</option>
           <option value="required">توجد خامات مطلوبة</option>
           <option value="none">لا توجد خامات مطلوبة</option>
         </select>
-      </label>
-      {materialsMode === 'required' && <div className="madar-stack">
+      </label>}
+      {!catalogOnly && materialsMode === 'required' && <div className="madar-stack">
         {(preparation?.plannedOffcuts ?? []).length > 0 && <div className="madar-panel madar-stack">
           <strong>البواقي المطابقة المثبتة في العرض المعتمد</strong>
           <small>تغيير الاختيار أو الكمية يتطلب إعادة تسعير العرض واعتماده حتى تبقى القيمة والمقاس متطابقين.</small>

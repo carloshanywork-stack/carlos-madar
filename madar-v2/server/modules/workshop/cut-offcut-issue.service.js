@@ -100,7 +100,7 @@ function offcutIssueRequests(snapshot) {
 
 function approvedSnapshotForOrder(orderId, database) {
   const order = database.prepare(`
-    SELECT id, order_code, quotation_id, status, production_gate_version, production_started_at
+    SELECT id, order_code, quotation_id, status, inventory_mode, production_gate_version, production_started_at
     FROM workshop_orders WHERE id = ? AND deleted_at IS NULL
   `).get(orderId);
   if (!order) throw new HttpError(404, 'Workshop order was not found.');
@@ -194,6 +194,25 @@ function preparationReservation(order, snapshot, request, database) {
 
 export function getWorkshopCutPlanOffcutStatus(orderId, database = db) {
   const id = positiveId(orderId, 'orderId');
+  const orderRow = database.prepare('SELECT id, inventory_mode FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(id);
+  if (!orderRow) throw new HttpError(404, 'Workshop order was not found.');
+  if (orderRow.inventory_mode === 'catalog_only') {
+    return {
+      orderId: id,
+      inventoryMode: 'catalog_only',
+      snapshotId: null,
+      plannedOffcutCount: 0,
+      plannedUnits: 0,
+      issuedOffcutCount: 0,
+      allIssued: false,
+      plannedReturns: [],
+      allReturnsMeasured: false,
+      allReturnsConfirmed: false,
+      returnsAwaitingValuation: false,
+      canConfirm: false,
+      canConfirmReturns: false,
+    };
+  }
   const { order, snapshot } = approvedSnapshotForOrder(id, database);
   const requests = offcutIssueRequests(snapshot);
   const operationIds = requests.map((request) => uuidForOperation(`workshop-order:${id}:cut-snapshot:${snapshot.id}:offcut:${request.offcutId}`));
@@ -231,6 +250,11 @@ export function confirmWorkshopCutPlanOffcuts(orderId, actorId = null, database 
   const id = positiveId(orderId, 'orderId');
   return database.transaction(() => {
     const { order, snapshot } = approvedSnapshotForOrder(id, database);
+    if (order.inventory_mode === 'catalog_only') {
+      throw new HttpError(409, 'Catalog-only workshop orders cannot consume or return stock.', {
+        apiCode: 'CATALOG_ONLY_ORDER_NO_STOCK_MOVEMENTS',
+      });
+    }
     if (order.status !== 'in_production'
         || (order.production_gate_version === 1 && !order.production_started_at)) {
       throw new HttpError(409, 'Workshop production must be active before confirming the approved cut plan.');
@@ -319,6 +343,11 @@ export function confirmWorkshopCutPlanReturns(orderId, input, actorId = null, da
 
   return database.transaction(() => {
     const { order, snapshot } = approvedSnapshotForOrder(id, database);
+    if (order.inventory_mode === 'catalog_only') {
+      throw new HttpError(409, 'Catalog-only workshop orders cannot consume or return stock.', {
+        apiCode: 'CATALOG_ONLY_ORDER_NO_STOCK_MOVEMENTS',
+      });
+    }
     if (order.status !== 'in_production') throw new HttpError(409, 'Workshop production must be active before recording actual cut remnants.');
     if (snapshot.stale === 1) throw new HttpError(409, 'The approved cut plan is stale; refresh it before recording remnants.');
     const requests = offcutIssueRequests(snapshot);

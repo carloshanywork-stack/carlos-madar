@@ -46,9 +46,12 @@ test('db:init runs after migration declarations and initializes an isolated data
         '20261205-apk-release-target-version',
         '20261205-workshop-service-expense-actuals',
         '20261205-quotation-approval-issues-documents-default',
+        '20261207-workshop-inventory-modes-v1',
       ]) {
         assert.ok(database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(version), version);
       }
+      assert.ok(database.pragma('table_info(product_quotations)').some((column) => column.name === 'inventory_mode'));
+      assert.ok(database.pragma('table_info(workshop_orders)').some((column) => column.name === 'inventory_mode'));
     } finally {
       database.close();
     }

@@ -167,12 +167,17 @@ function activeMaterial(materialId, database) {
 
 function activeWorkshopOrder(orderId, database) {
   const order = database.prepare(`
-    SELECT id, order_code, status, client_id, production_gate_version, production_started_at FROM workshop_orders
+    SELECT id, order_code, status, client_id, inventory_mode, production_gate_version, production_started_at FROM workshop_orders
     WHERE id = ? AND deleted_at IS NULL
   `).get(orderId);
   if (!order) throw new HttpError(404, 'Workshop order was not found.');
   if (order.status !== 'in_production') {
     throw new HttpError(409, 'Materials can only be issued to a workshop order in production.');
+  }
+  if (order.inventory_mode === 'catalog_only') {
+    throw new HttpError(409, 'This workshop order is catalog-only and cannot create stock issues or reservations.', {
+      apiCode: 'CATALOG_ONLY_ORDER_NO_STOCK_MOVEMENTS',
+    });
   }
   if (order.production_gate_version === 1 && !order.production_started_at) {
     throw new HttpError(409, 'Workshop order is waiting for production readiness.');
@@ -1721,8 +1726,13 @@ export function returnMaterial(input, actorId = null, database = db) {
   ensureWarehouseSchema(database);
 
   return database.transaction(() => {
-    const order = database.prepare('SELECT id, order_code, status, client_id FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(workshopOrderId);
+    const order = database.prepare('SELECT id, order_code, status, client_id, inventory_mode FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(workshopOrderId);
     if (!order) throw new HttpError(404, 'Workshop order was not found.');
+    if (order.inventory_mode === 'catalog_only') {
+      throw new HttpError(409, 'This workshop order is catalog-only and cannot receive stock returns.', {
+        apiCode: 'CATALOG_ONLY_ORDER_NO_STOCK_MOVEMENTS',
+      });
+    }
     assertOperationalLedgerEventReady('material_return_from_wip', new Date().toISOString().slice(0, 10), database);
 
     let movementId = null;
@@ -1917,8 +1927,13 @@ export function reserveMaterial(input, actorId = null, database = db) {
       return reservation;
     };
 
-    const order = database.prepare('SELECT id, order_code, client_id FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(workshopOrderId);
+    const order = database.prepare('SELECT id, order_code, client_id, inventory_mode FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(workshopOrderId);
     if (!order) throw new HttpError(404, 'Workshop order was not found.');
+    if (order.inventory_mode === 'catalog_only') {
+      throw new HttpError(409, 'This workshop order is catalog-only and cannot reserve stock.', {
+        apiCode: 'CATALOG_ONLY_ORDER_NO_STOCK_MOVEMENTS',
+      });
+    }
 
     const productionGate = database.prepare('SELECT production_gate_version FROM workshop_orders WHERE id = ?').get(workshopOrderId);
     if (warehouse === 'secondary' && productionGate?.production_gate_version === 1) {

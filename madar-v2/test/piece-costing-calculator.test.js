@@ -207,6 +207,7 @@ test('recipe versioning, quote snapshot immutability after price change, approva
       transport: { mode: 'manual', manualCostCents: 0 },
     },
   }, adminId, db);
+  assert.equal(quote.inventory_mode, 'catalog_only');
 
   const frozenCost = quote.estimated_cost_cents;
   const frozenPrice = quote.net_sale_price_cents;
@@ -233,6 +234,7 @@ test('recipe versioning, quote snapshot immutability after price change, approva
   const approved = approveQuotation(quote.id, { actorId: adminId, overrideReason: 'اعتماد السعر المتفق عليه' }, db);
   assert.equal(approved.status, 'converted_to_order');
   assert.ok(approved.documents?.order?.id);
+  assert.equal(approved.documents.order.inventory_mode, 'catalog_only');
   assert.ok(approved.documents?.invoice?.id);
 
   // Non-finance user visibility strips internal money fields
@@ -329,6 +331,34 @@ test('transport 3 modes, incomplete cut row, empty manual sale price, fractional
   }, { database: db, pricingMode: 'cost_only' });
   assert.equal(fractionalFinishing.ready, true);
   assert.equal(fractionalFinishing.finishingCostCents, 30000);
+});
+
+test('catalog-only estimate prices from the catalog without stock, rotation, or offcut state', () => {
+  const previousStock = db.prepare("SELECT stock FROM materials WHERE code = 'ACR-G1'").get().stock;
+  db.prepare("UPDATE materials SET stock = 0, reserved_stock = 0 WHERE code = 'ACR-G1'").run();
+  try {
+    const estimate = calculatePieceCostEstimate({
+      productCount: 2,
+      cutComponents: [{
+        name: 'وجه أكريليك', materialCode: 'ACR-G1', dimensionUnit: 'cm',
+        width: 50, height: 40, quantityPerProduct: 1, faceOrientation: 'fixed',
+      }],
+      selectedOffcutIds: [999999],
+      rotationAllowed: false,
+      transport: { mode: 'none' },
+    }, { database: db, inventoryMode: 'catalog_only', pricingMode: 'markup', targetMargin: 0.25 });
+
+    assert.equal(estimate.ready, true);
+    assert.equal(estimate.inventoryMode, 'catalog_only');
+    assert.equal(estimate.referenceTotalCostCents, estimate.actualTotalCostCents);
+    assert.equal(estimate.offcutSavingsCents, 0);
+    assert.equal('stock' in estimate.cutPlan.catalogSnapshot.materials[0], false);
+    assert.equal('zeroStock' in estimate.lineSources.materials[0], false);
+    assert.equal(estimate.warnings.some((warning) => warning.code === 'ZERO_STOCK_EXPECTED_PURCHASE'), false);
+    assert.equal(db.prepare("SELECT stock FROM materials WHERE code = 'ACR-G1'").get().stock, 0);
+  } finally {
+    db.prepare("UPDATE materials SET stock = ? WHERE code = 'ACR-G1'").run(previousStock);
+  }
 });
 
 test('unavailable/consumed/reserved offcuts are blocked and markup quotations ignore null manualNetSalePriceCents', () => {

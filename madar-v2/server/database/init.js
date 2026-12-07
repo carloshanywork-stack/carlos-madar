@@ -3562,6 +3562,7 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateWorkshopOffcutEngineering(database);
     migrateWorkshopJobTemplates(database);
     migrateWorkshopCostingCalculator(database);
+    migrateWorkshopInventoryModes(database);
     migratePayrollAdvanceSettlement(database);
     migrateRepCustodyOperations(database);
     migrateMaintenanceCardArchiving(database);
@@ -4125,6 +4126,25 @@ export function migrateWorkshopCostingCalculator(database) {
     }
 
     database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(workshopCostingCalculatorMigration);
+  })();
+}
+
+export const workshopInventoryModesMigration = '20261207-workshop-inventory-modes-v1';
+
+export function migrateWorkshopInventoryModes(database) {
+  database.transaction(() => {
+    if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+      .get(workshopInventoryModesMigration)) return;
+
+    for (const table of ['product_quotations', 'workshop_orders']) {
+      const columns = database.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name);
+      if (columns.length && !columns.includes('inventory_mode')) {
+        database.exec(`ALTER TABLE ${table} ADD COLUMN inventory_mode TEXT NOT NULL DEFAULT 'tracked'
+          CHECK (inventory_mode IN ('tracked', 'catalog_only'))`);
+      }
+    }
+
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(workshopInventoryModesMigration);
   })();
 }
 

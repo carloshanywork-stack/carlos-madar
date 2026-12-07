@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Component, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../lib/api.js';
 import { errorMessage, formatDate } from '../../lib/format.js';
@@ -17,7 +17,36 @@ import MaintenancePptxExportModal from '../maintenance/MaintenancePptxExportModa
 import { Input } from '../../components/ui/Field.jsx';
 import OperationalImageViewer from '../../components/ui/OperationalImageViewer.jsx';
 
-export default function ArchivePage({ isAdmin = false }) {
+const EMPTY_LIST = [];
+
+function asList(value, key = 'orders') {
+  if (Array.isArray(value)) return value.filter((item) => item && typeof item === 'object');
+  if (key && value && typeof value === 'object' && Array.isArray(value[key])) {
+    return value[key].filter((item) => item && typeof item === 'object');
+  }
+  return EMPTY_LIST;
+}
+
+function asPhotoUrls(value) {
+  if (!Array.isArray(value)) return EMPTY_LIST;
+  return value.map((photo) => (typeof photo === 'string' ? photo : photo?.url))
+    .filter((url) => typeof url === 'string' && url.length > 0);
+}
+
+function archiveAreas(order) {
+  const source = order?.areas;
+  const values = Array.isArray(source)
+    ? source
+    : typeof source === 'string' && source.trim()
+      ? source.split(/[,،•]/)
+      : [order?.area];
+  return [...new Set(values.map((value) => {
+    if (value && typeof value === 'object') return String(value.name ?? value.area ?? value.label ?? '').trim();
+    return String(value ?? '').trim();
+  }).filter(Boolean))];
+}
+
+function ArchivePageContent({ isAdmin = false }) {
   const [tab, setTab] = useState('maintenance');
   const [month, setMonth] = useState('');
   const monthQuery = month ? `&month=${encodeURIComponent(month)}` : '';
@@ -34,7 +63,9 @@ export default function ArchivePage({ isAdmin = false }) {
   const [activeArchivePhoto, setActiveArchivePhoto] = useState(null);
   const [pptxExportOpen, setPptxExportOpen] = useState(false);
   const [pptxExportOrder, setPptxExportOrder] = useState(null);
-  const orders = tab === 'maintenance' ? maintenance : tab === 'workshop' ? workshop : [];
+  const orders = tab === 'maintenance'
+    ? asList(maintenance)
+    : tab === 'workshop' ? asList(workshop) : EMPTY_LIST;
   const loading = tab === 'maintenance' ? maintenanceLoading : workshopLoading;
   const error = tab === 'maintenance' ? maintenanceError : workshopError;
 
@@ -77,15 +108,15 @@ export default function ArchivePage({ isAdmin = false }) {
         <p className="madar-small madar-muted">شهر الأرشيف تحدده الإدارة لكل أمر، ويُستخدم في التحليل والتقارير. الأوامر القديمة تظل غير محددة حتى تختار شهرها.</p>
       </section>
       <div className="madar-section"><Tabs items={[
-        { value: 'maintenance', label: 'أرشيف الصيانة', count: maintenance?.length },
-        { value: 'workshop', label: 'أوامر الورشة المسلّمة', count: workshop?.length },
+        { value: 'maintenance', label: 'أرشيف الصيانة', count: asList(maintenance).length },
+        { value: 'workshop', label: 'أوامر الورشة المسلّمة', count: asList(workshop).length },
         { value: 'analysis', label: 'تحليل الأرشيف والمناطق' },
       ]} value={tab} onChange={setTab} ariaLabel="أقسام الأرشيف" /></div>
       {tab === 'analysis' ? <MaintenanceAreaAnalysis month={month} /> : <>
         {error && <div className="madar-section"><Alert tone="error">{error}</Alert></div>}
         <section className="madar-panel madar-section">
-          {loading ? <LoadingState label="جارٍ تحميل الأرشيف" /> : orders?.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>رقم الأمر</th><th>العميل</th>{tab === 'maintenance' && <th>المناطق</th>}<th>{tab === 'maintenance' ? 'الآلات' : 'المنتج'}</th><th>تاريخ الإغلاق</th><th>شهر الأرشيف</th><th>الحالة</th><th>عرض / تصدير</th></tr></thead><tbody>{orders.map((order) => {
-            const areas = order.areas?.length ? order.areas : order.area ? [order.area] : [];
+        {loading ? <LoadingState label="جارٍ تحميل الأرشيف" /> : orders.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>رقم الأمر</th><th>العميل</th>{tab === 'maintenance' && <th>المناطق</th>}<th>{tab === 'maintenance' ? 'الآلات' : 'المنتج'}</th><th>تاريخ الإغلاق</th><th>شهر الأرشيف</th><th>الحالة</th><th>عرض / تصدير</th></tr></thead><tbody>{orders.map((order) => {
+            const areas = archiveAreas(order);
             return <tr key={order.id}>
               <td className="madar-code">{order.order_code}</td>
               <td>{order.client_name}</td>
@@ -95,7 +126,7 @@ export default function ArchivePage({ isAdmin = false }) {
                   color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.25)', fontWeight: 600,
                 }}>{areaName}</span>)}
               </div> : <span className="madar-muted">—</span>}</td>}
-              <td>{tab === 'maintenance' ? order.card_count : order.product_name}</td>
+              <td>{tab === 'maintenance' ? Number(order.card_count ?? 0).toLocaleString('ar-EG') : (order.product_name || '—')}</td>
               <td>{formatDate(order.archived_at ?? order.delivered_at)}</td>
               <td><span>{order.archive_month || 'غير محدد الشهر'}</span>{isAdmin && <Button size="small" variant="secondary" onClick={() => { setMonthOrder({ ...order, kind: tab }); setMonthDraft(order.archive_month || ''); setMonthError(''); }}>تحديد الشهر</Button>}</td>
               <td><Badge status={order.status} /></td>
@@ -108,8 +139,19 @@ export default function ArchivePage({ isAdmin = false }) {
         <div className="madar-report-actions"><Alert tone="info">يمكنك طباعة هذه المعاينة أو اختيار “حفظ كـ PDF” من نافذة الطباعة.</Alert><Button icon="printer" variant="secondary" onClick={() => window.print()} disabled={!report}>طباعة / حفظ PDF</Button></div>
         {reportLoading ? <LoadingState label="جارٍ تجهيز معاينة الصور" /> : reportError ? <Alert tone="error">{reportError}</Alert> : report && <div className="madar-print-report">
           <div className="madar-report-heading"><div className="madar-report-wordmark">MADAR</div><div><span>تقرير صيانة ميدانية</span><h2>{report.client?.name}</h2><p>{report.order_code} · شهر الأرشيف: {report.archive_month || 'غير محدد الشهر'}</p></div></div>
-          {report.cards.map((card) => <section className="madar-report-machine" key={card.id}><h3>{card.machine_name_ar} · {card.machine_code}</h3><p>{card.machine_area}</p><div className="madar-report-photo-columns"><ReportPhotoColumn title="قبل الصيانة" urls={card.before_photo_urls} onPhotoClick={(urls, index) => setActiveArchivePhoto({ urls, index, machineCode: card.machine_code, title: `${card.machine_name_ar} · قبل الصيانة`, phaseLabel: 'قبل الصيانة' })} /><ReportPhotoColumn title="بعد الصيانة" urls={card.after_photo_urls} onPhotoClick={(urls, index) => setActiveArchivePhoto({ urls, index, machineCode: card.machine_code, title: `${card.machine_name_ar} · بعد الصيانة`, phaseLabel: 'بعد الصيانة' })} /></div></section>)}
-          {!report.cards.length && <EmptyState icon="image" title="لا توجد صور مرتبطة" />}
+          {asList(report.cards, null).map((card) => {
+            const beforeUrls = asPhotoUrls(card.before_photo_urls);
+            const afterUrls = asPhotoUrls(card.after_photo_urls);
+            return <section className="madar-report-machine" key={card.id ?? `${card.machine_code}-${card.machine_name_ar}`}>
+              <h3>{card.machine_name_ar || 'ماكينة'} · {card.machine_code || '—'}</h3>
+              <p>{card.machine_area || 'منطقة غير محددة'}</p>
+              <div className="madar-report-photo-columns">
+                <ReportPhotoColumn title="قبل الصيانة" urls={beforeUrls} onPhotoClick={(urls, index) => setActiveArchivePhoto({ urls, index, machineCode: card.machine_code, title: `${card.machine_name_ar || 'ماكينة'} · قبل الصيانة`, phaseLabel: 'قبل الصيانة' })} />
+                <ReportPhotoColumn title="بعد الصيانة" urls={afterUrls} onPhotoClick={(urls, index) => setActiveArchivePhoto({ urls, index, machineCode: card.machine_code, title: `${card.machine_name_ar || 'ماكينة'} · بعد الصيانة`, phaseLabel: 'بعد الصيانة' })} />
+              </div>
+            </section>;
+          })}
+          {asList(report.cards, null).length === 0 && <EmptyState icon="image" title="لا توجد صور مرتبطة" />}
         </div>}
       </Modal>
       <Modal open={monthOrder !== null} onClose={() => !monthSaving && setMonthOrder(null)} title="تحديد شهر الأرشيف" description={monthOrder?.order_code || ''}>
@@ -126,7 +168,7 @@ export default function ArchivePage({ isAdmin = false }) {
         <OperationalImageViewer
           isOpen={Boolean(activeArchivePhoto)}
           onClose={() => setActiveArchivePhoto(null)}
-          photos={activeArchivePhoto.urls.map((u, i) => ({
+          photos={(Array.isArray(activeArchivePhoto.urls) ? activeArchivePhoto.urls : []).map((u, i) => ({
             url: u,
             title: `${activeArchivePhoto.title} (${i + 1} من ${activeArchivePhoto.urls.length})`,
             machineCode: activeArchivePhoto.machineCode,
@@ -143,12 +185,42 @@ export default function ArchivePage({ isAdmin = false }) {
   );
 }
 
+export default function ArchivePage(props) {
+  return <ArchivePageErrorBoundary><ArchivePageContent {...props} /></ArchivePageErrorBoundary>;
+}
+
+class ArchivePageErrorBoundary extends Component {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error, info) {
+    console.error('Archive page failed to render.', error, info.componentStack);
+  }
+
+  render() {
+    if (this.state.failed) {
+      return <>
+        <PageHeader kicker="الأعمال المكتملة · السجل التاريخي" title="الأرشيف والتقارير" />
+        <section className="madar-panel madar-panel-pad madar-section">
+          <Alert tone="error">تعذر عرض بيانات الأرشيف. أعد تحميل القسم؛ لم يتم تغيير أو حذف أي سجل.</Alert>
+          <Button variant="secondary" onClick={() => window.location.reload()}>إعادة تحميل الأرشيف</Button>
+        </section>
+      </>;
+    }
+    return this.props.children;
+  }
+}
+
 function ReportPhotoColumn({ title, urls, onPhotoClick }) {
-  return <div><h4>{title}</h4>{urls.length ? <div className="madar-report-photos">{urls.map((url, index) => (
+  const safeUrls = Array.isArray(urls) ? urls : [];
+  return <div><h4>{title}</h4>{safeUrls.length ? <div className="madar-report-photos">{safeUrls.map((url, index) => (
     <button
       key={`${url}-${index}`}
       type="button"
-      onClick={() => onPhotoClick?.(urls, index)}
+      onClick={() => onPhotoClick?.(safeUrls, index)}
       style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'inherit' }}
       title="معاينة الصورة وتنزيلها بدقة عالية"
       aria-label={`معاينة ${title} ${index + 1}`}

@@ -55,6 +55,7 @@ export default function PieceCalculatorSummary({
   saving,
   onClose,
 }) {
+  const catalogOnly = preview?.inventoryMode === 'catalog_only';
   return (
     <>
       <aside className="madar-piece-calc-summary">
@@ -120,6 +121,17 @@ export default function PieceCalculatorSummary({
 
           {preview && canViewFinance && (
             <div className="madar-calc-totals">
+              {catalogOnly ? <>
+                <div><span>الخامات الأساسية</span><strong>{preview.materialCostCents == null ? 'غير مكتملة' : formatMoney(preview.materialCostCents)}</strong></div>
+                <div><span>المستلزمات</span><strong>{formatMoney(preview.consumablesCostCents ?? 0)}</strong></div>
+                <div><span>تشغيل الماكينات والعمليات</span><strong>{formatMoney(preview.machineCostCents ?? 0)}</strong></div>
+                <div><span>التشطيب للدفعة</span><strong>{formatMoney(preview.finishingCostCents ?? 0)}</strong></div>
+                <div><span>النقل للدفعة</span><strong>{formatMoney(preview.transportCostCents ?? 0)}</strong></div>
+                {installEnabled && <div><span>التركيب للدفعة</span><strong>{formatMoney(preview.installCostCents ?? 0)}</strong></div>}
+                <hr />
+                <div><span>إجمالي تكلفة الدفعة</span><strong>{preview.actualTotalCostCents == null ? 'غير مكتملة' : formatMoney(preview.actualTotalCostCents)}</strong></div>
+                <div><span>تكلفة المنتج الواحد</span><strong>{preview.perProduct?.actualUnitCostCents == null ? 'غير مكتملة' : formatMoney(preview.perProduct.actualUnitCostCents)}</strong></div>
+              </> : <>
               <div><span>الخامات (خامة جديدة)</span><strong>{preview.referenceMaterialCostCents == null ? 'غير مكتملة' : formatMoney(preview.referenceMaterialCostCents)}</strong></div>
               <div><span>المستلزمات</span><strong>{formatMoney(preview.consumablesCostCents ?? 0)}</strong></div>
               <div><span>العمالة المباشرة ({preview.laborHours ?? 0} س)</span><strong>{formatMoney(preview.laborCostCents ?? 0)}</strong></div>
@@ -137,6 +149,7 @@ export default function PieceCalculatorSummary({
                 <div className="madar-calc-savings"><span>وفر البواقي</span><strong>{formatMoney(preview.offcutSavingsCents)}</strong></div>
               )}
               <hr />
+              </>}
               <div><span>سعر بيع الدفعة قبل الضريبة</span><strong>{preview.netSalePriceCents == null ? 'غير مكتمل' : formatMoney(preview.netSalePriceCents)}</strong></div>
               <div><span>سعر بيع القطعة قبل الضريبة</span><strong>{preview.perProduct?.netUnitSalePriceCents == null ? 'غير مكتمل' : formatMoney(preview.perProduct.netUnitSalePriceCents)}</strong></div>
               <div><span>الضريبة ({Number(preview.salesTaxRateBps ?? 0) / 100}%)</span><strong>{preview.salesTaxCents == null ? 'غير مكتمل' : formatMoney(preview.salesTaxCents)}</strong></div>

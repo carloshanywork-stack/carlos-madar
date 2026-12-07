@@ -45,7 +45,7 @@ function issueDocumentsEnabled(database) {
 }
 
 function readQuotationDocuments(quotationId, database) {
-  const order = database.prepare(`SELECT id, order_code, status, billing_mode, sale_price_cents, sales_invoice_id
+  const order = database.prepare(`SELECT id, order_code, status, billing_mode, inventory_mode, sale_price_cents, sales_invoice_id
     FROM workshop_orders WHERE quotation_id = ? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1`).get(quotationId);
   if (!order) return null;
   const invoice = order.sales_invoice_id === null
@@ -200,6 +200,7 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
   if (productType === 'piece_calculator') {
     const estimate = calculatePieceCostEstimate(options.calculator ?? specs, {
       database,
+      inventoryMode: 'catalog_only',
       pricingMode,
       targetMargin: margin,
       manualNetSalePriceCents: options.manualNetSalePriceCents,
@@ -880,6 +881,7 @@ export function createQuotation(input, actorId = null, database = db) {
     ...specifications,
     __estimateSnapshot: {
       productType,
+      inventoryMode: productType === 'piece_calculator' ? 'catalog_only' : 'tracked',
       productCount: estimate.productCount ?? 1,
       recipe: estimate.recipe ?? null,
       pricingMode: estimate.pricingMode,
@@ -921,9 +923,9 @@ export function createQuotation(input, actorId = null, database = db) {
       INSERT INTO product_quotations
         (quotation_code, client_id, title, product_type, specifications_json, target_margin,
          estimated_cost_cents, net_sale_price_cents, tax_cents, sales_tax_rate_bps,
-         gross_total_cents, status, created_by, estimate_started_at)
+         gross_total_cents, status, created_by, estimate_started_at, inventory_mode)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        CASE WHEN ? IS NULL THEN NULL ELSE datetime('now', ?) END)
+        CASE WHEN ? IS NULL THEN NULL ELSE datetime('now', ?) END, ?)
     `).run(
       quotationCode,
       clientId,
@@ -940,6 +942,7 @@ export function createQuotation(input, actorId = null, database = db) {
       actorId,
       preparationDurationSeconds,
       preparationDurationSeconds === null ? null : `-${preparationDurationSeconds} seconds`,
+      productType === 'piece_calculator' ? 'catalog_only' : 'tracked',
     );
     const quotationId = Number(result.lastInsertRowid);
     const hasRecipeCols = database.prepare('PRAGMA table_info(product_quotations)').all().some((col) => col.name === 'recipe_code');
@@ -1009,8 +1012,8 @@ function issueQuotationDocuments(database, quote, { actorId, taxRateBps, machine
     INSERT INTO workshop_orders
       (order_code, client_id, quotation_id, product_name, description, machine_type,
        target_delivery_date, sale_price_cents, status, created_by, production_gate_version,
-       production_started_at, billing_mode)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_production', ?, ?, NULL, 'approval_issue')
+       production_started_at, billing_mode, inventory_mode)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_production', ?, ?, NULL, 'approval_issue', ?)
   `).run(
     orderCode,
     quote.client_id,
@@ -1022,6 +1025,7 @@ function issueQuotationDocuments(database, quote, { actorId, taxRateBps, machine
     totalCents,
     actorId,
     WORKSHOP_PRODUCTION_GATE_VERSION,
+    quote.inventory_mode ?? 'tracked',
   );
   const orderId = Number(orderResult.lastInsertRowid);
 
@@ -1329,8 +1333,9 @@ export function convertQuotationToWorkshopOrder(quotationId, input = {}, actorId
     const result = database.prepare(`
       INSERT INTO workshop_orders
         (order_code, client_id, quotation_id, product_name, description, machine_type,
-         target_delivery_date, sale_price_cents, status, created_by, production_gate_version, production_started_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_production', ?, ?, NULL)
+         target_delivery_date, sale_price_cents, status, created_by, production_gate_version, production_started_at,
+         inventory_mode)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_production', ?, ?, NULL, ?)
     `).run(
       orderCode,
       quote.client_id,
@@ -1342,6 +1347,7 @@ export function convertQuotationToWorkshopOrder(quotationId, input = {}, actorId
       quote.net_sale_price_cents,
       actorId,
       WORKSHOP_PRODUCTION_GATE_VERSION,
+      quote.inventory_mode ?? 'tracked',
     );
     const orderId = Number(result.lastInsertRowid);
 

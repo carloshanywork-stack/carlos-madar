@@ -239,6 +239,10 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
   const database = options.database ?? db;
   const body = requireObject(input, 'calculator');
   const rates = options.ratesOverride ?? getWorkshopCostingRates(database);
+  const inventoryMode = options.inventoryMode ?? 'tracked';
+  if (!['tracked', 'catalog_only'].includes(inventoryMode)) {
+    throw new HttpError(400, 'inventoryMode must be tracked or catalog_only.');
+  }
 
   let recipeSnapshot = null;
   let merged = { ...body };
@@ -276,7 +280,10 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
 
   const kerfMm = merged.kerfMm === undefined || merged.kerfMm === '' ? 3 : Number(merged.kerfMm);
   if (!Number.isFinite(kerfMm) || kerfMm < 0) throw new HttpError(400, 'kerfMm must be non-negative.');
-  const rotationAllowed = Boolean(merged.rotationAllowed);
+  // The new piece calculator does not expose the old grain/rotation control.
+  // It allows rectangular parts to rotate automatically; legacy estimates keep
+  // the explicitly saved setting for reproducibility.
+  const rotationAllowed = inventoryMode === 'catalog_only' ? true : Boolean(merged.rotationAllowed);
 
   const blockers = [];
   const warnings = [];
@@ -340,13 +347,14 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
 
     const availableStock = Math.max(0, Number(mat.stock ?? 0) - Number(mat.reserved_stock ?? 0));
     const zeroStock = availableStock <= 0;
+    const stockMetadata = inventoryMode === 'tracked' ? { availableStock, zeroStock } : {};
     const { unitCostCents, priceSource } = resolveMaterialCost(mat, comp.manualUnitCostCents);
     const consumerReferences = readConsumerReferences(mat, database);
 
     if (priceSource === 'missing') {
       blockers.push({ code: 'MISSING_MATERIAL_PRICE', detail: `${mat.name} (${code})`, rowIndex: idx, fieldId: `calc-cut-cost-${idx}` });
     }
-    if (zeroStock) {
+    if (inventoryMode === 'tracked' && zeroStock) {
       warnings.push({ code: 'ZERO_STOCK_EXPECTED_PURCHASE', detail: code, label: mat.name });
     }
 
@@ -364,7 +372,7 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
         dimensions: dims.widthMm && dims.heightMm ? { widthMm: dims.widthMm, heightMm: dims.heightMm } : undefined,
         ...(profile ? { profile } : {}),
         weightedAverageCostCents: unitCostCents,
-        stock: availableStock,
+        ...(inventoryMode === 'tracked' ? { stock: availableStock } : {}),
       });
     }
 
@@ -380,7 +388,7 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
         });
         lineSources.materials.push({
           name: compName, materialCode: code, kind: 'profile', unit: mat.unit,
-          unitCostCents, priceSource, availableStock, zeroStock, consumerReferences, incomplete: true,
+          unitCostCents, priceSource, ...stockMetadata, consumerReferences, incomplete: true,
         });
         continue;
       }
@@ -401,8 +409,7 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
         lengthMm,
         unitCostCents,
         priceSource,
-        availableStock,
-        zeroStock,
+        ...stockMetadata,
         consumerReferences,
       });
     } else {
@@ -417,12 +424,14 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
         });
         lineSources.materials.push({
           name: compName, materialCode: code, kind: 'sheet', unit: mat.unit,
-          unitCostCents, priceSource, availableStock, zeroStock, consumerReferences, incomplete: true,
+          unitCostCents, priceSource, ...stockMetadata, consumerReferences, incomplete: true,
         });
         continue;
       }
-      const fixedByMaterial = mat.face_orientation === 'fixed';
-      const faceOrientation = fixedByMaterial ? 'fixed' : (comp.faceOrientation === 'fixed' ? 'fixed' : 'none');
+      const fixedByMaterial = inventoryMode === 'tracked' && mat.face_orientation === 'fixed';
+      const faceOrientation = inventoryMode === 'catalog_only'
+        ? 'none'
+        : fixedByMaterial ? 'fixed' : (comp.faceOrientation === 'fixed' ? 'fixed' : 'none');
       itemLines.push({
         quantity: totalQuantity,
         part: {
@@ -446,15 +455,15 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
         heightMm,
         unitCostCents,
         priceSource,
-        availableStock,
-        zeroStock,
+        ...stockMetadata,
         consumerReferences,
       });
     }
   }
 
   // Selected offcuts — validate availability, valuation, customer ownership, and reservations against live DB
-  const selectedOffcutIds = Array.isArray(merged.selectedOffcutIds) ? merged.selectedOffcutIds : [];
+  const selectedOffcutIds = inventoryMode === 'tracked' && Array.isArray(merged.selectedOffcutIds)
+    ? merged.selectedOffcutIds : [];
   const offcutSources = [];
   const offcutProfiles = [];
   const clientId = options.clientId ? Number(options.clientId) : null;
@@ -555,7 +564,8 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
     }
     const availableStock = mat ? Math.max(0, Number(mat.stock ?? 0) - Number(mat.reserved_stock ?? 0)) : null;
     const zeroStock = mat ? availableStock <= 0 : false;
-    if (zeroStock) {
+    const stockMetadata = inventoryMode === 'tracked' ? { availableStock, zeroStock } : {};
+    if (inventoryMode === 'tracked' && zeroStock) {
       warnings.push({ code: 'ZERO_STOCK_EXPECTED_PURCHASE', detail: mat.code, label: mat.name });
     }
 
@@ -583,8 +593,7 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
       unitCostCents,
       costCents: lineCostCents,
       priceSource,
-      availableStock,
-      zeroStock,
+      ...stockMetadata,
       consumerReferences: mat ? readConsumerReferences(mat, database) : [],
     });
   }
@@ -853,6 +862,7 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
 
   return {
     productType: 'piece_calculator',
+    inventoryMode,
     ready,
     productCount,
     recipe: recipeSnapshot,
