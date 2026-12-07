@@ -410,6 +410,11 @@
 #madar-app .madar-missing-machine-existing { padding: 9px; border: 1px solid var(--madar-border); border-radius: 12px; background: var(--madar-surface-alt); }
 #madar-app .madar-missing-machine-existing > p { margin: 0; color: var(--madar-muted); font-size: var(--madar-text-xs); }
 #madar-app .madar-photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+#madar-app .madar-photo-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-top: 5px; }
+#madar-app .madar-photo-actions .madar-button-small { min-width: 0; min-height: 30px; padding-inline: 4px; font-size: var(--madar-text-2xs); }
+#madar-app .madar-photo-actions .is-current { border-color: color-mix(in srgb, var(--madar-accent) 45%, var(--madar-border)); color: var(--madar-accent); background: var(--madar-accent-pale); }
+#madar-app .madar-photo-actions .is-delete { border-color: color-mix(in srgb, var(--madar-danger) 40%, var(--madar-border)); color: var(--madar-danger); background: var(--madar-danger-pale); }
+#madar-app .madar-photo-readonly { display: block; margin-top: 5px; color: var(--madar-muted); font-size: var(--madar-text-2xs); line-height: 1.5; }
 #madar-app .madar-rep-photo-caption { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; padding: 5px 6px; border-radius: 6px; background: rgba(14, 116, 144, .12); color: var(--madar-muted); font-size: var(--madar-text-xs); line-height: 1.4; }
 #madar-app .madar-rep-photo-caption b { color: var(--madar-text); }
 #madar-app .madar-photo { width: 100%; aspect-ratio: 1; object-fit: cover; border: 1px solid var(--madar-border); border-radius: 10px; background: #f1f4f7; }

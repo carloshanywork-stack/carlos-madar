@@ -16,7 +16,7 @@ function maintenancePhotoFilename(url) {
   return decodeURIComponent(new URL(url, window.location.origin).pathname.split('/').at(-1) ?? '');
 }
 
-export function PhotoPhase({ title, phase, urls, thumbnailUrls, photoMetadata = {}, card, disabled, canUpload = true, canEditRepPhotos, onUpload, onDeletePhoto, onMovePhoto, onOpenLightbox }) {
+export function PhotoPhase({ title, phase, urls, thumbnailUrls, photoMetadata = {}, card, disabled, canUpload = true, canManagePhotos = false, readOnlyReason = '', onUpload, onDeletePhoto, onMovePhoto, onOpenLightbox }) {
   const [isDragOver, setIsDragOver] = useState(false);
 
   function handleDragOver(event) {
@@ -66,7 +66,13 @@ export function PhotoPhase({ title, phase, urls, thumbnailUrls, photoMetadata = 
           {urls.map((url, index) => {
             const filename = maintenancePhotoFilename(url);
             const evidence = photoMetadata?.[filename];
-            const canEditPhoto = !disabled && (!evidence || (canEditRepPhotos && evidence.reviewStatus === 'approved'));
+            const photoReviewPending = Boolean(evidence && evidence.reviewStatus !== 'approved');
+            const canEditPhoto = canManagePhotos && !disabled && !photoReviewPending;
+            const photoActionMessage = disabled
+              ? readOnlyReason
+              : photoReviewPending
+                ? 'اعتمد صورة المندوب من مراجعات المشرف أولًا لتفعيل النقل والحذف.'
+                : '';
             return (
               <div
                 key={`${url}-${index}`}
@@ -88,64 +94,43 @@ export function PhotoPhase({ title, phase, urls, thumbnailUrls, photoMetadata = 
                 >
                   <img className="madar-photo" src={thumbnailUrls?.[index] ?? url} alt={`${title} ${index + 1}`} loading="lazy" />
                 </button>
-                {canEditPhoto && (
-                  <div
-                    className="madar-photo-actions"
-                    style={{
-                      position: 'absolute',
-                      top: '4px',
-                      left: '4px',
-                      right: '4px',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      pointerEvents: 'auto',
-                    }}
-                  >
+                {canManagePhotos && (
+                  <div className="madar-photo-actions" aria-label={`إجراءات صورة ${title}`}>
                     <button
                       type="button"
-                      aria-label={phase === 'before' ? 'نقل الصورة إلى بعد الصيانة' : 'نقل الصورة إلى قبل الصيانة'}
-                      style={{
-                        background: 'rgba(15, 23, 42, 0.85)',
-                        border: '1px solid rgba(255,255,255,0.2)',
-                        color: '#38bdf8',
-                        borderRadius: '4px',
-                        padding: '2px 5px',
-                        fontSize: '11px',
-                        cursor: 'pointer',
-                        lineHeight: 1,
-                      }}
-                      title={phase === 'before' ? 'نقل إلى بعد الصيانة' : 'نقل إلى قبل الصيانة'}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        event.preventDefault();
-                        onMovePhoto(card, phase, phase === 'before' ? 'after' : 'before', filename);
-                      }}
-                    >
-                      ⇄
-                    </button>
+                      className={`madar-button madar-button-small${phase === 'before' ? ' is-current' : ''}`}
+                      aria-label="إبقاء الصورة قبل الصيانة"
+                      title={phase === 'before' ? 'الصورة في مرحلة قبل الصيانة' : 'نقل الصورة إلى قبل الصيانة'}
+                      disabled={!canEditPhoto || phase === 'before'}
+                      onClick={() => onMovePhoto(card, phase, 'before', filename)}
+                    >قبل</button>
                     <button
                       type="button"
+                      className={`madar-button madar-button-small${phase === 'after' ? ' is-current' : ''}`}
+                      aria-label="إبقاء الصورة بعد الصيانة"
+                      title={phase === 'after' ? 'الصورة في مرحلة بعد الصيانة' : 'نقل الصورة إلى بعد الصيانة'}
+                      disabled={!canEditPhoto || phase === 'after'}
+                      onClick={() => onMovePhoto(card, phase, 'after', filename)}
+                    >بعد</button>
+                    <button
+                      type="button"
+                      className="madar-button madar-button-small is-delete"
                       aria-label="حذف هذه الصورة"
-                      style={{
-                        background: 'rgba(15, 23, 42, 0.85)',
-                        border: '1px solid rgba(255,255,255,0.2)',
-                        color: '#f87171',
-                        borderRadius: '4px',
-                        padding: '2px 5px',
-                        fontSize: '11px',
-                        cursor: 'pointer',
-                        lineHeight: 1,
-                      }}
-                      title="حذف هذه الصورة"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        event.preventDefault();
-                        onDeletePhoto(card, phase, filename);
-                      }}
-                    >
-                      🗑️
-                    </button>
+                      title="إزالة الصورة من الكارت مع إمكانية التراجع خلال 7 أيام"
+                      disabled={!canEditPhoto}
+                      onClick={() => onDeletePhoto(card, phase, filename)}
+                    >حذف</button>
                   </div>
+                )}
+                {canManagePhotos && photoActionMessage && (
+                  <small className="madar-photo-readonly">
+                    {photoActionMessage}
+                  </small>
+                )}
+                {!canManagePhotos && (
+                  <small className="madar-photo-readonly">
+                    {readOnlyReason || 'تعديل الصور متاح للمدير والعمليات فقط.'}
+                  </small>
                 )}
                 {evidence && <small className="madar-rep-photo-caption" title={`زيارة ${evidence.visitUuid}`}>
                   <b>{evidence.repName}</b><span>{formatCaptureTime(evidence.capturedAt)}</span>

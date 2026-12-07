@@ -754,12 +754,7 @@ router.post('/orders/:id/custody-advance', requireFinanceOrAdmin, (req, res, nex
   }
 });
 
-router.post('/orders/:id/cards/:cardId/photos/move', asyncHandler(async (req, res) => {
-  const hasTagTarget = Number(req.body?.targetOrderId ?? req.params.id) !== Number(req.params.id)
-    || Number(req.body?.targetCardId ?? req.params.cardId) !== Number(req.params.cardId);
-  if (hasTagTarget && !['admin', 'operations'].includes(req.user?.role)) {
-    throw new HttpError(403, 'Administrator or Operations access is required to change a photo assignment.');
-  }
+router.post('/orders/:id/cards/:cardId/photos/move', requireAdminOrOperations, asyncHandler(async (req, res) => {
   res.json(await retagMaintenancePhoto(
     req.params.id,
     req.params.cardId,

@@ -288,7 +288,15 @@ test('approved representative photos can move or be removed from the card withou
   const visitId = db.prepare('SELECT id FROM rep_visits WHERE card_id = ?').get(f.cardId).id;
   const reviewUrl = `/api/supervisor/visits/${visitId}/review`;
   const [pendingUrl] = (await readCard()).before_photo_urls;
+  const filename = decodeURIComponent(pendingUrl.split('/').at(-1));
+  const movement = { fromPhase: 'before', toPhase: 'after', filename };
+  assert.equal((await request(`${photosUrl}/move`, rep.cookie, movement)).status, 403);
+  const pendingMove = await request(`${photosUrl}/move`, admin, movement);
+  assert.equal(pendingMove.status, 409, JSON.stringify(pendingMove.body));
   assert.equal((await request(pendingUrl, admin, undefined, 'DELETE')).status, 409);
+  const pendingCard = await readCard();
+  assert.equal(pendingCard.rep_photo_metadata[filename].reviewStatus, 'pending');
+  assert.equal(pendingCard.rep_photo_metadata[filename].phase, 'before');
   assert.equal((await request(reviewUrl, admin, { action: 'approve' })).status, 200);
 
   const originalRows = db.prepare('SELECT * FROM rep_visit_photos WHERE visit_id = ? ORDER BY id').all(visitId);
@@ -299,8 +307,6 @@ test('approved representative photos can move or be removed from the card withou
   // Older approvals can be visible through the visit even if the card did not copy the paths.
   db.prepare("UPDATE maintenance_cards SET before_photos_json = '[]' WHERE id = ?").run(f.cardId);
   const [beforeUrl] = (await readCard()).before_photo_urls;
-  const filename = decodeURIComponent(beforeUrl.split('/').at(-1));
-  const movement = { fromPhase: 'before', toPhase: 'after', filename };
   assert.equal((await request(`${photosUrl}/move`, rep.cookie, movement)).status, 403);
   const moved = await request(`${photosUrl}/move`, admin, movement);
   assert.equal(moved.status, 200, JSON.stringify(moved.body));

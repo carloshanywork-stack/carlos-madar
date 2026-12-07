@@ -1312,10 +1312,11 @@ export default function MaintenanceOrderDetail() {
                 urls={card.before_photo_urls}
                 thumbnailUrls={card.before_thumbnail_urls}
                 photoMetadata={card.rep_photo_metadata}
-                canEditRepPhotos={order.canRotatePhotos === true}
+                canManagePhotos={order.canRotatePhotos === true}
+                readOnlyReason={order.status === 'archived' || card.archived_at ? 'الأمر أو بطاقة الفحص مؤرشفة؛ الصور للعرض فقط.' : ''}
                 card={card}
-                disabled={saving || order.status === 'archived'}
-                canUpload={order.status !== 'archived'}
+                disabled={saving || order.status === 'archived' || Boolean(card.archived_at)}
+                canUpload={order.status !== 'archived' && !card.archived_at && order.canRotatePhotos === true}
                 onUpload={(event) => uploadPhotos(card, 'before', event)}
                 onDeletePhoto={handleDeletePhoto}
                 onMovePhoto={handleMovePhoto}
@@ -1327,20 +1328,23 @@ export default function MaintenanceOrderDetail() {
                 urls={card.after_photo_urls}
                 thumbnailUrls={card.after_thumbnail_urls}
                 photoMetadata={card.rep_photo_metadata}
-                canEditRepPhotos={order.canRotatePhotos === true}
+                canManagePhotos={order.canRotatePhotos === true}
+                readOnlyReason={order.status === 'archived' || card.archived_at ? 'الأمر أو بطاقة الفحص مؤرشفة؛ الصور للعرض فقط.' : ''}
                 card={card}
-                disabled={saving || order.status === 'archived'}
-                canUpload={order.status !== 'archived'}
+                disabled={saving || order.status === 'archived' || Boolean(card.archived_at)}
+                canUpload={order.status !== 'archived' && !card.archived_at && order.canRotatePhotos === true}
                 onUpload={(event) => uploadPhotos(card, 'after', event)}
                 onDeletePhoto={handleDeletePhoto}
                 onMovePhoto={handleMovePhoto}
                 onOpenLightbox={(currentCard, currentPhase, photoIndex) => setLightboxState({ cardId: currentCard.id, phase: currentPhase, photoIndex })}
               />
             </div>
-            {card.undo_photo_deletion && order.status !== 'archived' && order.canRotatePhotos === true && (
+            {order.canRotatePhotos === true && order.status !== 'archived' && !card.archived_at && (
               <div role="status" className="madar-inline-wrap" style={{ justifyContent: 'space-between', marginTop: '10px', padding: '10px 12px', border: '1px solid var(--madar-border)', borderRadius: '10px' }}>
-                <span>آخر صورة محذوفة من هذا الكارت: {card.undo_photo_deletion.filename} · يمكن التراجع حتى {formatCaptureTime(card.undo_photo_deletion.expiresAt)}</span>
-                <Button variant="secondary" disabled={saving} onClick={() => void undoCardPhotoDelete(card)}>تراجع عن حذف الصورة</Button>
+                <span>{card.undo_photo_deletion
+                  ? <>آخر صورة محذوفة من هذا الكارت: {card.undo_photo_deletion.filename} · يمكن التراجع حتى {formatCaptureTime(card.undo_photo_deletion.expiresAt)}</>
+                  : 'زر التراجع خاص بهذا الكارت، وسيُفعّل بعد حذف صورة خلال مدة الاحتفاظ.'}</span>
+                <Button variant="secondary" disabled={saving || !card.undo_photo_deletion} onClick={() => void undoCardPhotoDelete(card)}>تراجع عن حذف الصورة</Button>
               </div>
             )}
             {order.status !== 'archived' && (
