@@ -19,6 +19,7 @@ import QuantityModal from '../../components/ui/QuantityModal.jsx';
 import Tabs from '../../components/ui/Tabs.jsx';
 import Toast from '../../components/ui/Toast.jsx';
 import MaintenancePptxExportModal from './MaintenancePptxExportModal.jsx';
+import MaintenanceCardFollowUps from './MaintenanceCardFollowUps.jsx';
 import StorageFileExplorer, { TripScanProgress } from './StorageFileExplorer.jsx';
 import { PhotoPhase, PhotoLightboxModal } from './MaintenancePhotoComponents.jsx';
 
@@ -107,7 +108,9 @@ export default function MaintenanceOrderDetail() {
   const machinePath = order?.area ? `/api/maintenance/machines?area=${encodeURIComponent(order.area)}&limit=500` : '';
   const { data: machineData, loading: machinesLoading } = useApi(machinePath, { enabled: Boolean(machinePath) });
   const { data: apiAreas } = useApi('/api/maintenance/areas');
-  const { data: reasons } = useApi('/api/maintenance/reasons');
+  const { data: reasons, reload: reloadReasons } = useApi('/api/maintenance/reasons');
+  const { data: reasonCategories } = useApi('/api/maintenance/reasons/categories');
+  const { data: actionTypes } = useApi('/api/maintenance/reasons/actions?includeInactive=true');
   const [cardOpen, setCardOpen] = useState(false);
   const [custodyOpen, setCustodyOpen] = useState(false);
   const [representativesOpen, setRepresentativesOpen] = useState(false);
@@ -132,6 +135,8 @@ export default function MaintenanceOrderDetail() {
   const [matchedSearch, setMatchedSearch] = useState('');
   const [cardSort, setCardSort] = useState('name_asc');
   const [cardDrafts, setCardDrafts] = useState({});
+  const [cardCategorySelections, setCardCategorySelections] = useState({});
+  const [cardReasonSelections, setCardReasonSelections] = useState({});
   const [expandedFolderIds, setExpandedFolderIds] = useState(() => new Set());
   const [expandedCardIds, setExpandedCardIds] = useState(() => new Set());
   const [actionError, setActionError] = useState('');
@@ -148,9 +153,20 @@ export default function MaintenanceOrderDetail() {
   const cardSavePromisesRef = useRef(new Map());
   const cardSavePayloadsRef = useRef(new Map());
   const purgeInFlightRef = useRef(false);
+  const followUpAnchorRef = useRef('');
   const orderRef = useRef(order);
   orderRef.current = order;
   const { notice, showToast, clearToast } = useToast();
+  const followUpCardId = Number(new URLSearchParams(window.location.search).get('card')) || null;
+  useEffect(() => {
+    if (!order || !followUpCardId || !order.cards?.some((card) => Number(card.id) === followUpCardId)) return;
+    const key = `${order.id}:${followUpCardId}`;
+    if (followUpAnchorRef.current === key) return;
+    followUpAnchorRef.current = key;
+    setExpandedCardIds((current) => new Set([...current, followUpCardId]));
+    const timer = window.setTimeout(() => document.getElementById(`inspection-card-${followUpCardId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 160);
+    return () => window.clearTimeout(timer);
+  }, [order?.id, order?.cards, followUpCardId]);
   const isTestMockOrder = Boolean(order?.order_code?.startsWith('MN-TEST-'));
   const orderAreaNames = useMemo(() => [...new Set((order?.area ?? '').split(/[،,]/).map((area) => area.trim()).filter(Boolean))], [order?.area]);
   const populateAreaOptions = useMemo(() => orderAreaNames.length
@@ -418,12 +434,12 @@ export default function MaintenanceOrderDetail() {
     const isRepPhoto = Boolean(card.rep_photo_metadata?.[filename]);
     if (!window.confirm(isRepPhoto
       ? 'هل تريد إزالة الصورة من البطاقة والتقرير؟ ستبقى الصورة الأصلية في سجل الزيارة.'
-      : 'هل تريد حذف هذه الصورة نهائياً من كارت الفحص؟')) return false;
+      : 'هل تريد إزالة الصورة من كارت الفحص؟ يمكنك التراجع خلال 7 أيام.')) return false;
     setSaving(true);
     try {
       await api.delete(`/api/maintenance/orders/${sourceOrderId}/cards/${card.id}/photos/${phase}/${encodeURIComponent(filename)}`);
       if (Number(sourceOrderId) === Number(id)) await reload();
-      showToast('تم حذف الصورة بنجاح.');
+      showToast('تمت إزالة الصورة. يمكن استرجاعها من نفس الكارت خلال 7 أيام.');
       return true;
     } catch (caught) {
       showToast(errorMessage(caught), 'error');
@@ -431,6 +447,16 @@ export default function MaintenanceOrderDetail() {
     } finally {
       setSaving(false);
     }
+  }
+
+  async function undoCardPhotoDelete(card) {
+    setSaving(true);
+    try {
+      await api.post(`/api/maintenance/orders/${id}/cards/${card.id}/photos/undo`, {});
+      await reload();
+      showToast('تم استرجاع آخر صورة حُذفت من هذا الكارت.');
+    } catch (caught) { showToast(errorMessage(caught), 'error'); }
+    finally { setSaving(false); }
   }
 
   async function handleMovePhoto(card, fromPhase, toPhase, filename, assignment = {}) {
@@ -779,11 +805,33 @@ export default function MaintenanceOrderDetail() {
     const defaultLines = Array.isArray(card.maintenance_lines)
       ? card.maintenance_lines.map((l) => ({ reasonId: Number(l.reasonId), quantity: Number(l.quantity) }))
       : [];
+    const defaultInspectionItems = Array.isArray(card.maintenance_lines)
+      ? card.maintenance_lines.map((line) => ({
+        reasonId: Number(line.reasonId), actionTypeId: line.actionTypeId ?? null,
+        part: line.part ?? '', note: line.note ?? '',
+      }))
+      : [];
     return cardDraftsRef.current[card.id] ?? {
       reasonIds: defaultReasonIds,
       maintenanceLines: defaultLines,
+      inspectionItems: defaultInspectionItems,
       notes: card.notes ?? '',
     };
+  }
+
+  async function saveInspectionItems(card, reasonIds, notes, items) {
+    return saveCardFields(card, reasonIds, notes, { inspectionItems: items });
+  }
+
+  function updateInspectionItemDraft(card, reasonId, patch) {
+    const draft = getCardDraft(card);
+    const currentItems = draft.inspectionItems ?? [];
+    const existing = currentItems.find((item) => Number(item.reasonId) === Number(reasonId)) ?? { reasonId: Number(reasonId) };
+    const nextItems = currentItems.some((item) => Number(item.reasonId) === Number(reasonId))
+      ? currentItems.map((item) => Number(item.reasonId) === Number(reasonId) ? { ...item, ...patch } : item)
+      : [...currentItems, { ...existing, ...patch }];
+    setCardDraft(card.id, { ...draft, inspectionItems: nextItems });
+    return nextItems;
   }
 
   function getCardQuantity(card, rid) {
@@ -794,11 +842,12 @@ export default function MaintenanceOrderDetail() {
     return serverLine?.quantity ?? 1;
   }
 
-  async function saveCardFields(card, reasonIds, notes, { showSuccess = true, maintenanceLines: explicitLines, justification } = {}) {
+  async function saveCardFields(card, reasonIds, notes, { showSuccess = true, maintenanceLines: explicitLines, inspectionItems: explicitInspectionItems, justification } = {}) {
     const normalizedReasonIds = Array.isArray(reasonIds) ? reasonIds.map(Number).filter(Boolean) : [];
     const normalizedNotes = notes ?? '';
     const draft = getCardDraft(card);
     const submittedLines = explicitLines ?? draft.maintenanceLines ?? [];
+    const submittedInspectionItems = explicitInspectionItems ?? draft.inspectionItems ?? [];
 
     const countableReasons = normalizedReasonIds
       .map((rid) => (reasons || []).find((r) => Number(r.id) === Number(rid)))
@@ -832,12 +881,21 @@ export default function MaintenanceOrderDetail() {
     const payload = {
       reasonIds: normalizedReasonIds,
       maintenanceLines: finalLines,
+      inspectionItems: normalizedReasonIds.map((reasonId) => {
+        const item = submittedInspectionItems.find((entry) => Number(entry.reasonId) === Number(reasonId));
+        return {
+          reasonId: Number(reasonId),
+          actionTypeId: item?.actionTypeId ? Number(item.actionTypeId) : null,
+          part: item?.part ?? '',
+          note: item?.note ?? '',
+        };
+      }),
       notes: normalizedNotes,
     };
     const saveTimer = cardNoteSaveTimersRef.current.get(card.id);
     if (saveTimer) window.clearTimeout(saveTimer);
     cardNoteSaveTimersRef.current.delete(card.id);
-    setCardDraft(card.id, payload);
+    setCardDraft(card.id, { ...payload, inspectionItems: payload.inspectionItems });
 
     const serverCard = orderRef.current?.cards?.find((item) => item.id === card.id) ?? card;
     const serverReasonIds = serverCard.reason_ids ?? (serverCard.reason_id ? [serverCard.reason_id] : []);
@@ -846,7 +904,13 @@ export default function MaintenanceOrderDetail() {
       && serverReasonIds.every((reasonId, index) => reasonId === normalizedReasonIds[index]);
     const sameLines = serverLines.length === finalLines.length
       && serverLines.every((sl) => finalLines.some((fl) => fl.reasonId === sl.reasonId && fl.quantity === sl.quantity));
-    const sameAsServer = sameReasons && sameLines && (serverCard.notes ?? '') === normalizedNotes;
+    const sameInspection = payload.inspectionItems.every((item) => {
+      const current = serverLines.find((line) => Number(line.reasonId) === item.reasonId);
+      return current && Number(current.actionTypeId ?? 0) === Number(item.actionTypeId ?? 0)
+        && String(current.part ?? '') === String(item.part ?? '')
+        && String(current.note ?? '') === String(item.note ?? '');
+    });
+    const sameAsServer = sameReasons && sameLines && sameInspection && (serverCard.notes ?? '') === normalizedNotes;
     if (sameAsServer
       && !cardSavePayloadsRef.current.has(card.id)
       && !cardSavePromisesRef.current.has(card.id)) {
@@ -885,6 +949,10 @@ export default function MaintenanceOrderDetail() {
               setCardDraft(card.id, {
                 reasonIds: updatedCard.reason_ids ?? (updatedCard.reason_id ? [updatedCard.reason_id] : []),
                 maintenanceLines: updatedCard.maintenance_lines ?? [],
+                inspectionItems: (updatedCard.maintenance_lines ?? []).map((line) => ({
+                  reasonId: Number(line.reasonId), actionTypeId: line.actionTypeId ?? null,
+                  part: line.part ?? '', note: line.note ?? '',
+                })),
                 notes: updatedCard.notes ?? '',
               });
             }
@@ -957,7 +1025,8 @@ export default function MaintenanceOrderDetail() {
     }
     const nextIds = [...(draft.reasonIds ?? []), num];
     let nextLines = draft.maintenanceLines || [];
-    setCardDraft(card.id, { ...draft, reasonIds: nextIds, maintenanceLines: nextLines });
+    const nextInspectionItems = [...(draft.inspectionItems ?? []), { reasonId: num, actionTypeId: null, part: '', note: '' }];
+    setCardDraft(card.id, { ...draft, reasonIds: nextIds, maintenanceLines: nextLines, inspectionItems: nextInspectionItems });
     void saveCardFields(card, nextIds, draft.notes, { maintenanceLines: nextLines });
   }
 
@@ -976,7 +1045,10 @@ export default function MaintenanceOrderDetail() {
       : [...(draft.reasonIds ?? []), Number(reasonId)];
     const nextLines = (draft.maintenanceLines ?? []).filter((line) => Number(line.reasonId) !== Number(reasonId));
     nextLines.push({ reasonId: Number(reasonId), quantity, unit: reason?.default_unit ?? reason?.unit });
-    setCardDraft(card.id, { ...draft, reasonIds: nextReasonIds, maintenanceLines: nextLines });
+    const nextInspectionItems = (draft.inspectionItems ?? []).some((item) => Number(item.reasonId) === Number(reasonId))
+      ? draft.inspectionItems
+      : [...(draft.inspectionItems ?? []), { reasonId: Number(reasonId), actionTypeId: null, part: '', note: '' }];
+    setCardDraft(card.id, { ...draft, reasonIds: nextReasonIds, maintenanceLines: nextLines, inspectionItems: nextInspectionItems });
     setQuantityModal(null);
     void saveCardFields(card, nextReasonIds, draft.notes, { maintenanceLines: nextLines });
   }
@@ -986,7 +1058,8 @@ export default function MaintenanceOrderDetail() {
     const num = Number(value);
     const nextIds = (draft.reasonIds ?? []).filter((id) => id !== num);
     const nextLines = (draft.maintenanceLines ?? []).filter((l) => Number(l.reasonId) !== num);
-    setCardDraft(card.id, { ...draft, reasonIds: nextIds, maintenanceLines: nextLines });
+    const nextInspectionItems = (draft.inspectionItems ?? []).filter((item) => Number(item.reasonId) !== num);
+    setCardDraft(card.id, { ...draft, reasonIds: nextIds, maintenanceLines: nextLines, inspectionItems: nextInspectionItems });
     void saveCardFields(card, nextIds, draft.notes, { maintenanceLines: nextLines });
   }
 
@@ -1009,8 +1082,28 @@ export default function MaintenanceOrderDetail() {
     void saveCardFields(card, draft.reasonIds, value);
   }
 
+  async function addReasonFromCard(card) {
+    const categoryGroupId = cardCategorySelections[card.id] ?? reasonCategories?.[0]?.id;
+    if (!order.canManageMaintenanceCatalog || !categoryGroupId) return;
+    const name = window.prompt('اكتب سبب الفحص الجديد:');
+    if (!name?.trim()) return;
+    try {
+      const created = await api.post('/api/maintenance/reasons', { name: name.trim(), categoryGroupId: Number(categoryGroupId) });
+      await reloadReasons();
+      addCardReason(card, created.id);
+      showToast('تمت إضافة السبب إلى دليل الصيانة.');
+    } catch (caught) {
+      showToast(errorMessage(caught), 'error');
+    }
+  }
+
   function renderInspectionCard(card, { embedded = false } = {}) {
     const expanded = expandedCardIds.has(card.id);
+    const cardDraft = getCardDraft(card);
+    const selectedReasonIds = cardDraft.reasonIds ?? [];
+    const selectedCategoryId = cardCategorySelections[card.id] ?? reasonCategories?.[0]?.id ?? '';
+    const availableReasons = (reasons ?? []).filter((reason) => Number(reason.categoryGroupId) === Number(selectedCategoryId)
+      && !selectedReasonIds.some((id) => Number(id) === Number(reason.id)));
     const photoCount = (card.before_photo_urls?.length ?? 0) + (card.after_photo_urls?.length ?? 0);
     const missingAfterPhotos = (card.after_photo_urls?.length ?? 0) === 0;
     const detailsId = `inspection-card-${card.id}-details`;
@@ -1100,114 +1193,118 @@ export default function MaintenanceOrderDetail() {
               }}
             >تنبيه: جميع الصور مسجلة في (قبل الصيانة). يمكنك الضغط على أيقونة النقل ⇄ على أي صورة لنقلها إلى (بعد الصيانة) لإكمال البطاقة.</div>}
             <div className="madar-inspection-card-fields">
+              <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 2 }}>
+                <strong>بنود الفحص الفني</strong>
+                <span className="madar-badge madar-badge-success">تظهر تلقائيًا في تقرير الصيانة</span>
+              </div>
               <div className="madar-card-reasons-select-wrap">
                 <Select
-                  label="أوامر / أسباب الصيانة *"
-                  value=""
+                  label="التصنيف الرئيسي"
+                  value={selectedCategoryId}
                   disabled={saving || !order.canEditReasons}
                   onChange={(event) => {
-                    addCardReason(card, event.target.value);
-                    event.target.value = '';
+                    const value = event.target.value;
+                    setCardCategorySelections((current) => ({ ...current, [card.id]: value }));
+                    setCardReasonSelections((current) => ({ ...current, [card.id]: '' }));
                   }}
                 >
-                  <option value="">
-                    {(getCardDraft(card).reasonIds ?? []).length === 0
-                      ? 'اختر أمر صيانة...'
-                      : '+ إضافة أمر صيانة آخر...'}
-                  </option>
-                  {(reasons ?? [])
-                    .filter((reason) => !(getCardDraft(card).reasonIds ?? []).includes(reason.id))
-                    .map((reason) => (
-                      <option key={reason.id} value={reason.id}>
-                        {reason.name}
-                      </option>
-                    ))}
+                  <option value="">اختر تصنيفًا...</option>
+                  {(reasonCategories ?? []).map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
                 </Select>
+                <div className="madar-inline-wrap" style={{ alignItems: 'end', marginTop: '8px' }}>
+                  <div style={{ flex: '1 1 220px' }}>
+                    <Select
+                      label="سبب الفحص الفني"
+                      value={cardReasonSelections[card.id] ?? ''}
+                      disabled={saving || !order.canEditReasons || !selectedCategoryId}
+                      onChange={(event) => setCardReasonSelections((current) => ({ ...current, [card.id]: event.target.value }))}
+                    >
+                      <option value="">اختر سببًا...</option>
+                      {availableReasons.map((reason) => <option key={reason.id} value={reason.id}>{reason.name}</option>)}
+                    </Select>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    disabled={saving || !order.canEditReasons || !cardReasonSelections[card.id]}
+                    onClick={() => {
+                      addCardReason(card, cardReasonSelections[card.id]);
+                      setCardReasonSelections((current) => ({ ...current, [card.id]: '' }));
+                    }}
+                  >إضافة بند الفحص</Button>
+                  {order.canManageMaintenanceCatalog && <Button variant="ghost" disabled={saving || !selectedCategoryId} onClick={() => void addReasonFromCard(card)}>إضافة سبب جديد</Button>}
+                </div>
 
-                <div
-                  className="madar-card-reasons-chips"
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    gap: '6px',
-                    marginTop: '8px',
-                    minHeight: '26px',
-                  }}
-                >
-                  {(getCardDraft(card).reasonIds ?? []).map((rid) => {
-                    const found = (reasons ?? []).find((r) => Number(r.id) === Number(rid));
-                    const isCountable = Boolean(found?.countable || found?.is_countable);
-                    const name = found?.name
-                      ?? (card.reason_names?.[card.reason_ids?.indexOf(rid)] || `أمر صيانة #${rid}`);
-                    const reasonUnit = found?.default_unit ?? found?.unit;
-                    const unitLabel = reasonUnit === 'piece' || reasonUnit === 'قطعة' || !reasonUnit ? 'قطعة' : reasonUnit === 'set' ? 'طقم' : reasonUnit;
+                <div style={{ display: 'grid', gap: '10px', marginTop: '12px' }}>
+                  {selectedReasonIds.map((reasonId) => {
+                    const catalogReason = (reasons ?? []).find((item) => Number(item.id) === Number(reasonId));
+                    const savedLine = (card.maintenance_lines ?? []).find((item) => Number(item.reasonId) === Number(reasonId));
+                    const draftItem = (cardDraft.inspectionItems ?? []).find((item) => Number(item.reasonId) === Number(reasonId)) ?? savedLine ?? {};
+                    const label = savedLine?.reasonLabel ?? savedLine?.label ?? catalogReason?.name ?? `سبب #${reasonId}`;
+                    const isCountable = Boolean(catalogReason?.countable || catalogReason?.is_countable || savedLine?.quantity !== null && savedLine?.quantity !== undefined);
+                    const unit = savedLine?.unit === 'set' ? 'طقم' : 'قطعة';
                     return (
-                      <span
-                        key={rid}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          padding: '3px 10px',
-                          borderRadius: '999px',
-                          background: 'rgba(36, 166, 160, 0.15)',
-                          border: '1px solid rgba(36, 166, 160, 0.4)',
-                          color: '#2dd4bf',
-                          fontSize: '12px',
-                          fontWeight: 500,
-                        }}
-                      >
-                        {isCountable ? (
-                          <button
-                            type="button"
-                            onClick={() => openCardQuantityEditor(card, rid)}
-                            disabled={!order.canEditReasons || saving}
-                            aria-label={`تعديل كمية ${name}`}
-                            style={{ padding: 0, border: 0, background: 'transparent', color: 'inherit', font: 'inherit', cursor: order.canEditReasons ? 'pointer' : 'default' }}
+                      <section key={reasonId} className="madar-panel" style={{ padding: '12px', display: 'grid', gap: '10px' }}>
+                        <div className="madar-inline-wrap" style={{ justifyContent: 'space-between' }}>
+                          <strong>{label}{isCountable && <small> · الكمية: {getCardQuantity(card, reasonId)} {unit}</small>}</strong>
+                          {isCountable && order.canEditReasons && <Button variant="ghost" size="small" onClick={() => openCardQuantityEditor(card, reasonId)}>تعديل الكمية</Button>}
+                          {order.canEditReasons && <Button variant="ghost" size="small" disabled={saving} onClick={() => removeCardReason(card, reasonId)}>إزالة البند</Button>}
+                        </div>
+                        <div className="madar-grid madar-grid-2">
+                          <Select
+                            label="الإجراء المتخذ"
+                            value={draftItem.actionTypeId ? String(draftItem.actionTypeId) : ''}
+                            disabled={saving || !order.canEditReasons}
+                            onChange={(event) => updateInspectionItemDraft(card, reasonId, { actionTypeId: event.target.value ? Number(event.target.value) : null })}
+                            onBlur={() => { const latest = cardDraftsRef.current[card.id] ?? cardDraft; void saveInspectionItems(card, latest.reasonIds, latest.notes, latest.inspectionItems ?? []); }}
                           >
-                            {name} <span>(العدد: {getCardQuantity(card, rid)} {unitLabel})</span> {order.canEditReasons && <span aria-hidden="true">✎</span>}
-                          </button>
-                        ) : <span>{name}</span>}
-                        {order.canEditReasons && <button
-                          type="button"
-                          onClick={() => removeCardReason(card, rid)}
-                          disabled={saving}
-                          style={{
-                            background: 'transparent',
-                            border: 'none',
-                            color: '#94a3b8',
-                            cursor: 'pointer',
-                            padding: '0 2px',
-                            fontSize: '14px',
-                            lineHeight: 1,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                          }}
-                          title="إزالة هذا الأمر"
-                        >
-                          ×
-                        </button>}
-                      </span>
+                            <option value="">غير مسجّل</option>
+                            {(actionTypes ?? []).filter((action) => action.active || Number(action.id) === Number(draftItem.actionTypeId)).map((action) => <option key={action.id} value={action.id}>{action.name}{!action.active ? ' · معطّل (تاريخي)' : ''}</option>)}
+                          </Select>
+                          <Input
+                            label="الجزء أو المكوّن (اختياري)"
+                            value={draftItem.part ?? ''}
+                            maxLength={200}
+                            disabled={saving || !order.canEditReasons}
+                            onChange={(event) => updateInspectionItemDraft(card, reasonId, { part: event.target.value })}
+                            onBlur={() => { const latest = cardDraftsRef.current[card.id] ?? cardDraft; void saveInspectionItems(card, latest.reasonIds, latest.notes, latest.inspectionItems ?? []); }}
+                          />
+                        </div>
+                        <Input
+                          label="ملاحظة فنية للبند (اختياري)"
+                          value={draftItem.note ?? ''}
+                          maxLength={3000}
+                          disabled={saving || !order.canEditReasons}
+                          onChange={(event) => updateInspectionItemDraft(card, reasonId, { note: event.target.value })}
+                          onBlur={() => { const latest = cardDraftsRef.current[card.id] ?? cardDraft; void saveInspectionItems(card, latest.reasonIds, latest.notes, latest.inspectionItems ?? []); }}
+                        />
+                      </section>
                     );
                   })}
-                  {(getCardDraft(card).reasonIds ?? []).length === 0 && (
-                    <span style={{ fontSize: '12px', color: 'var(--madar-muted)', fontStyle: 'italic' }}>
-                      غير محدد (اختر من القائمة لإضافة أمر أو سبب صيانة)
-                    </span>
-                  )}
+                  {selectedReasonIds.length === 0 && <small style={{ color: 'var(--madar-muted)' }}>لا توجد بنود فحص مضافة إلى هذه البطاقة.</small>}
                 </div>
               </div>
               <Input
-                label="ملاحظات الفحص الفنية"
+                label="ملاحظة داخلية عامة — لا تظهر في التقرير"
                 value={getCardDraft(card).notes}
-                placeholder="اكتب الملاحظات الفنية الخاصة بهذه الماكينة..."
+                hint="للتذكيرات أو المعلومات الداخلية. استخدم بند الفحص الفني أعلاه لأي ملاحظة يجب أن تظهر في التقرير."
+                placeholder="اكتب ملاحظة داخلية لهذه الماكينة..."
                 maxLength={10000}
                 disabled={saving || (order.status === 'archived' && !order.canAssignRepresentatives)}
                 onChange={(event) => updateCardNotesDraft(card, event.target.value)}
                 onBlur={(event) => { void setCardNotes(card, event.target.value); }}
               />
             </div>
+            <MaintenanceCardFollowUps
+              orderId={order.id}
+              card={card}
+              canManage={order.canManageFollowUps === true}
+              disabled={order.status === 'archived' || Boolean(card.archived_at)}
+              onToast={showToast}
+              onChange={(cardId, followUps) => setOrderData((current) => current ? {
+                ...current,
+                cards: (current.cards ?? []).map((item) => Number(item.id) === Number(cardId) ? { ...item, follow_ups: followUps } : item),
+              } : current)}
+            />
             <div className="madar-grid madar-grid-2">
               <PhotoPhase
                 title="قبل الصيانة"
@@ -1240,6 +1337,12 @@ export default function MaintenanceOrderDetail() {
                 onOpenLightbox={(currentCard, currentPhase, photoIndex) => setLightboxState({ cardId: currentCard.id, phase: currentPhase, photoIndex })}
               />
             </div>
+            {card.undo_photo_deletion && order.status !== 'archived' && order.canRotatePhotos === true && (
+              <div role="status" className="madar-inline-wrap" style={{ justifyContent: 'space-between', marginTop: '10px', padding: '10px 12px', border: '1px solid var(--madar-border)', borderRadius: '10px' }}>
+                <span>آخر صورة محذوفة من هذا الكارت: {card.undo_photo_deletion.filename} · يمكن التراجع حتى {formatCaptureTime(card.undo_photo_deletion.expiresAt)}</span>
+                <Button variant="secondary" disabled={saving} onClick={() => void undoCardPhotoDelete(card)}>تراجع عن حذف الصورة</Button>
+              </div>
+            )}
             {order.status !== 'archived' && (
               <div style={{ marginTop: '1rem', paddingTop: '0.75rem', borderTop: '1px solid var(--madar-border)', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 {card.archived_at ? (

@@ -26,6 +26,10 @@ export function operationNotification(event) {
     'rep.machine.location-reviewed': [event.status === 'approved' ? 'تم اعتماد موقع الماكينة.' : 'تم رفض موقع الماكينة المقترح.', '/supervisor'],
     'rep.machine.correction-submitted': [`بلاغ تصحيح ماكينة ${event.reportedCode || ''} من ${rep}.`, '/maintenance?view=machines&review=corrections'],
     'maintenance.order.assigned': [`تم تحديث تكليف أمر التشغيل ${event.orderCode || ''}.`, '/supervisor'],
+    'maintenance.followup.due': [
+      `حان موعد متابعة الصيانة للماكينة المكلّف بها ${event.employeeName || ''}.`,
+      `/maintenance/${Number(event.orderId)}?card=${Number(event.cardId)}&followUp=${Number(event.followUpId)}`,
+    ],
     'overtime.pending': [`طلب أوفر تايم جديد ${event.employeeName || ''} بانتظار الاعتماد.`, '/accounting'],
     'overtime.requested': [`طلب ${rep} فتح جلسة أوفرتايم إضافية بانتظار موافقة المشرف.`, '/accounting'],
     'overtime.reviewed': [

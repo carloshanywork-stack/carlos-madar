@@ -95,6 +95,80 @@ test('catalog API stores typed configuration, validates units, versions changes,
   assert.ok(db.prepare("SELECT 1 FROM audit_log WHERE entity_type = 'maintenance_reason' AND entity_id = ?").get(created.id));
 });
 
+test('categorized inspection details preserve snapshots while reports include only reportable line notes', async () => {
+  const admin = db.prepare("SELECT id FROM users WHERE username = 'admin'").get();
+  const category = maintenance.createMaintenanceReasonCategory({ name: 'اختبار الإضاءة' }, admin.id, db);
+  const reason = maintenance.createMaintenanceReason({
+    name: 'فحص شريط الإضاءة', category: 'general_observation', actionMeaning: 'observation',
+    countable: false, categoryGroupId: category.id,
+  }, admin.id, db);
+  const action = maintenance.listMaintenanceActionTypes({}, db).find((item) => item.name === 'إصلاح');
+  assert.ok(action, 'The standard repair action is seeded.');
+
+  const clientId = Number(db.prepare("INSERT INTO clients (code, name, storage_code) VALUES ('CL-INSP', 'Client Inspection', 'CL-INSP')").run().lastInsertRowid);
+  const machineId = Number(db.prepare("INSERT INTO machines (code, name_ar, area) VALUES ('MC-INSP', 'ماكينة فحص', 'المعادي')").run().lastInsertRowid);
+  const orderId = Number(db.prepare("INSERT INTO maintenance_orders (order_code, client_id, area, notes) VALUES ('ORD-INSP', ?, 'المعادي', 'ملاحظة زيارة سرية')").run(clientId).lastInsertRowid);
+  const cardId = Number(db.prepare("INSERT INTO maintenance_cards (order_id, machine_id, status, notes, before_photos_json) VALUES (?, ?, 'completed', 'ملاحظة بطاقة سرية', '[\"missing-test-photo.jpg\"]')").run(orderId, machineId).lastInsertRowid);
+  const adminEmployee = db.prepare('SELECT id, name FROM employees WHERE user_id = ?').get(admin.id);
+  db.prepare(`INSERT INTO maintenance_card_follow_ups
+    (order_id, card_id, assigned_employee_id, assigned_user_id, assigned_employee_name_snapshot, note, due_date, created_by)
+    VALUES (?, ?, ?, ?, ?, ?, '2027-01-15', ?)`)
+    .run(orderId, cardId, adminEmployee.id, admin.id, adminEmployee.name, 'متابعة داخلية الشهر القادم', admin.id);
+
+  await maintenance.updateMaintenanceCard(orderId, cardId, {
+    reasonIds: [reason.id],
+    inspectionItems: [{ reasonId: reason.id, actionTypeId: action.id, part: 'وحدة الإضاءة', note: 'ملاحظة بند سرية' }],
+  }, admin.id, db);
+  let order = maintenance.getMaintenanceOrder(orderId, db);
+  assert.equal(order.cards[0].maintenance_lines.length, 1);
+  assert.equal(order.cards[0].maintenance_lines[0].category, 'اختبار الإضاءة');
+  assert.equal(order.cards[0].maintenance_lines[0].action, 'إصلاح');
+  assert.equal(order.cards[0].maintenance_lines[0].note, 'ملاحظة بند سرية');
+
+  maintenance.updateMaintenanceReason(reason.id, { name: 'سبب الإضاءة بعد التعديل' }, admin.id, db);
+  maintenance.updateMaintenanceReasonCategory(category.id, { name: 'تصنيف الإضاءة بعد التعديل' }, admin.id, db);
+  maintenance.updateMaintenanceActionType(action.id, { name: 'إجراء الإصلاح بعد التعديل' }, admin.id, db);
+  await maintenance.updateMaintenanceCard(orderId, cardId, { notes: 'ملاحظة بطاقة محدثة' }, admin.id, db);
+  order = maintenance.getMaintenanceOrder(orderId, db);
+  assert.equal(order.cards[0].maintenance_lines[0].note, 'ملاحظة بند سرية', 'Older clients that omit inspectionItems preserve saved details.');
+  assert.equal(order.cards[0].maintenance_lines[0].reasonLabel, 'فحص شريط الإضاءة', 'Catalog renames do not rewrite recorded reason labels.');
+  assert.equal(order.cards[0].maintenance_lines[0].category, 'اختبار الإضاءة', 'Catalog renames do not rewrite recorded categories.');
+  assert.equal(order.cards[0].maintenance_lines[0].action, 'إصلاح', 'Catalog renames do not rewrite recorded actions.');
+  assert.equal(analysisModule.getMaintenanceAnalysisRecords({ categoryGroupId: category.id, actionTypeId: action.id }, db)
+    .some((record) => record.card_id === cardId), true);
+
+  const plainWorkbook = XLSX.read(analysisModule.buildMaintenanceAnalysisWorkbook({}, db), { type: 'buffer' });
+  const notesWorkbook = XLSX.read(analysisModule.buildMaintenanceAnalysisWorkbook({ includeTechnicalNotes: true }, db), { type: 'buffer' });
+  const plainRows = XLSX.utils.sheet_to_json(plainWorkbook.Sheets['تحليل الصيانة'], { header: 1, defval: '' });
+  const notesRows = XLSX.utils.sheet_to_json(notesWorkbook.Sheets['تحليل الصيانة'], { header: 1, defval: '' });
+  assert.equal(plainRows[0].includes('ملاحظات بنود الفحص'), true);
+  assert.equal(plainRows[0].join(' ').includes('ملاحظات الفحص العامة'), false);
+  assert.equal(plainRows[1].some((value) => String(value).includes('ملاحظة بند سرية')), true);
+  assert.equal(plainRows[1].some((value) => String(value).includes('ملاحظة بطاقة محدثة')), false);
+  assert.equal(JSON.stringify(plainRows).includes('متابعة داخلية الشهر القادم'), false);
+  assert.equal(notesRows[1].some((value) => String(value).includes('ملاحظة بند سرية')), true,
+    'The legacy includeTechnicalNotes input does not change which notes are reportable.');
+
+  const ordinaryDocx = await exportModule.buildMaintenanceDocx(orderId, db);
+  const annotatedDocx = await exportModule.buildMaintenanceDocx(orderId, db, { includeTechnicalNotes: true });
+  const ordinaryTexts = await readAllDocxTexts(ordinaryDocx.buffer);
+  const annotatedTexts = await readAllDocxTexts(annotatedDocx.buffer);
+  assert.equal(ordinaryTexts.join(' ').includes('ملاحظة زيارة سرية'), false);
+  assert.equal(ordinaryTexts.join(' ').includes('ملاحظة بند سرية'), true);
+  assert.equal(ordinaryTexts.join(' ').includes('ملاحظة بطاقة محدثة'), false);
+  assert.equal(ordinaryTexts.join(' ').includes('متابعة داخلية الشهر القادم'), false);
+  assert.equal(annotatedTexts.join(' ').includes('ملاحظة زيارة سرية'), false);
+  assert.equal(annotatedTexts.join(' ').includes('ملاحظة بند سرية'), true);
+
+  maintenance.deactivateMaintenanceReason(reason.id, admin.id, db);
+  const annotatedPptx = await exportModule.buildMaintenancePptxExport({ orderIds: [orderId], includeTechnicalNotes: true }, db);
+  const pptxTexts = await readAllSlideTexts(annotatedPptx.buffer);
+  assert.equal(pptxTexts.some((text) => text.includes('فحص شريط الإضاءة')), true, 'Deactivated catalog entries remain visible in historical exports.');
+  assert.equal(pptxTexts.some((text) => text.includes('ملاحظة بند سرية')), true);
+  assert.equal(pptxTexts.some((text) => text.includes('ملاحظة زيارة سرية') || text.includes('ملاحظة بطاقة محدثة')), false);
+  assert.equal(pptxTexts.some((text) => text.includes('متابعة داخلية الشهر القادم')), false);
+});
+
 test('legacy card backfill uses explicit defaults once, preserves explicit lines and snapshots, and reruns safely', () => {
   const legacy = createConnection(join(temporaryDirectory, 'legacy-maintenance.sqlite'));
   try {

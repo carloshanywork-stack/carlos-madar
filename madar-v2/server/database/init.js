@@ -43,6 +43,8 @@ const wholeUnitMainWarehouseMigration = '20261110-main-warehouse-whole-units';
 const machineMaintenanceNotesMigration = '20261109-machine-maintenance-notes';
 const machineNotesHistoryMigration = '20261110-machine-notes-history';
 const structuredMaintenanceLinesMigration = '20261112-structured-maintenance-lines';
+const maintenanceInspectionDetailsMigration = '20261207-maintenance-inspection-details-and-photo-undo';
+const maintenanceCardFollowUpsMigration = '20261207-maintenance-card-follow-ups';
 const repUserProfileMigration = '20261102-rep-user-profile';
 const repVisitIngestionMigration = '20261102-rep-offline-visit-ingestion';
 const repSupervisorRadarMigration = '20261102-rep-supervisor-radar-qa';
@@ -692,6 +694,161 @@ export function migrateStructuredMaintenanceLines(database) {
       AND NOT EXISTS (SELECT 1 FROM rep_visit_lines line WHERE line.visit_id = visit.id AND line.reason_id = reason.id)
   `);
   database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(structuredMaintenanceLinesMigration);
+}
+
+/** Additive catalog groups, per-card inspection snapshots, and reversible photo deletions. */
+export function migrateMaintenanceInspectionDetails(database) {
+  const version = maintenanceInspectionDetailsMigration;
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(version)) return;
+
+  database.transaction(() => {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS maintenance_reason_categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT UNIQUE,
+        name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        created_by INTEGER REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS maintenance_action_types (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        created_by INTEGER REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
+    const reasonColumns = new Set(database.pragma('table_info(maintenance_reasons)').map((column) => column.name));
+    if (!reasonColumns.has('category_group_id')) {
+      database.exec('ALTER TABLE maintenance_reasons ADD COLUMN category_group_id INTEGER REFERENCES maintenance_reason_categories(id)');
+    }
+
+    const legacyCategories = [
+      ['electrical_lighting', 'الإضاءة والكهرباء'],
+      ['spotlights_transformers', 'الكشافات والمحولات'],
+      ['decoration_structural', 'الزينة والهيكل'],
+      ['awnings_supports', 'المظلات والدعامات'],
+      ['kits_accessories', 'الأطقم والإكسسوارات'],
+      ['permits_access', 'التصاريح والوصول'],
+      ['general_observation', 'ملاحظات عامة'],
+    ];
+    const insertCategory = database.prepare('INSERT OR IGNORE INTO maintenance_reason_categories (code, name) VALUES (?, ?)');
+    const categoryByLegacyCode = new Map();
+    for (const [code, label] of legacyCategories) {
+      insertCategory.run(code, label);
+      categoryByLegacyCode.set(code, Number(database.prepare('SELECT id FROM maintenance_reason_categories WHERE code = ?').get(code).id));
+    }
+    const assignLegacyCategory = database.prepare(`UPDATE maintenance_reasons SET category_group_id = ?
+      WHERE category = ? AND category_group_id IS NULL`);
+    for (const [code, categoryId] of categoryByLegacyCode) assignLegacyCategory.run(categoryId, code);
+
+    const seedAction = database.prepare('INSERT OR IGNORE INTO maintenance_action_types (code, name) VALUES (?, ?)');
+    for (const [code, name] of [
+      ['installation', 'تركيب'],
+      ['repair', 'إصلاح'],
+      ['replacement_full', 'تغيير كامل'],
+      ['replacement_partial', 'تغيير جزئي'],
+      ['inspection_only', 'فحص فقط'],
+    ]) seedAction.run(code, name);
+
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS maintenance_card_inspection_details (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        card_id INTEGER NOT NULL REFERENCES maintenance_cards(id) ON DELETE CASCADE,
+        reason_id INTEGER NOT NULL REFERENCES maintenance_reasons(id),
+        reason_label_snapshot TEXT NOT NULL,
+        category_snapshot TEXT NOT NULL,
+        category_group_id INTEGER REFERENCES maintenance_reason_categories(id),
+        action_type_id INTEGER REFERENCES maintenance_action_types(id),
+        action_snapshot TEXT NOT NULL DEFAULT 'غير مسجّل',
+        part_snapshot TEXT,
+        note TEXT,
+        created_by INTEGER REFERENCES users(id),
+        updated_by INTEGER REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (card_id, reason_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_maintenance_inspection_details_reason
+        ON maintenance_card_inspection_details(reason_id, card_id);
+      CREATE TABLE IF NOT EXISTS maintenance_card_photo_deletions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER NOT NULL REFERENCES maintenance_orders(id) ON DELETE CASCADE,
+        card_id INTEGER NOT NULL REFERENCES maintenance_cards(id) ON DELETE CASCADE,
+        photo_kind TEXT NOT NULL CHECK (photo_kind IN ('office', 'representative')),
+        photo_id INTEGER REFERENCES rep_visit_photos(id) ON DELETE SET NULL,
+        phase TEXT NOT NULL CHECK (phase IN ('before', 'after')),
+        filename TEXT NOT NULL,
+        stored_path TEXT NOT NULL,
+        list_position INTEGER NOT NULL DEFAULT 0 CHECK (list_position >= 0),
+        rotation_angle INTEGER NOT NULL DEFAULT 0 CHECK (rotation_angle IN (0, 90, 180, 270)),
+        rotated_path TEXT,
+        deleted_by INTEGER REFERENCES users(id),
+        deleted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        expires_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_maintenance_photo_deletions_card_expiry
+        ON maintenance_card_photo_deletions(card_id, expires_at, id);
+    `);
+
+    // Preserve old card selections as immutable display snapshots. They have no
+    // known per-item action, so the UI correctly shows "غير مسجّل".
+    database.exec(`
+      INSERT OR IGNORE INTO maintenance_card_inspection_details
+        (card_id, reason_id, reason_label_snapshot, category_snapshot, category_group_id, action_snapshot)
+      SELECT card.id, reason.id, COALESCE(line.reason_label_snapshot, reason.name),
+        COALESCE(line.category_snapshot, category_group.name, reason.category), reason.category_group_id, 'غير مسجّل'
+      FROM maintenance_cards card
+      JOIN maintenance_reasons reason
+        ON EXISTS (SELECT 1 FROM json_each(COALESCE(card.reason_ids_json, '[]')) selected
+          WHERE CAST(selected.value AS INTEGER) = reason.id)
+        OR (COALESCE(card.reason_ids_json, '[]') = '[]' AND card.reason_id = reason.id)
+      LEFT JOIN maintenance_card_lines line ON line.card_id = card.id AND line.reason_id = reason.id
+      LEFT JOIN maintenance_reason_categories category_group ON category_group.id = reason.category_group_id
+      WHERE card.deleted_at IS NULL
+    `);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(version);
+  }).immediate();
+}
+
+/** Internal, report-excluded follow-up items attached to maintenance cards. */
+export function migrateMaintenanceCardFollowUps(database) {
+  const version = maintenanceCardFollowUpsMigration;
+  if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(version)) return;
+  database.transaction(() => {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS maintenance_card_follow_ups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER NOT NULL REFERENCES maintenance_orders(id) ON DELETE CASCADE,
+        card_id INTEGER NOT NULL REFERENCES maintenance_cards(id) ON DELETE CASCADE,
+        assigned_employee_id INTEGER NOT NULL REFERENCES employees(id),
+        assigned_user_id INTEGER NOT NULL REFERENCES users(id),
+        assigned_employee_name_snapshot TEXT NOT NULL,
+        note TEXT NOT NULL,
+        due_date TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'completed', 'cancelled')),
+        reminder_sent_at TEXT,
+        created_by INTEGER REFERENCES users(id),
+        updated_by INTEGER REFERENCES users(id),
+        completed_by INTEGER REFERENCES users(id),
+        cancelled_by INTEGER REFERENCES users(id),
+        completed_at TEXT,
+        cancelled_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_maintenance_follow_ups_due
+        ON maintenance_card_follow_ups(status, due_date, reminder_sent_at);
+      CREATE INDEX IF NOT EXISTS idx_maintenance_follow_ups_card
+        ON maintenance_card_follow_ups(card_id, status, due_date, id);
+    `);
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(version);
+  }).immediate();
 }
 
 export function migrateMaintenancePhotoRotations(database) {
@@ -3522,6 +3679,8 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateMaintenanceUnmatchedFolderDeletion(database);
     migrateMaintenanceCardMultiReasons(database);
     migrateStructuredMaintenanceLines(database);
+    migrateMaintenanceInspectionDetails(database);
+    migrateMaintenanceCardFollowUps(database);
     migrateMaintenancePhotoRotations(database);
     migrateMaintenancePhysicalPhotoRotations(database);
     migrateDurableOperationsEvents(database);

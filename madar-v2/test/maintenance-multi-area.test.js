@@ -804,8 +804,13 @@ test('maintenance card photos can be moved or deleted without losing files on DB
     method: 'DELETE',
   });
   assert.equal(deletedMovedPhoto.response.status, 200, JSON.stringify(deletedMovedPhoto.body));
-  assert.equal(existsSync(join(storageRoot, ...movedStoredPath.split('/'))), false, 'deleting a photo should remove its stored file');
+  assert.equal(existsSync(join(storageRoot, ...movedStoredPath.split('/'))), true, 'soft deletion must retain the source during the undo window');
   assert.equal(db.prepare('SELECT status FROM maintenance_cards WHERE id = ?').get(card.id).status, 'pending');
+  assert.equal(Number.isInteger(deletedMovedPhoto.body.deletionId), true);
+  const restoredMovedPhoto = await request(`/api/maintenance/orders/${orderResponse.body.id}/cards/${card.id}/photos/undo`, json('POST', {}));
+  assert.equal(restoredMovedPhoto.response.status, 200, JSON.stringify(restoredMovedPhoto.body));
+  assert.equal(existsSync(join(storageRoot, ...movedStoredPath.split('/'))), true, 'undo must keep and restore the original file');
+  assert.ok(JSON.parse(db.prepare('SELECT after_photos_json FROM maintenance_cards WHERE id = ?').get(card.id).after_photos_json).includes(movedStoredPath));
 
   const afterFilename = afterPhoto.path.split('/').at(-1);
   const deletedLastAfterPhoto = await request(`/api/maintenance/orders/${orderResponse.body.id}/cards/${card.id}/photos/after/${encodeURIComponent(afterFilename)}`, {
