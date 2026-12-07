@@ -42,11 +42,13 @@ test('Windows updater asks before download and does not clear app data', () => {
   assert.match(settings, /تطبيق Windows قريباً/);
 });
 
-test('desktop downloads preserve the server filename type and reveal the saved file in Explorer', () => {
+test('desktop downloads prompt File Explorer Save As with sanitized filename type and reveal the saved file', () => {
   const main = read('desktop-app/main.cjs');
-  assert.match(main, /reserveDownloadPath\(downloadsFolder, defaultFilename/);
-  assert.match(main, /item\.setSavePath\(savePath\)/);
-  assert.match(main, /downloadFileKind\(filename\)/);
+  assert.match(main, /buildSaveDialogOptions\(initialDirectory, defaultFilename\)/);
+  assert.match(main, /item\.setSaveDialogOptions\(dialogOptions\)/);
+  assert.doesNotMatch(main, /item\.setSavePath\(/,
+    'downloads must prompt File Explorer instead of bypassing the Save As dialog');
+  assert.match(main, /downloadFileKind\(savedFilename\)/);
   assert.match(main, /shell\.showItemInFolder\(savePath\)/);
   assert.doesNotMatch(main, /defaultFilename\.endsWith\(['"]\.apk['"]\).*\.apk/);
   assert.doesNotMatch(main, /shell\.openPath\(savePath\)/,

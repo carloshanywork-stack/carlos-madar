@@ -706,6 +706,6 @@ async function savePendingQueueExport(payload, stamp) {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   return { filename, path: filename, visits: payload.visits.length, machineActions: payload.machineActions.length, attendanceActions: payload.attendanceActions.length, totalItems: payload.visits.length + payload.machineActions.length + payload.attendanceActions.length + payload.pendingGpsPoints.length + payload.rejectedGpsPoints.length, complete: payload.complete, omittedItems: payload.omissions.length };
 }

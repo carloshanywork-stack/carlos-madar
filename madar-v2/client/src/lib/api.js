@@ -144,7 +144,7 @@ export const api = {
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
   },
 };
 

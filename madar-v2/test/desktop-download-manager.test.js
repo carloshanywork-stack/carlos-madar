@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import downloadUtils from '../desktop-app/download-utils.cjs';
 
-const { downloadFileKind, reserveDownloadPath, sanitizeDownloadFilename } = downloadUtils;
+const { buildSaveDialogOptions, downloadFileKind, reserveDownloadPath, sanitizeDownloadFilename } = downloadUtils;
 
 test('download names preserve the server file type and sanitize unsafe Windows names', () => {
   assert.equal(sanitizeDownloadFilename('folder\\reports\\orders.zip'), 'orders.zip');
@@ -40,4 +40,25 @@ test('download reservations avoid overwriting existing and concurrent files whil
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('save dialog options prompt in File Explorer with sanitized name and type filters', () => {
+  const zipOptions = buildSaveDialogOptions('/tmp/downloads', 'folder\\orders: 1300.zip');
+  assert.equal(zipOptions.defaultPath, join('/tmp/downloads', 'orders_ 1300.zip'));
+  assert.deepEqual(zipOptions.filters, [
+    { name: 'ملف ZIP', extensions: ['zip'] },
+    { name: 'كل الملفات', extensions: ['*'] },
+  ]);
+  assert.ok(zipOptions.properties.includes('showOverwriteConfirmation'));
+
+  const excelOptions = buildSaveDialogOptions('/tmp/downloads', 'تقرير.xlsx');
+  assert.deepEqual(excelOptions.filters, [
+    { name: 'ملف XLSX', extensions: ['xlsx'] },
+    { name: 'كل الملفات', extensions: ['*'] },
+  ]);
+
+  const plainOptions = buildSaveDialogOptions('/tmp/downloads', 'README');
+  assert.deepEqual(plainOptions.filters, [
+    { name: 'كل الملفات', extensions: ['*'] },
+  ]);
 });

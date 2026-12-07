@@ -42,4 +42,24 @@ function reserveDownloadPath(directory, inputFilename, { exists = () => false, r
   };
 }
 
-module.exports = { downloadFileKind, reserveDownloadPath, sanitizeDownloadFilename };
+function buildSaveDialogOptions(directory, inputFilename) {
+  const filename = sanitizeDownloadFilename(inputFilename);
+  const extension = extname(filename).slice(1).toLowerCase();
+  const kind = downloadFileKind(filename);
+  const filters = [];
+  if (extension) {
+    const filterName = kind !== 'ملف' ? kind : `ملف ${extension.toUpperCase()}`;
+    filters.push({ name: filterName, extensions: [extension] });
+  }
+  filters.push({ name: 'كل الملفات', extensions: ['*'] });
+
+  return {
+    title: 'اختر مكان حفظ الملف - MADAR',
+    defaultPath: directory ? join(directory, filename) : filename,
+    buttonLabel: 'حفظ',
+    filters,
+    properties: ['showOverwriteConfirmation'],
+  };
+}
+
+module.exports = { buildSaveDialogOptions, downloadFileKind, reserveDownloadPath, sanitizeDownloadFilename };

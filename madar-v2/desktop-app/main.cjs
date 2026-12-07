@@ -2,12 +2,12 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, shell, Tray, Notification } =
 const { autoUpdater } = require('electron-updater');
 const { readUpdateChannel, verifyWindowsInstaller, isMediaOrApiUrl, sanitizeDiagnostics } = require('./update-security.cjs');
 const { commitWebBuild } = require('./web-cache.cjs');
-const { downloadFileKind, reserveDownloadPath } = require('./download-utils.cjs');
+const { buildSaveDialogOptions, downloadFileKind, sanitizeDownloadFilename } = require('./download-utils.cjs');
 const http = require('node:http');
 const https = require('node:https');
 const crypto = require('node:crypto');
 const { existsSync, readFileSync, writeFileSync } = require('node:fs');
-const { join, extname } = require('node:path');
+const { basename, dirname, extname, join } = require('node:path');
 
 const APP_ID = 'com.madar.desktop';
 const INTERNAL_TOKEN = crypto.randomBytes(32).toString('hex');
@@ -20,7 +20,6 @@ let currentServerOrigin = '';
 let defaultServerOrigin = '';
 let updateCheckInProgress = false;
 let updatePromptOpen = false;
-const activeDownloadPaths = new Set();
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -832,26 +831,48 @@ ipcMain.handle('madar:desktop:download-apk', async (_event, target) => {
   return { ok: true, started: true, url: targetUrl };
 });
 
+function getDownloadPreferencesPath() {
+  return join(app.getPath('userData'), 'download-config.json');
+}
+
+function getPreferredDownloadDirectory() {
+  const fallback = app.getPath('downloads');
+  try {
+    const configPath = getDownloadPreferencesPath();
+    if (existsSync(configPath)) {
+      const saved = JSON.parse(readFileSync(configPath, 'utf8'));
+      if (saved?.lastDirectory && typeof saved.lastDirectory === 'string' && existsSync(saved.lastDirectory)) {
+        return saved.lastDirectory;
+      }
+    }
+  } catch {
+    // Fall back to default Downloads folder
+  }
+  return fallback;
+}
+
+function savePreferredDownloadDirectory(directory) {
+  if (!directory || typeof directory !== 'string') return;
+  try {
+    writeFileSync(
+      getDownloadPreferencesPath(),
+      JSON.stringify({ lastDirectory: directory }, null, 2),
+      { encoding: 'utf8', mode: 0o600 },
+    );
+  } catch (err) {
+    console.warn('Could not save download directory preference:', err.message);
+  }
+}
+
 function setupDownloadManager() {
   const { session } = require('electron');
-  session.defaultSession.on('will-download', (event, item) => {
+  session.defaultSession.on('will-download', (_event, item) => {
     const defaultFilename = item.getFilename() || 'madar-download';
-    const downloadsFolder = app.getPath('downloads');
-    const reservation = reserveDownloadPath(downloadsFolder, defaultFilename, {
-      exists: existsSync,
-      reservations: activeDownloadPaths,
-    });
-    const { filename, path: savePath } = reservation;
+    const initialDirectory = getPreferredDownloadDirectory();
+    const dialogOptions = buildSaveDialogOptions(initialDirectory, defaultFilename);
 
-    // Save directly to the user's Downloads folder without prompting
-    try {
-      item.setSavePath(savePath);
-    } catch (error) {
-      reservation.release();
-      item.cancel();
-      console.error(`Download could not be saved as ${filename}:`, error.message);
-      return;
-    }
+    // Let Electron open the native File Explorer Save As dialog first so the user picks the destination.
+    item.setSaveDialogOptions(dialogOptions);
 
     item.on('updated', (_event, state) => {
       if (state === 'progressing') {
@@ -862,24 +883,28 @@ function setupDownloadManager() {
     });
 
     item.once('done', (_event, state) => {
-      reservation.release();
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.setProgressBar(-1);
       }
       if (state === 'completed') {
+        const savePath = item.getSavePath();
+        const savedFilename = savePath ? basename(savePath) : sanitizeDownloadFilename(defaultFilename);
+        if (savePath) {
+          savePreferredDownloadDirectory(dirname(savePath));
+        }
         if (Notification && Notification.isSupported()) {
-          const kind = downloadFileKind(filename);
+          const kind = downloadFileKind(savedFilename);
           const notif = new Notification({
             title: `اكتمل تنزيل ${kind}`,
-            body: `تم حفظ ${filename} بنجاح في مجلد التنزيلات.`,
+            body: `تم حفظ ${savedFilename} بنجاح.`,
             icon: join(__dirname, 'web/icon-192.png'),
           });
           notif.on('click', () => {
-            shell.showItemInFolder(savePath);
+            if (savePath) shell.showItemInFolder(savePath);
           });
           notif.show();
         }
-      } else {
+      } else if (state !== 'cancelled') {
         console.error(`Download ended with state: ${state}`);
       }
     });
