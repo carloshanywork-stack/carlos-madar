@@ -530,7 +530,46 @@ function addReasonDividerSlide(pptx, groupName, entries, pageNumber, pageCount, 
   return slide;
 }
 
-async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo, primary, secondary, pageNumber, pageCount, database = defaultDatabase) {
+function maintenanceInspectionEntries(card) {
+  return (card.maintenance_lines ?? []).map((line) => {
+    const label = [line.category, line.label].filter(Boolean).join(' · ') || 'بند فحص';
+    const details = [
+      line.action ? `الإجراء: ${line.action}` : 'الإجراء: غير مسجّل',
+      line.part ? `الجزء: ${line.part}` : '',
+      line.quantity === null || line.quantity === undefined ? '' : `الكمية: ${line.quantity} ${line.unit ?? ''}`.trim(),
+      String(line.note ?? '').trim() ? `ملاحظة البند: ${String(line.note).trim()}` : '',
+    ].filter(Boolean);
+    return { label, note: details.join(' · ') };
+  });
+}
+
+function addTechnicalNotesSlide(pptx, order, card, notes, pageNumber, pageCount, primary, secondary) {
+  const slide = pptx.addSlide();
+  slide.background = { color: 'F7F9FC' };
+  slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 13.333, h: 0.92, line: { color: primary }, fill: { color: primary } });
+  slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0.92, w: 13.333, h: 0.05, line: { color: secondary }, fill: { color: secondary } });
+  slide.addText('بنود الفحص الفني المسجلة', {
+    x: 0.7, y: 0.2, w: 8.1, h: 0.42, fontFace: 'Arial', fontSize: 20, bold: true,
+    color: 'FFFFFF', align: 'right', rtlMode: true,
+  });
+  slide.addText(`${card.machine_name_ar || card.machine_code} · ${card.machine_code} · ${order.order_code}`, {
+    x: 0.8, y: 1.22, w: 11.75, h: 0.42, fontFace: 'Arial', fontSize: 15, bold: true,
+    color: primary, align: 'right', fit: 'shrink', rtlMode: true,
+  });
+  const content = notes.map(({ label, note }) => `${label}: ${note}`).join('\n\n');
+  slide.addShape(pptx.ShapeType.roundRect, {
+    x: 0.8, y: 1.85, w: 11.75, h: 4.8, rectRadius: 0.08,
+    line: { color: 'D8E1EB' }, fill: { color: 'FFFFFF' },
+  });
+  slide.addText(content, {
+    x: 1.05, y: 2.08, w: 11.25, h: 4.35, fontFace: 'Arial', fontSize: 13,
+    color: '1F2937', align: 'right', valign: 'top', fit: 'shrink', breakLine: false,
+    margin: 0.08, paraSpaceAfterPt: 8, rtlMode: true,
+  });
+  addSlideFooter(slide, pageNumber, pageCount, primary, secondary);
+}
+
+async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo, primary, secondary, pageNumber, pageCount) {
   const slide = pptx.addSlide();
   slide.background = { color: 'FFFFFF' };
   slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 13.333, h: 1.18, line: { color: 'F3F7FB' }, fill: { color: 'F3F7FB' } });
@@ -555,16 +594,7 @@ async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo,
     : (Array.isArray(card.reason_names) && card.reason_names.length
       ? card.reason_names.map((name, index) => ({ id: Array.isArray(card.reason_ids) ? Number(card.reason_ids[index]) : null, name: String(name ?? '').trim() }))
       : (card.reason_name ? card.reason_name.split(/ • |، /).map((name) => ({ id: null, name: String(name ?? '').trim() })) : []));
-  const activeReasons = database.prepare('SELECT id, name FROM maintenance_reasons WHERE active = 1').all();
-  const activeReasonIds = new Set(activeReasons.map((r) => Number(r.id)));
-  const activeReasonNames = new Set(activeReasons.map((r) => r.name.trim()));
-  const reasons = reasonEntries.filter((entry) => {
-    if (!entry.name || entry.name === 'غير محدد') return false;
-    if (entry.id !== null && entry.id !== undefined && !Number.isNaN(entry.id)) {
-      return activeReasonIds.has(entry.id);
-    }
-    return activeReasonNames.has(entry.name);
-  });
+  const reasons = reasonEntries.filter((entry) => entry.name && entry.name !== 'غير محدد');
   const linesByReasonId = new Map(
     (card.maintenance_lines ?? []).map((line) => [Number(line.reasonId), line])
   );
@@ -679,7 +709,7 @@ export async function buildMaintenancePptx(orderId, database, { showReasonFooter
 
 export async function buildMaintenancePptxExport(input, database = defaultDatabase) {
   const body = requireObject(input);
-  allowOnlyKeys(body, ['orderIds', 'reasonId', 'area', 'groupBy', 'showReasonFooter', 'exportId', 'useFixedLogoOnCover', 'archiveMonth']);
+  allowOnlyKeys(body, ['orderIds', 'reasonId', 'area', 'groupBy', 'showReasonFooter', 'exportId', 'useFixedLogoOnCover', 'archiveMonth', 'includeTechnicalNotes']);
   const selectedMonth = archiveMonth(body.archiveMonth, { filter: true });
   if (!Array.isArray(body.orderIds)) throw new HttpError(400, 'orderIds must be an array of maintenance order IDs.');
   if (body.orderIds.length > MAX_PPTX_EXPORT_ORDERS) throw new HttpError(400, TOO_MANY_PPTX_ORDERS_MESSAGE);
@@ -694,6 +724,9 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
   if (!['reason', 'area', 'none'].includes(groupBy)) throw new HttpError(400, 'groupBy must be reason, area, or none.');
   optionalBoolean(body.showReasonFooter, 'showReasonFooter');
   const useFixedLogoOnCover = optionalBoolean(body.useFixedLogoOnCover, 'useFixedLogoOnCover');
+  // Accept the retired switch for older clients, but never include private
+  // visit/card notes in a maintenance report.
+  optionalBoolean(body.includeTechnicalNotes, 'includeTechnicalNotes');
 
   const orders = requestedOrderIds.map((orderId) => getMaintenanceOrder(orderId, database))
     .filter((order) => !selectedMonth || (order.status === 'archived'
@@ -845,6 +878,14 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
           const row = { ...entry, index: ++machineIndex, pageNumber: ++slideCursor };
           presentedRowsByKey.set(`${row.order.id}:${row.card.id}`, row);
           presentationPlan.push({ type: 'machine', ...row });
+          const items = maintenanceInspectionEntries(row.card);
+          if (items.length) presentationPlan.push({
+            type: 'technical-notes',
+            order: row.order,
+            card: row.card,
+            notes: items,
+            pageNumber: ++slideCursor,
+          });
         }
       }
     }
@@ -898,6 +939,10 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
         addReasonDividerSlide(pptx, plannedSlide.groupName, plannedSlide.entries, plannedSlide.pageNumber, pageCount, primary, secondary);
         continue;
       }
+      if (plannedSlide.type === 'technical-notes') {
+        addTechnicalNotesSlide(pptx, plannedSlide.order, plannedSlide.card, plannedSlide.notes, plannedSlide.pageNumber, pageCount, primary, secondary);
+        continue;
+      }
       if (plannedSlide.type === 'machine') {
         const { order, card, pageNumber } = plannedSlide;
         const elapsed = Date.now() - startTime;
@@ -931,7 +976,6 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
           hexColor(order.client?.secondary_color, '24A6A0'),
           pageNumber,
           pageCount,
-          database,
         );
         processedCards += 1;
       }
@@ -1010,7 +1054,6 @@ export async function buildMaintenanceDocx(orderId, database) {
     rtlParagraph(`شهر الأرشيف: ${order.archive_month || 'غير محدد الشهر'}`),
     rtlParagraph(`الفنيون: ${order.technicians.map((technician) => technician.name).join('، ') || 'غير معيّنين'}`),
     rtlParagraph(`إحصائية الزيارة: ${completedCards.length} ماكينة مكتملة الفحص  ·  ${missingCards.length} ماكينة غير مشمولة / ناقصة  ·  ${unmatchedFolders.length} مجلدات تحتاج مراجعة`),
-    ...(order.notes ? [rtlParagraph(`ملاحظات الزيارة: ${order.notes}`)] : []),
     rtlParagraph('ملخص فحص الماكينات', { heading: HeadingLevel.HEADING_1 }),
   ];
   const cell = (text, header = false, color = null) => new TableCell({
@@ -1050,6 +1093,16 @@ export async function buildMaintenanceDocx(orderId, database) {
     const partsSummary = activeLines.map((l) => maintenanceLineText(l.label, l)).join('، ');
     content.push(rtlParagraph(`المنطقة: ${card.machine_area || '—'}    ·    سبب العطل: ${card.reason_name || 'غير محدد'}${partsSummary ? `    ·    القطع المستبدلة: ${partsSummary}` : ''}`));
     content.push(rtlParagraph(`الفنيون: ${order.technicians.map((technician) => technician.name).join('، ') || 'غير معيّنين'}    ·    تاريخ الزيارة: ${String(order.created_at ?? '').slice(0, 10) || '—'}`));
+    for (const line of card.maintenance_lines ?? []) {
+      const label = [line.category, line.label].filter(Boolean).join(' · ') || 'بند فحص';
+      const details = [
+        line.action ? `الإجراء: ${line.action}` : 'الإجراء: غير مسجّل',
+        line.part ? `الجزء: ${line.part}` : '',
+        line.quantity === null || line.quantity === undefined ? '' : `الكمية: ${line.quantity} ${line.unit ?? ''}`.trim(),
+        String(line.note ?? '').trim() ? `ملاحظة البند: ${String(line.note).trim()}` : '',
+      ].filter(Boolean).join(' · ');
+      content.push(rtlParagraph(`${label}${details ? ` — ${details}` : ''}`));
+    }
     for (const [label, paths] of [['قبل الصيانة', card.before_photos], ['بعد الصيانة', card.after_photos]]) {
       content.push(rtlParagraph(label, { heading: HeadingLevel.HEADING_3 }));
       const rotations = label === 'قبل الصيانة' ? card.before_photo_rotations : card.after_photo_rotations;
@@ -1088,6 +1141,7 @@ export async function buildMaintenanceDocx(orderId, database) {
 
 export async function exportMaintenanceReport(req, res, format, database) {
   if (!['pptx', 'docx'].includes(format)) throw new HttpError(400, 'Unsupported maintenance report format.');
+  optionalBoolean(req.query?.includeTechnicalNotes, 'includeTechnicalNotes');
   if (format === 'pptx') extendPptxExportSocketTimeout(req, res);
   let report;
   try {
@@ -1118,7 +1172,7 @@ export async function exportMaintenancePptx(req, res, database = defaultDatabase
       return cleaned ? cleaned.split(',').map((id) => id.trim()) : [];
     });
   }
-  for (const key of ['reasonId', 'area', 'groupBy', 'showReasonFooter', 'exportId', 'useFixedLogoOnCover', 'mode', 'archiveMonth']) {
+  for (const key of ['reasonId', 'area', 'groupBy', 'showReasonFooter', 'exportId', 'useFixedLogoOnCover', 'mode', 'archiveMonth', 'includeTechnicalNotes']) {
     if (query[key] !== undefined) input[key] = query[key];
   }
   if (input.orderIds === undefined) input.orderIds = [];
@@ -1128,6 +1182,7 @@ export async function exportMaintenancePptx(req, res, database = defaultDatabase
   const mode = optionalText(input.mode, 'mode', { maxLength: 16 }) ?? 'sync';
   delete input.mode;
   if (!['sync', 'async'].includes(mode)) throw new HttpError(400, 'mode must be sync or async.');
+  optionalBoolean(input.includeTechnicalNotes, 'includeTechnicalNotes');
 
   if (mode === 'async') {
     const exportId = optionalText(input.exportId, 'exportId', { maxLength: 128 });

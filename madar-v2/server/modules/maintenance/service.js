@@ -54,6 +54,10 @@ const MAX_CARD_PHOTOS = 10000;
 const MAX_MANUAL_CARD_PHASE_PHOTOS = 4;
 const maintenanceTripProgress = new Map();
 const TRIP_PROGRESS_RETENTION_MS = 30 * 60 * 1000;
+const MAINTENANCE_PHOTO_UNDO_DAYS = 7;
+const MAINTENANCE_PHOTO_PURGE_INTERVAL_MS = 60 * 60 * 1000;
+let maintenancePhotoPurgeTimer = null;
+let maintenancePhotoPurgeRun = null;
 
 function updateMaintenanceTripProgress(orderId, { totalFiles, processedFiles, percent, stage, active } = {}) {
   const id = Number(orderId);
@@ -1803,6 +1807,92 @@ const MAINTENANCE_CATEGORIES = new Set([
 const MAINTENANCE_MEANINGS = new Set(['executed_work', 'required_work', 'assessment', 'blocker', 'observation']);
 const MAINTENANCE_UNITS = new Set(['piece', 'set']);
 
+export function listMaintenanceReasonCategories({ includeInactive = false } = {}, database = db) {
+  return database.prepare(`SELECT id, name, active, created_at FROM maintenance_reason_categories
+    ${includeInactive ? '' : 'WHERE active = 1'} ORDER BY active DESC, name COLLATE NOCASE, id`).all();
+}
+
+export function createMaintenanceReasonCategory(input, actorId = null, database = db) {
+  const body = requireObject(input);
+  allowOnlyKeys(body, ['name']);
+  const name = requireText(body.name, 'name', { maxLength: 120 });
+  try {
+    const code = `custom_${randomUUID()}`;
+    const result = database.prepare('INSERT INTO maintenance_reason_categories (code, name, created_by) VALUES (?, ?, ?)').run(code, name, actorId);
+    recordAudit({ database, actorId, action: 'create', entityType: 'maintenance_reason_category', entityId: result.lastInsertRowid, newValues: { name } });
+    return database.prepare('SELECT id, name, active, created_at FROM maintenance_reason_categories WHERE id = ?').get(result.lastInsertRowid);
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw new HttpError(409, 'That maintenance category already exists.');
+    throw error;
+  }
+}
+
+export function updateMaintenanceReasonCategory(categoryId, input, actorId = null, database = db) {
+  const id = positiveId(categoryId, 'categoryId');
+  const body = requireObject(input);
+  allowOnlyKeys(body, ['name', 'active']);
+  const current = database.prepare('SELECT id, name, active FROM maintenance_reason_categories WHERE id = ?').get(id);
+  if (!current) throw new HttpError(404, 'Maintenance category was not found.');
+  const name = body.name === undefined ? current.name : requireText(body.name, 'name', { maxLength: 120 });
+  const active = body.active === undefined ? current.active : Number(body.active);
+  if (![0, 1].includes(active) || (body.active !== undefined && ![true, false, 0, 1].includes(body.active))) {
+    throw new HttpError(400, 'active must be a boolean or 0/1.');
+  }
+  try {
+    database.prepare('UPDATE maintenance_reason_categories SET name = ?, active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(name, active, id);
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw new HttpError(409, 'That maintenance category already exists.');
+    throw error;
+  }
+  recordAudit({ database, actorId, action: 'update', entityType: 'maintenance_reason_category', entityId: id,
+    oldValues: current, newValues: { name, active } });
+  return database.prepare('SELECT id, name, active, created_at FROM maintenance_reason_categories WHERE id = ?').get(id);
+}
+
+export function listMaintenanceActionTypes({ includeInactive = false } = {}, database = db) {
+  return database.prepare(`SELECT id, code, name, active FROM maintenance_action_types
+    ${includeInactive ? '' : 'WHERE active = 1'} ORDER BY active DESC, id`).all();
+}
+
+export function createMaintenanceActionType(input, actorId = null, database = db) {
+  const body = requireObject(input);
+  allowOnlyKeys(body, ['name']);
+  const name = requireText(body.name, 'name', { maxLength: 100 });
+  const code = `custom_${name.normalize('NFKD').replace(/[^\p{Letter}\p{Number}]+/gu, '_').replace(/^_+|_+$/g, '').toLocaleLowerCase('en').slice(0, 48)}_${Date.now().toString(36)}`;
+  const result = database.prepare('INSERT INTO maintenance_action_types (code, name, created_by) VALUES (?, ?, ?)').run(code, name, actorId);
+  recordAudit({ database, actorId, action: 'create', entityType: 'maintenance_action_type', entityId: result.lastInsertRowid, newValues: { code, name } });
+  return database.prepare('SELECT id, code, name, active FROM maintenance_action_types WHERE id = ?').get(result.lastInsertRowid);
+}
+
+export function updateMaintenanceActionType(actionId, input, actorId = null, database = db) {
+  const id = positiveId(actionId, 'actionId');
+  const body = requireObject(input);
+  allowOnlyKeys(body, ['name', 'active']);
+  const current = database.prepare('SELECT id, code, name, active FROM maintenance_action_types WHERE id = ?').get(id);
+  if (!current) throw new HttpError(404, 'Maintenance action was not found.');
+  const name = body.name === undefined ? current.name : requireText(body.name, 'name', { maxLength: 100 });
+  const active = body.active === undefined ? current.active : Number(body.active);
+  if (![0, 1].includes(active) || (body.active !== undefined && ![true, false, 0, 1].includes(body.active))) throw new HttpError(400, 'active must be a boolean or 0/1.');
+  try {
+    database.prepare('UPDATE maintenance_action_types SET name = ?, active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(name, active, id);
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw new HttpError(409, 'That maintenance action already exists.');
+    throw error;
+  }
+  recordAudit({ database, actorId, action: 'update', entityType: 'maintenance_action_type', entityId: id, oldValues: current, newValues: { name, active } });
+  return database.prepare('SELECT id, code, name, active FROM maintenance_action_types WHERE id = ?').get(id);
+}
+
+function normalizeCategoryGroupId(categoryGroupId, legacyCategory, database) {
+  if (categoryGroupId === undefined || categoryGroupId === null || categoryGroupId === '') {
+    const byLegacyCode = database.prepare('SELECT id FROM maintenance_reason_categories WHERE code = ?').get(legacyCategory);
+    return byLegacyCode?.id ?? database.prepare('SELECT id FROM maintenance_reason_categories WHERE active = 1 ORDER BY id LIMIT 1').get()?.id ?? null;
+  }
+  const id = positiveId(categoryGroupId, 'categoryGroupId');
+  if (!database.prepare('SELECT 1 FROM maintenance_reason_categories WHERE id = ? AND active = 1').get(id)) throw new HttpError(404, 'Active maintenance category was not found.');
+  return id;
+}
+
 function normalizeReasonConfiguration(input, current = null) {
   const category = input.category === undefined ? (current?.category ?? 'general_observation') : input.category;
   const actionMeaning = input.actionMeaning === undefined ? (current?.action_meaning ?? 'observation') : input.actionMeaning;
@@ -1817,27 +1907,31 @@ function normalizeReasonConfiguration(input, current = null) {
 }
 
 export function listMaintenanceReasons({ includeInactive = false } = {}, database = db) {
-  const condition = includeInactive ? '' : 'WHERE active = 1';
+  const condition = includeInactive ? '' : 'WHERE reason.active = 1 AND COALESCE(category.active, 1) = 1';
   return database.prepare(`
-    SELECT id, name, active, category, action_meaning AS actionMeaning,
-      is_countable AS countable, unit, created_at FROM maintenance_reasons ${condition}
-    ORDER BY active DESC, name COLLATE NOCASE, id
+    SELECT reason.id, reason.name, reason.active, reason.category, reason.category_group_id AS categoryGroupId,
+      category.name AS categoryGroupName, reason.action_meaning AS actionMeaning,
+      reason.is_countable AS countable, reason.unit, reason.created_at
+    FROM maintenance_reasons reason LEFT JOIN maintenance_reason_categories category ON category.id = reason.category_group_id ${condition}
+    ORDER BY reason.active DESC, reason.name COLLATE NOCASE, reason.id
   `).all();
 }
 
 export function createMaintenanceReason(input, actorId = null, database = db) {
   const body = requireObject(input);
-  allowOnlyKeys(body, ['name', 'category', 'actionMeaning', 'countable', 'unit']);
+  allowOnlyKeys(body, ['name', 'category', 'actionMeaning', 'countable', 'unit', 'categoryGroupId']);
   const name = requireText(body.name, 'name', { maxLength: 200 });
   const config = normalizeReasonConfiguration(body);
+  const categoryGroupId = normalizeCategoryGroupId(body.categoryGroupId, config.category, database);
   try {
     const result = database.prepare(`INSERT INTO maintenance_reasons
-      (name, category, action_meaning, is_countable, unit) VALUES (?, ?, ?, ?, ?)`)
-      .run(name, config.category, config.actionMeaning, config.countable, config.unit);
+      (name, category, category_group_id, action_meaning, is_countable, unit) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(name, config.category, categoryGroupId, config.actionMeaning, config.countable, config.unit);
     const id = Number(result.lastInsertRowid);
-    recordAudit({ database, actorId, action: 'create', entityType: 'maintenance_reason', entityId: id, newValues: { name, ...config } });
-    return database.prepare(`SELECT id, name, active, category, action_meaning AS actionMeaning,
-      is_countable AS countable, unit, created_at FROM maintenance_reasons WHERE id = ?`).get(id);
+    recordAudit({ database, actorId, action: 'create', entityType: 'maintenance_reason', entityId: id, newValues: { name, ...config, categoryGroupId } });
+    return database.prepare(`SELECT reason.id, reason.name, reason.active, reason.category, reason.category_group_id AS categoryGroupId,
+      category.name AS categoryGroupName, reason.action_meaning AS actionMeaning, reason.is_countable AS countable, reason.unit, reason.created_at
+      FROM maintenance_reasons reason LEFT JOIN maintenance_reason_categories category ON category.id = reason.category_group_id WHERE reason.id = ?`).get(id);
   } catch (error) {
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw new HttpError(409, 'That maintenance reason already exists.');
     throw error;
@@ -1847,9 +1941,9 @@ export function createMaintenanceReason(input, actorId = null, database = db) {
 export function updateMaintenanceReason(reasonId, input, actorId = null, database = db) {
   const id = positiveId(reasonId, 'reasonId');
   const body = requireObject(input);
-  allowOnlyKeys(body, ['name', 'active', 'category', 'actionMeaning', 'countable', 'unit']);
+  allowOnlyKeys(body, ['name', 'active', 'category', 'actionMeaning', 'countable', 'unit', 'categoryGroupId']);
   if (!Object.keys(body).length) throw new HttpError(400, 'At least one maintenance reason field must be provided.');
-  const current = database.prepare(`SELECT id, name, active, category, action_meaning, is_countable, unit, created_at
+  const current = database.prepare(`SELECT id, name, active, category, category_group_id, action_meaning, is_countable, unit, created_at
     FROM maintenance_reasons WHERE id = ?`).get(id);
   if (!current) throw new HttpError(404, 'Maintenance reason was not found.');
 
@@ -1860,21 +1954,22 @@ export function updateMaintenanceReason(reasonId, input, actorId = null, databas
     active = Number(body.active);
   }
   const config = normalizeReasonConfiguration(body, current);
+  const categoryGroupId = normalizeCategoryGroupId(body.categoryGroupId === undefined ? current.category_group_id : body.categoryGroupId, config.category, database);
 
   try {
     database.transaction(() => {
       const changedInterpretation = name !== current.name || config.category !== current.category
         || config.actionMeaning !== current.action_meaning || config.countable !== current.is_countable
-        || config.unit !== current.unit;
+        || config.unit !== current.unit || categoryGroupId !== current.category_group_id;
       if (changedInterpretation) {
         database.prepare(`INSERT INTO maintenance_reason_versions
           (reason_id, name, category, action_meaning, is_countable, unit, changed_by)
           VALUES (?, ?, ?, ?, ?, ?, ?)`)
           .run(id, current.name, current.category, current.action_meaning, current.is_countable, current.unit, actorId);
       }
-      database.prepare(`UPDATE maintenance_reasons SET name = ?, active = ?, category = ?,
+      database.prepare(`UPDATE maintenance_reasons SET name = ?, active = ?, category = ?, category_group_id = ?,
         action_meaning = ?, is_countable = ?, unit = ? WHERE id = ?`)
-        .run(name, active, config.category, config.actionMeaning, config.countable, config.unit, id);
+        .run(name, active, config.category, categoryGroupId, config.actionMeaning, config.countable, config.unit, id);
       recordAudit({
         database,
         actorId,
@@ -1882,16 +1977,17 @@ export function updateMaintenanceReason(reasonId, input, actorId = null, databas
         entityType: 'maintenance_reason',
         entityId: id,
         oldValues: { name: current.name, active: current.active, category: current.category,
-          actionMeaning: current.action_meaning, countable: current.is_countable, unit: current.unit },
-        newValues: { name, active, ...config },
+          actionMeaning: current.action_meaning, countable: current.is_countable, unit: current.unit, categoryGroupId: current.category_group_id },
+        newValues: { name, active, ...config, categoryGroupId },
       });
     }).immediate();
   } catch (error) {
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw new HttpError(409, 'That maintenance reason already exists.');
     throw error;
   }
-  return database.prepare(`SELECT id, name, active, category, action_meaning AS actionMeaning,
-    is_countable AS countable, unit, created_at FROM maintenance_reasons WHERE id = ?`).get(id);
+  return database.prepare(`SELECT reason.id, reason.name, reason.active, reason.category, reason.category_group_id AS categoryGroupId,
+    category.name AS categoryGroupName, reason.action_meaning AS actionMeaning, reason.is_countable AS countable, reason.unit, reason.created_at
+    FROM maintenance_reasons reason LEFT JOIN maintenance_reason_categories category ON category.id = reason.category_group_id WHERE reason.id = ?`).get(id);
 }
 
 export function deactivateMaintenanceReason(reasonId, actorId = null, database = db) {
@@ -3825,7 +3921,6 @@ export function getMaintenanceOrder(orderId, database = db) {
   const structuredLinesByCard = new Map();
   const structuredLines = database.prepare(`SELECT * FROM maintenance_card_lines
     WHERE card_id IN (SELECT id FROM maintenance_cards WHERE order_id = ? AND deleted_at IS NULL)
-      AND (reason_id IS NULL OR reason_id IN (SELECT id FROM maintenance_reasons WHERE active = 1))
     ORDER BY card_id, id`).all(order.id);
   for (const line of structuredLines) {
     const cardId = Number(line.card_id);
@@ -3836,6 +3931,50 @@ export function getMaintenanceOrder(orderId, database = db) {
       quantity: Number(line.quantity), unit: line.unit_snapshot, quantityProvenance: line.quantity_provenance,
     });
   }
+  const detailRows = database.prepare(`SELECT detail.*,
+      COALESCE(detail.action_snapshot, action.name, 'غير مسجّل') AS action_label
+    FROM maintenance_card_inspection_details detail
+    LEFT JOIN maintenance_action_types action ON action.id = detail.action_type_id
+    WHERE detail.card_id IN (SELECT id FROM maintenance_cards WHERE order_id = ? AND deleted_at IS NULL)
+    ORDER BY detail.card_id, detail.id`).all(order.id);
+  const detailByCardReason = new Map();
+  for (const detail of detailRows) {
+    detailByCardReason.set(`${Number(detail.card_id)}:${Number(detail.reason_id)}`, {
+      inspectionDetailId: Number(detail.id), actionTypeId: detail.action_type_id === null ? null : Number(detail.action_type_id),
+      action: detail.action_label, part: detail.part_snapshot ?? '', note: detail.note ?? '',
+      reasonLabel: detail.reason_label_snapshot, category: detail.category_snapshot,
+      categoryGroupId: detail.category_group_id === null ? null : Number(detail.category_group_id),
+    });
+  }
+  const photoDeletionByCard = new Map();
+  const photoDeletions = database.prepare(`SELECT id, card_id, phase, filename, expires_at, deleted_at
+    FROM maintenance_card_photo_deletions
+    WHERE order_id = ? AND expires_at > CURRENT_TIMESTAMP
+    ORDER BY card_id, id DESC`).all(order.id);
+  for (const deletion of photoDeletions) {
+    const cardId = Number(deletion.card_id);
+    if (!photoDeletionByCard.has(cardId)) photoDeletionByCard.set(cardId, {
+      id: Number(deletion.id), phase: deletion.phase, filename: deletion.filename,
+      deletedAt: deletion.deleted_at, expiresAt: deletion.expires_at,
+    });
+  }
+  const followUpsByCard = new Map();
+  const followUps = database.prepare(`SELECT follow_up.* FROM maintenance_card_follow_ups follow_up
+    JOIN maintenance_cards card ON card.id = follow_up.card_id
+    WHERE follow_up.order_id = ? AND card.deleted_at IS NULL
+    ORDER BY follow_up.card_id, CASE follow_up.status WHEN 'open' THEN 0 WHEN 'completed' THEN 1 ELSE 2 END,
+      follow_up.due_date, follow_up.id`).all(order.id);
+  for (const followUp of followUps) {
+    const cardId = Number(followUp.card_id);
+    if (!followUpsByCard.has(cardId)) followUpsByCard.set(cardId, []);
+    followUpsByCard.get(cardId).push({
+      id: Number(followUp.id), employeeId: Number(followUp.assigned_employee_id),
+      assignedUserId: Number(followUp.assigned_user_id), employeeName: followUp.assigned_employee_name_snapshot,
+      note: followUp.note, dueDate: followUp.due_date, status: followUp.status,
+      reminderSentAt: followUp.reminder_sent_at, createdAt: followUp.created_at,
+      updatedAt: followUp.updated_at, completedAt: followUp.completed_at, cancelledAt: followUp.cancelled_at,
+    });
+  }
   const technicians = database.prepare(`
     SELECT employee.id, employee.name, employee.job_title, employee.department
     FROM maintenance_order_technicians assigned
@@ -3843,7 +3982,7 @@ export function getMaintenanceOrder(orderId, database = db) {
     WHERE assigned.order_id = ?
     ORDER BY employee.name COLLATE NOCASE, employee.id
   `).all(order.id);
-  const allReasons = database.prepare('SELECT id, name FROM maintenance_reasons WHERE active = 1').all();
+  const allReasons = database.prepare('SELECT id, name FROM maintenance_reasons').all();
   const reasonMap = new Map(allReasons.map((r) => [r.id, r.name]));
   const repPhotosByCard = new Map();
   const repPhotoRows = database.prepare(`
@@ -3921,7 +4060,10 @@ export function getMaintenanceOrder(orderId, database = db) {
     if (!reasonIds.length && card.reason_id) {
       reasonIds = [card.reason_id];
     }
-    const reasonNames = reasonIds.map((rid) => reasonMap.get(rid)).filter(Boolean);
+    const reasonNames = reasonIds.map((rid) => (
+      detailByCardReason.get(`${Number(card.id)}:${Number(rid)}`)?.reasonLabel
+      ?? reasonMap.get(rid)
+    )).filter(Boolean);
     const primaryReasonName = card.single_reason_name ?? reasonNames[0] ?? null;
     const compositeReasonName = reasonNames.length ? reasonNames.join('، ') : primaryReasonName;
 
@@ -3931,7 +4073,22 @@ export function getMaintenanceOrder(orderId, database = db) {
       reason_ids: reasonIds,
       reason_names: reasonNames,
       reason_name: compositeReasonName,
-      maintenance_lines: structuredLinesByCard.get(Number(card.id)) ?? [],
+      maintenance_lines: [...(structuredLinesByCard.get(Number(card.id)) ?? [])].map((line) => ({
+        ...line,
+        ...(detailByCardReason.get(`${Number(card.id)}:${Number(line.reasonId)}`) ?? {}),
+      })).concat(detailRows
+        .filter((detail) => Number(detail.card_id) === Number(card.id)
+          && !(structuredLinesByCard.get(Number(card.id)) ?? []).some((line) => Number(line.reasonId) === Number(detail.reason_id)))
+        .map((detail) => ({
+          id: null, reasonId: Number(detail.reason_id), label: detail.reason_label_snapshot,
+          category: detail.category_snapshot, actionMeaning: 'observation', quantity: null, unit: null,
+          quantityProvenance: null, inspectionDetailId: Number(detail.id),
+          actionTypeId: detail.action_type_id === null ? null : Number(detail.action_type_id),
+          action: detail.action_label, part: detail.part_snapshot ?? '', note: detail.note ?? '',
+          reasonLabel: detail.reason_label_snapshot,
+        }))),
+      undo_photo_deletion: photoDeletionByCard.get(Number(card.id)) ?? null,
+      follow_ups: followUpsByCard.get(Number(card.id)) ?? [],
       before_photos: beforePhotos,
       after_photos: afterPhotos,
       before_photo_rotations: beforePhotoRotations,
@@ -4983,7 +5140,7 @@ async function updateMaintenanceCardUnlocked(orderId, cardId, input, actorId = n
   const id = positiveId(orderId, 'orderId');
   const targetCardId = positiveId(cardId, 'cardId');
   const body = requireObject(input);
-  allowOnlyKeys(body, ['beforePhotos', 'afterPhotos', 'notes', 'reasonId', 'reasonIds', 'maintenanceLines', 'machineCode']);
+  allowOnlyKeys(body, ['beforePhotos', 'afterPhotos', 'notes', 'reasonId', 'reasonIds', 'maintenanceLines', 'inspectionItems', 'machineCode']);
   if (!Object.keys(body).length) throw new HttpError(400, 'At least one card field must be provided.');
 
   const order = findMaintenanceOrder(id, database);
@@ -5096,6 +5253,32 @@ async function updateMaintenanceCardUnlocked(orderId, cardId, input, actorId = n
     reasonIdsJson = JSON.stringify(reasonId === null ? [] : [reasonId]);
   }
 
+  let submittedInspectionItems = null;
+  if (body.inspectionItems !== undefined) {
+    if (!Array.isArray(body.inspectionItems)) throw new HttpError(400, 'inspectionItems must be an array.');
+    submittedInspectionItems = new Map();
+    for (const [index, rawItem] of body.inspectionItems.entries()) {
+      const item = requireObject(rawItem, `inspectionItems[${index}]`);
+      allowOnlyKeys(item, ['reasonId', 'actionTypeId', 'part', 'note']);
+      const itemReasonId = positiveId(item.reasonId, `inspectionItems[${index}].reasonId`);
+      if (submittedInspectionItems.has(itemReasonId)) throw new HttpError(400, `Duplicate inspection item for reason ${itemReasonId}.`);
+      const actionTypeId = item.actionTypeId === null || item.actionTypeId === undefined || item.actionTypeId === ''
+        ? null : positiveId(item.actionTypeId, `inspectionItems[${index}].actionTypeId`);
+      if (actionTypeId !== null && !database.prepare(`SELECT 1 FROM maintenance_action_types action
+        WHERE action.id = ? AND (action.active = 1 OR EXISTS (
+          SELECT 1 FROM maintenance_card_inspection_details detail
+          WHERE detail.card_id = ? AND detail.reason_id = ? AND detail.action_type_id = action.id
+        ))`).get(actionTypeId, targetCardId, itemReasonId)) {
+        throw new HttpError(404, `Active maintenance action ${actionTypeId} was not found.`);
+      }
+      submittedInspectionItems.set(itemReasonId, {
+        actionTypeId,
+        part: item.part === undefined || item.part === null ? null : optionalText(item.part, `inspectionItems[${index}].part`, { maxLength: 200 }),
+        note: item.note === undefined || item.note === null ? null : optionalText(item.note, `inspectionItems[${index}].note`, { maxLength: 3000 }),
+      });
+    }
+  }
+
   let submittedLines = null;
   if (body.maintenanceLines !== undefined) {
     if (!Array.isArray(body.maintenanceLines)) throw new HttpError(400, 'maintenanceLines must be an array.');
@@ -5119,6 +5302,9 @@ async function updateMaintenanceCardUnlocked(orderId, cardId, input, actorId = n
   }
 
   let selectedReasonIds = JSON.parse(reasonIdsJson);
+  if (body.reasonIds === undefined && body.reasonId === undefined && submittedInspectionItems) {
+    selectedReasonIds = currentCardReasonIds.map(Number);
+  }
   if (submittedLines && submittedLines.size > 0) {
     const combined = [...new Set([...selectedReasonIds, ...submittedLines.keys()])];
     if (combined.length !== selectedReasonIds.length) {
@@ -5150,6 +5336,16 @@ async function updateMaintenanceCardUnlocked(orderId, cardId, input, actorId = n
       if (!selectedCountable.some((reason) => Number(reason.id) === lineReasonId)) {
         throw new HttpError(400, `Reason ${lineReasonId} is not a selected countable maintenance item.`);
       }
+    }
+  }
+
+  if (submittedInspectionItems) {
+    const selectedSet = new Set(selectedReasonIds.map(Number));
+    for (const itemReasonId of submittedInspectionItems.keys()) {
+      if (!selectedSet.has(itemReasonId)) throw new HttpError(400, `Reason ${itemReasonId} is not selected on this inspection card.`);
+    }
+    for (const selectedId of selectedSet) {
+      if (!submittedInspectionItems.has(selectedId)) throw new HttpError(400, `Inspection details are required for selected reason ${selectedId}.`);
     }
   }
 
@@ -5216,6 +5412,44 @@ async function updateMaintenanceCardUnlocked(orderId, cardId, input, actorId = n
           updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`)
         .run(targetCardId, reason.id, reason.name, reason.category, reason.action_meaning, quantity, reason.unit,
           provenance, actorId, actorId);
+    }
+    const currentDetails = database.prepare('SELECT * FROM maintenance_card_inspection_details WHERE card_id = ?').all(targetCardId);
+    const currentDetailsByReason = new Map(currentDetails.map((item) => [Number(item.reason_id), item]));
+    const selectedDetailIds = new Set(selectedReasonIds.map(Number));
+    for (const existingDetail of currentDetails) {
+      if (!selectedDetailIds.has(Number(existingDetail.reason_id))) {
+        database.prepare('DELETE FROM maintenance_card_inspection_details WHERE id = ?').run(existingDetail.id);
+      }
+    }
+    const detailReasons = selectedReasonIds.length
+      ? database.prepare(`SELECT reason.id, reason.name, reason.category, reason.category_group_id, category.name AS category_group_name
+        FROM maintenance_reasons reason LEFT JOIN maintenance_reason_categories category ON category.id = reason.category_group_id
+        WHERE reason.id IN (${selectedReasonIds.map(() => '?').join(',')})`).all(...selectedReasonIds)
+      : [];
+    for (const reason of detailReasons) {
+      const previous = currentDetailsByReason.get(Number(reason.id));
+      const submitted = submittedInspectionItems?.get(Number(reason.id));
+      const actionTypeId = submitted ? submitted.actionTypeId : (previous?.action_type_id ?? null);
+      const actionSnapshot = previous && Number(previous.action_type_id) === Number(actionTypeId)
+        ? previous.action_snapshot
+        : actionTypeId === null
+          ? (previous?.action_snapshot ?? 'غير مسجّل')
+          : database.prepare('SELECT name FROM maintenance_action_types WHERE id = ?').get(actionTypeId)?.name ?? previous?.action_snapshot ?? 'غير مسجّل';
+      const part = submitted ? submitted.part : (previous?.part_snapshot ?? null);
+      const note = submitted ? submitted.note : (previous?.note ?? null);
+      database.prepare(`INSERT INTO maintenance_card_inspection_details
+        (card_id, reason_id, reason_label_snapshot, category_snapshot, category_group_id, action_type_id,
+         action_snapshot, part_snapshot, note, created_by, updated_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(card_id, reason_id) DO UPDATE SET
+          action_type_id = excluded.action_type_id,
+          action_snapshot = excluded.action_snapshot,
+          part_snapshot = excluded.part_snapshot,
+          note = excluded.note,
+          updated_by = excluded.updated_by,
+          updated_at = CURRENT_TIMESTAMP`)
+        .run(targetCardId, reason.id, reason.name, reason.category_group_name ?? reason.category,
+          reason.category_group_id ?? null, actionTypeId, actionSnapshot, part, note, actorId, actorId);
     }
     if (body.notes !== undefined && String(notes ?? '').trim()
         && String(notes).trim() !== String(card.notes ?? '').trim()) {
@@ -5398,8 +5632,7 @@ function editRepCardPhoto(card, photo, filename, fromPhase, toPhase, actorId, da
   database.prepare(`UPDATE maintenance_cards SET before_photos_json = ?, after_photos_json = ?,
     status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(JSON.stringify(before), JSON.stringify(after), status, card.id);
   if (toPhase === 'hidden') {
-    database.prepare('DELETE FROM maintenance_card_photo_rotations WHERE card_id = ? AND phase = ? AND filename = ?')
-      .run(card.id, fromPhase, filename);
+    // Keep the rotation row during the undo window so restore preserves the view.
   } else {
     database.prepare(`UPDATE maintenance_card_photo_rotations SET phase = ?, updated_at = CURRENT_TIMESTAMP
       WHERE card_id = ? AND phase = ? AND filename = ?`).run(toPhase, card.id, fromPhase, filename);
@@ -5444,8 +5677,20 @@ export async function deleteCardPhoto(orderId, cardId, phase, filename, actorId 
         }
       }
       if (repPhoto) {
+        const phasePaths = phase === 'before' ? parsePhotoJson(card.before_photos_json) : parsePhotoJson(card.after_photos_json);
+        const listPosition = Math.max(0, phasePaths.indexOf(repPhoto.stored_path));
+        const rotation = database.prepare(`SELECT angle, rotated_path FROM maintenance_card_photo_rotations
+          WHERE card_id = ? AND phase = ? AND filename = ?`).get(targetCardId, phase, name);
+        const deletion = database.prepare(`INSERT INTO maintenance_card_photo_deletions
+          (order_id, card_id, photo_kind, photo_id, phase, filename, stored_path, list_position,
+           rotation_angle, rotated_path, deleted_by, expires_at)
+          VALUES (?, ?, 'representative', ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+7 days'))`)
+          .run(id, targetCardId, repPhoto.id, phase, name, repPhoto.stored_path, listPosition,
+            rotation?.angle ?? 0, rotation?.rotated_path ?? null, actorId);
         const status = editRepCardPhoto(card, repPhoto, name, phase, 'hidden', actorId, database);
-        return { status, removedStoredPath: null };
+        recordAudit({ database, actorId, action: 'photo_soft_delete', entityType: 'maintenance_card', entityId: targetCardId,
+          oldValues: { photoId: repPhoto.id, phase }, newValues: { deletionId: Number(deletion.lastInsertRowid), expiresInDays: MAINTENANCE_PHOTO_UNDO_DAYS } });
+        return { status, deletionId: Number(deletion.lastInsertRowid), removedStoredPath: null };
       }
 
       const beforePaths = parsePhotoJson(card.before_photos_json);
@@ -5455,6 +5700,16 @@ export async function deleteCardPhoto(orderId, cardId, phase, filename, actorId 
       if (targetIndex === -1) throw new HttpError(404, 'Photo was not found in this card phase.');
 
       const [removedStoredPath] = targetList.splice(targetIndex, 1);
+      const previousRotation = database.prepare(`
+        SELECT angle, rotated_path FROM maintenance_card_photo_rotations
+        WHERE card_id = ? AND phase = ? AND filename = ?
+      `).get(targetCardId, phase, name);
+      const deletion = database.prepare(`INSERT INTO maintenance_card_photo_deletions
+        (order_id, card_id, photo_kind, phase, filename, stored_path, list_position,
+         rotation_angle, rotated_path, deleted_by, expires_at)
+        VALUES (?, ?, 'office', ?, ?, ?, ?, ?, ?, ?, datetime('now', '+7 days'))`)
+        .run(id, targetCardId, phase, name, removedStoredPath, targetIndex,
+          previousRotation?.angle ?? 0, previousRotation?.rotated_path ?? null, actorId);
       const nextStatus = card.status === 'excluded'
         ? 'excluded'
         : 'pending';
@@ -5465,57 +5720,157 @@ export async function deleteCardPhoto(orderId, cardId, phase, filename, actorId 
       `).run(JSON.stringify(beforePaths), JSON.stringify(afterPaths), nextStatus, targetCardId, id);
       if (update.changes !== 1) throw new HttpError(404, 'Active inspection card was not found.');
       queueCardPhotoReview(targetCardId, actorId, database);
-      const previousRotation = database.prepare(`
-        SELECT angle, rotated_path FROM maintenance_card_photo_rotations
-        WHERE card_id = ? AND phase = ? AND filename = ?
-      `).get(targetCardId, phase, name);
-      database.prepare(`
-        DELETE FROM maintenance_card_photo_rotations
-        WHERE card_id = ? AND phase = ? AND filename = ?
-      `).run(targetCardId, phase, name);
-
       recordAudit({
         database,
         actorId,
         action: 'photo_delete',
         entityType: 'maintenance_card',
         entityId: targetCardId,
-          oldValues: { phase, photo: removedStoredPath, rotation: previousRotation?.angle ?? 0, previous_status: card.status },
-        newValues: { status: nextStatus, remaining_before: beforePaths.length, remaining_after: afterPaths.length },
+        oldValues: { phase, photo: removedStoredPath, rotation: previousRotation?.angle ?? 0, previous_status: card.status },
+        newValues: { status: nextStatus, deletionId: Number(deletion.lastInsertRowid), expiresInDays: MAINTENANCE_PHOTO_UNDO_DAYS,
+          remaining_before: beforePaths.length, remaining_after: afterPaths.length },
       });
       return {
+        deletionId: Number(deletion.lastInsertRowid),
         removedStoredPath,
-        removedRotatedPath: previousRotation?.rotated_path ?? null,
         status: nextStatus,
         beforeCount: beforePaths.length,
         afterCount: afterPaths.length,
       };
     }).immediate();
 
-    if (!removedPhoto.removedStoredPath) return { ok: true, cardId: targetCardId, status: removedPhoto.status };
-
-    let fileCleanupPending = false;
-    try {
-      const absolutePath = await resolveStorageFile(removedPhoto.removedStoredPath);
-      await removeStorageFile(absolutePath);
-      if (removedPhoto.removedRotatedPath) {
-        const rotatedAbsolutePath = await resolveStorageFile(removedPhoto.removedRotatedPath);
-        await removeStorageFile(rotatedAbsolutePath);
-      }
-    } catch (error) {
-      if (error.status !== 404 && error.code !== 'ENOENT') {
-        fileCleanupPending = true;
-        console.error(`Maintenance photo cleanup for card ${targetCardId} is pending: ${error.message}`);
-      }
-    }
-
     return {
       ok: true,
       cardId: targetCardId,
+      deletionId: removedPhoto.deletionId,
       status: removedPhoto.status,
-      ...(fileCleanupPending ? { fileCleanupPending: true } : {}),
+      expiresInDays: MAINTENANCE_PHOTO_UNDO_DAYS,
     };
   });
+}
+
+export async function restoreCardPhotoDeletion(orderId, cardId, deletionId = null, actorId = null, database = db) {
+  const id = positiveId(orderId, 'orderId');
+  const targetCardId = positiveId(cardId, 'cardId');
+  const targetDeletionId = deletionId === null || deletionId === undefined || deletionId === ''
+    ? null : positiveId(deletionId, 'deletionId');
+  return withMaintenanceOrderStorageLock(async () => {
+    assertNoPendingMaintenanceFileRecovery(database);
+    const deletion = database.prepare(`SELECT * FROM maintenance_card_photo_deletions
+      WHERE order_id = ? AND card_id = ? AND expires_at > CURRENT_TIMESTAMP
+        ${targetDeletionId === null ? '' : 'AND id = ?'}
+      ORDER BY id DESC LIMIT 1`).get(...(targetDeletionId === null ? [id, targetCardId] : [id, targetCardId, targetDeletionId]));
+    if (!deletion) throw new HttpError(404, 'لا توجد صورة محذوفة يمكن استرجاعها خلال مدة التراجع.');
+    const card = database.prepare(`SELECT card.*, order_record.status AS order_status
+      FROM maintenance_cards card JOIN maintenance_orders order_record ON order_record.id = card.order_id
+      WHERE card.id = ? AND card.order_id = ? AND card.deleted_at IS NULL AND order_record.deleted_at IS NULL`).get(targetCardId, id);
+    if (!card) throw new HttpError(404, 'Inspection card was not found.');
+    if (card.order_status === 'archived') throw new HttpError(409, 'Archived maintenance orders do not allow photo changes.');
+    if (deletion.photo_kind === 'office') await resolveStorageFile(deletion.stored_path);
+
+    return database.transaction(() => {
+      const currentDeletion = database.prepare(`SELECT * FROM maintenance_card_photo_deletions
+        WHERE id = ? AND order_id = ? AND card_id = ? AND expires_at > CURRENT_TIMESTAMP`).get(deletion.id, id, targetCardId);
+      if (!currentDeletion) throw new HttpError(409, 'انتهت مدة التراجع أو تم استرجاع الصورة بالفعل.');
+      const beforePaths = parsePhotoJson(card.before_photos_json);
+      const afterPaths = parsePhotoJson(card.after_photos_json);
+      const destination = currentDeletion.phase === 'before' ? beforePaths : afterPaths;
+      const other = currentDeletion.phase === 'before' ? afterPaths : beforePaths;
+      if (destination.includes(currentDeletion.stored_path) || other.includes(currentDeletion.stored_path)) {
+        throw new HttpError(409, 'الصورة موجودة بالفعل في البطاقة؛ حدّث الصفحة قبل التراجع.');
+      }
+      if (currentDeletion.photo_kind === 'representative') {
+        const photo = database.prepare(`SELECT photo.id FROM rep_visit_photos photo
+          JOIN rep_visits visit ON visit.id = photo.visit_id
+          WHERE photo.id = ? AND visit.order_id = ? AND visit.card_id = ? AND visit.status = 'completed'`).get(currentDeletion.photo_id, id, targetCardId);
+        if (!photo) throw new HttpError(409, 'ملف صورة المندوب الأصلي لم يعد متاحًا.');
+        database.prepare(`INSERT INTO maintenance_rep_photo_edits (photo_id, display_phase) VALUES (?, ?)
+          ON CONFLICT(photo_id) DO UPDATE SET display_phase = excluded.display_phase`).run(photo.id, currentDeletion.phase);
+      }
+      destination.splice(Math.min(currentDeletion.list_position, destination.length), 0, currentDeletion.stored_path);
+      const nextStatus = card.status === 'excluded' ? 'excluded' : 'pending';
+      database.prepare(`UPDATE maintenance_cards SET before_photos_json = ?, after_photos_json = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND order_id = ? AND deleted_at IS NULL`).run(JSON.stringify(beforePaths), JSON.stringify(afterPaths), nextStatus, targetCardId, id);
+      database.prepare('DELETE FROM maintenance_card_photo_deletions WHERE id = ?').run(currentDeletion.id);
+      queueCardPhotoReview(targetCardId, actorId, database);
+      recordAudit({ database, actorId, action: 'photo_restore', entityType: 'maintenance_card', entityId: targetCardId,
+        oldValues: { deletionId: Number(currentDeletion.id), hiddenPhase: currentDeletion.phase },
+        newValues: { phase: currentDeletion.phase, filename: currentDeletion.filename, status: nextStatus } });
+      return { ok: true, cardId: targetCardId, phase: currentDeletion.phase, filename: currentDeletion.filename, status: nextStatus };
+    }).immediate();
+  });
+}
+
+export async function purgeExpiredMaintenancePhotoDeletions(database = db) {
+  const expired = database.prepare(`SELECT * FROM maintenance_card_photo_deletions
+    WHERE expires_at <= CURRENT_TIMESTAMP ORDER BY id`).all();
+  let purged = 0;
+  for (const deletion of expired) {
+    try {
+      if (deletion.photo_kind === 'office') {
+        const sharedOriginal = database.prepare(`SELECT 1 FROM maintenance_cards card
+          WHERE EXISTS (SELECT 1 FROM json_each(COALESCE(card.before_photos_json, '[]')) photo WHERE photo.value = ?)
+             OR EXISTS (SELECT 1 FROM json_each(COALESCE(card.after_photos_json, '[]')) photo WHERE photo.value = ?)
+          UNION ALL SELECT 1 FROM rep_visit_photos WHERE stored_path = ? LIMIT 1`)
+          .get(deletion.stored_path, deletion.stored_path, deletion.stored_path);
+        if (!sharedOriginal) {
+          const original = await resolveStorageFileIfPresent(deletion.stored_path);
+          if (original) await removeStorageFile(original);
+        }
+        const rotationStillUsed = database.prepare(`SELECT 1 FROM maintenance_cards
+          WHERE id = ? AND (EXISTS (SELECT 1 FROM json_each(COALESCE(before_photos_json, '[]')) photo WHERE photo.value = ?)
+            OR EXISTS (SELECT 1 FROM json_each(COALESCE(after_photos_json, '[]')) photo WHERE photo.value = ?))`)
+          .get(deletion.card_id, deletion.stored_path, deletion.stored_path);
+        if (!rotationStillUsed) {
+          database.prepare('DELETE FROM maintenance_card_photo_rotations WHERE card_id = ? AND phase = ? AND filename = ?')
+            .run(deletion.card_id, deletion.phase, deletion.filename);
+          if (deletion.rotated_path) {
+            const sharedDerivative = database.prepare(`SELECT 1 FROM maintenance_card_photo_rotations WHERE rotated_path = ?
+              UNION ALL SELECT 1 FROM maintenance_card_photo_deletions WHERE id != ? AND rotated_path = ? LIMIT 1`)
+              .get(deletion.rotated_path, deletion.id, deletion.rotated_path);
+            if (!sharedDerivative) {
+              const derivative = await resolveStorageFileIfPresent(deletion.rotated_path);
+              if (derivative) await removeStorageFile(derivative);
+            }
+          }
+        }
+      } else if (deletion.photo_id !== null) {
+        database.prepare('DELETE FROM maintenance_card_photo_rotations WHERE card_id = ? AND phase = ? AND filename = ?')
+          .run(deletion.card_id, deletion.phase, deletion.filename);
+      }
+      database.transaction(() => {
+        database.prepare('DELETE FROM maintenance_card_photo_deletions WHERE id = ? AND expires_at <= CURRENT_TIMESTAMP').run(deletion.id);
+        recordAudit({ database, actorId: deletion.deleted_by, action: 'photo_undo_expired', entityType: 'maintenance_card',
+          entityId: deletion.card_id, oldValues: { deletionId: Number(deletion.id), phase: deletion.phase },
+          newValues: { retentionDays: MAINTENANCE_PHOTO_UNDO_DAYS } });
+      }).immediate();
+      purged += 1;
+    } catch (error) {
+      console.error(`Expired maintenance photo deletion ${deletion.id} cleanup will retry: ${error.message}`);
+    }
+  }
+  return { examined: expired.length, purged };
+}
+
+export function startMaintenancePhotoDeletionPurgeScheduler({ database = db, intervalMs = MAINTENANCE_PHOTO_PURGE_INTERVAL_MS } = {}) {
+  if (maintenancePhotoPurgeTimer) return;
+  const run = () => {
+    if (maintenancePhotoPurgeRun) return maintenancePhotoPurgeRun;
+    maintenancePhotoPurgeRun = purgeExpiredMaintenancePhotoDeletions(database)
+      .then((result) => { if (result.purged) console.log(`Expired maintenance photo cleanup removed ${result.purged} deletion record(s).`); })
+      .catch((error) => console.error(`Expired maintenance photo cleanup failed: ${error.message}`))
+      .finally(() => { maintenancePhotoPurgeRun = null; });
+    return maintenancePhotoPurgeRun;
+  };
+  void run();
+  maintenancePhotoPurgeTimer = setInterval(run, intervalMs);
+  maintenancePhotoPurgeTimer.unref?.();
+}
+
+export async function stopMaintenancePhotoDeletionPurgeScheduler() {
+  if (maintenancePhotoPurgeTimer) clearInterval(maintenancePhotoPurgeTimer);
+  maintenancePhotoPurgeTimer = null;
+  await maintenancePhotoPurgeRun;
 }
 
 export async function moveCardPhoto(orderId, cardId, input, actorId = null, database = db) {

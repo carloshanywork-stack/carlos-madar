@@ -10,6 +10,16 @@ import { requireFinanceOrAdmin, requireWarehouseMutationAccess } from '../auth/a
 import { publishOperationsEvent } from '../operations-events.js';
 import { getMaintenanceThumbnail, getMaintenancePhotoVariant, computePhotoETag } from './thumbnails.js';
 import { applyPhotoRotation } from './photo-images.js';
+import {
+  cancelMaintenanceCardFollowUp,
+  completeMaintenanceCardFollowUp,
+  createMaintenanceCardFollowUp,
+  decorateMaintenanceCardFollowUps,
+  listMaintenanceCardFollowUps,
+  listMaintenanceFollowUpAssignees,
+  reopenMaintenanceCardFollowUp,
+  updateMaintenanceCardFollowUp,
+} from './follow-ups.js';
 import { ensureStorageDirectory, listStorageDirectories, removeStorageFile } from '../storage.js';
 import {
   downloadReport,
@@ -30,6 +40,8 @@ import {
   clearMachineMaintenanceNotes,
   createMachine,
   createMaintenanceReason,
+  createMaintenanceReasonCategory,
+  createMaintenanceActionType,
   createMaintenanceOrder,
   createTestMockMaintenanceOrder,
   purgeTestMockMaintenanceOrder,
@@ -38,6 +50,7 @@ import {
   deactivateMaintenanceReason,
   deleteMaintenanceCard,
   deleteCardPhoto,
+  restoreCardPhotoDeletion,
   deleteMaintenanceOrder,
   deleteUnmatchedMaintenanceFolder,
   decommissionMaintenanceMachineWithoutCard,
@@ -64,6 +77,8 @@ import {
   listMachines,
   listMaintenanceRepresentatives,
   listMaintenanceReasons,
+  listMaintenanceReasonCategories,
+  listMaintenanceActionTypes,
   listMaintenanceOrders,
   retagMaintenancePhoto,
   populateMaintenanceOrderArea,
@@ -78,6 +93,8 @@ import {
   transitionMaintenanceToReview,
   updateMaintenanceCard,
   updateMaintenanceReason,
+  updateMaintenanceReasonCategory,
+  updateMaintenanceActionType,
   updateMachine,
   unarchiveMaintenanceOrder,
   uploadMaintenancePhoto,
@@ -451,6 +468,34 @@ router.get('/reasons', (req, res, next) => {
     next(error);
   }
 });
+router.get('/reasons/categories', (req, res, next) => {
+  try {
+    const includeInactive = req.query.includeInactive === 'true' || req.query.includeInactive === '1';
+    res.json(listMaintenanceReasonCategories({ includeInactive }));
+  } catch (error) { next(error); }
+});
+router.post('/reasons/categories', requireRole('admin'), (req, res, next) => {
+  try { res.status(201).json(createMaintenanceReasonCategory(req.body, requestActorId(req))); }
+  catch (error) { next(error); }
+});
+router.patch('/reasons/categories/:id', requireRole('admin'), (req, res, next) => {
+  try { res.json(updateMaintenanceReasonCategory(req.params.id, req.body, requestActorId(req))); }
+  catch (error) { next(error); }
+});
+router.get('/reasons/actions', (req, res, next) => {
+  try {
+    const includeInactive = req.query.includeInactive === 'true' || req.query.includeInactive === '1';
+    res.json(listMaintenanceActionTypes({ includeInactive }));
+  } catch (error) { next(error); }
+});
+router.post('/reasons/actions', requireRole('admin'), (req, res, next) => {
+  try { res.status(201).json(createMaintenanceActionType(req.body, requestActorId(req))); }
+  catch (error) { next(error); }
+});
+router.patch('/reasons/actions/:id', requireRole('admin'), (req, res, next) => {
+  try { res.json(updateMaintenanceActionType(req.params.id, req.body, requestActorId(req))); }
+  catch (error) { next(error); }
+});
 router.post('/reasons', requireRole('admin'), (req, res, next) => {
   try { res.status(201).json(createMaintenanceReason(req.body, requestActorId(req))); }
   catch (error) { next(error); }
@@ -470,6 +515,8 @@ router.get('/analysis/areas', (req, res, next) => {
 });
 router.get('/analysis/export.xlsx', (req, res, next) => {
   try {
+    // The legacy flag is ignored: reportable inspection-line notes are always
+    // included, while private card notes and follow-ups are never exported.
     const workbook = buildMaintenanceAnalysisWorkbook(req.query);
     res.set({
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -671,6 +718,9 @@ router.get('/export/pptx/download/:exportId', asyncHandler(async (req, res) => {
   if (!report) {
     throw new HttpError(404, 'انتهت صلاحية الملف أو لم يتم العثور عليه. يرجى إعادة محاولة التصدير.');
   }
+  if (report.requiresTechnicalNotesAccess && !['admin', 'operations'].includes(req.user?.role)) {
+    throw new HttpError(403, 'Administrator or Operations access is required to download this report.');
+  }
   downloadReport(res, report);
 }));
 
@@ -743,6 +793,16 @@ router.post('/photos/rotate', requireAdminOrOperations, asyncHandler(async (req,
   ));
 }));
 
+router.post('/orders/:id/cards/:cardId/photos/undo', requireAdminOrOperations, asyncHandler(async (req, res) => {
+  const body = requireObject(req.body ?? {});
+  allowOnlyKeys(body, ['deletionId']);
+  res.json(await restoreCardPhotoDeletion(
+    req.params.id,
+    req.params.cardId,
+    body.deletionId,
+    requestActorId(req),
+  ));
+}));
 router.post('/orders/:id/cards/:cardId/photos/:phase', requireAdminOrOperations, photoUpload, asyncHandler(async (req, res) => {
   res.status(201).json(await uploadMaintenancePhoto(
     req.params.id,
@@ -762,7 +822,6 @@ router.delete('/orders/:id/cards/:cardId/photos/:phase/:filename', requireAdminO
     requestActorId(req),
   ));
 }));
-
 router.get('/orders/:id/cards/:cardId/photos/:phase/:filename', asyncHandler(async (req, res) => {
   const photo = await getMaintenancePhotoDetails(
     req.params.id,
@@ -844,8 +903,55 @@ router.get('/orders/:id/cards/:cardId/photos/:phase/:filename/thumbnail', asyncH
   }).send(thumbnail);
 }));
 
+router.get('/follow-up-assignees', requireAdminOrOperations, (req, res) => {
+  res.set(NO_CACHE_HEADERS);
+  res.json(listMaintenanceFollowUpAssignees());
+});
+
+router.get('/orders/:orderId/cards/:cardId/follow-ups', (req, res, next) => {
+  try {
+    res.set(NO_CACHE_HEADERS);
+    res.json(listMaintenanceCardFollowUps(req.params.orderId, req.params.cardId, {
+      actorId: requestActorId(req), role: req.user?.role,
+    }));
+  } catch (error) { next(error); }
+});
+
+router.post('/orders/:orderId/cards/:cardId/follow-ups', requireAdminOrOperations, (req, res, next) => {
+  try {
+    res.status(201).json(createMaintenanceCardFollowUp(req.params.orderId, req.params.cardId, req.body,
+      requestActorId(req), { role: req.user?.role }));
+  } catch (error) { next(error); }
+});
+
+router.patch('/orders/:orderId/cards/:cardId/follow-ups/:followUpId', asyncHandler(async (req, res) => {
+  res.json(updateMaintenanceCardFollowUp(req.params.orderId, req.params.cardId, req.params.followUpId,
+    req.body, requestActorId(req), { role: req.user?.role }));
+}));
+
+router.post('/orders/:orderId/cards/:cardId/follow-ups/:followUpId/complete', (req, res, next) => {
+  try {
+    res.json(completeMaintenanceCardFollowUp(req.params.orderId, req.params.cardId, req.params.followUpId,
+      requestActorId(req), { role: req.user?.role }));
+  } catch (error) { next(error); }
+});
+
+router.post('/orders/:orderId/cards/:cardId/follow-ups/:followUpId/reopen', (req, res, next) => {
+  try {
+    res.json(reopenMaintenanceCardFollowUp(req.params.orderId, req.params.cardId, req.params.followUpId,
+      requestActorId(req), { role: req.user?.role }));
+  } catch (error) { next(error); }
+});
+
+router.post('/orders/:orderId/cards/:cardId/follow-ups/:followUpId/cancel', requireAdminOrOperations, (req, res, next) => {
+  try {
+    res.json(cancelMaintenanceCardFollowUp(req.params.orderId, req.params.cardId, req.params.followUpId,
+      requestActorId(req), { role: req.user?.role }));
+  } catch (error) { next(error); }
+});
+
 router.patch('/orders/:id/cards/:cardId', asyncHandler(async (req, res) => {
-  if ((req.body?.reasonId !== undefined || req.body?.reasonIds !== undefined || req.body?.maintenanceLines !== undefined)
+  if ((req.body?.reasonId !== undefined || req.body?.reasonIds !== undefined || req.body?.maintenanceLines !== undefined || req.body?.inspectionItems !== undefined)
     && !['admin', 'operations'].includes(req.user?.role)) {
     throw new HttpError(403, 'Administrator or Operations access is required to edit maintenance reasons.');
   }
@@ -899,12 +1005,26 @@ router.get('/orders/:id', (req, res, next) => {
   try {
     res.set(NO_CACHE_HEADERS);
     const order = getMaintenanceOrder(req.params.id);
+    const actorId = requestActorId(req);
+    const cards = order.cards.map((card) => ({
+      ...card,
+      follow_ups: decorateMaintenanceCardFollowUps(card.follow_ups, {
+        actorId,
+        role: req.user?.role,
+        orderStatus: order.status,
+        cardArchivedAt: card.archived_at,
+      }),
+    }));
     res.json({
       ...order,
+      cards,
       canAssignRepresentatives: req.user?.role === 'admin',
       canPurgeTestMock: req.user?.role === 'admin' && order.order_code.startsWith('MN-TEST-'),
       canDelete: req.user?.role === 'admin' && order.status === 'review',
       canEditReasons: ['admin', 'operations'].includes(req.user?.role)
+        && (order.status !== 'archived' || req.user?.role === 'admin'),
+      canManageMaintenanceCatalog: req.user?.role === 'admin',
+      canManageFollowUps: ['admin', 'operations'].includes(req.user?.role)
         && (order.status !== 'archived' || req.user?.role === 'admin'),
       canRotatePhotos: ['admin', 'operations'].includes(req.user?.role)
         && (order.status !== 'archived' || req.user?.role === 'admin'),

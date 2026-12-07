@@ -24,7 +24,13 @@ function normalizeFilters(filters = {}) {
   const reasonId = filters.reasonId === undefined || filters.reasonId === ''
     ? null
     : positiveId(filters.reasonId, 'reasonId');
-  return { from, to, reasonId, month: archiveMonth(filters.month, { filter: true }) };
+  const categoryGroupId = filters.categoryGroupId === undefined || filters.categoryGroupId === ''
+    ? null : positiveId(filters.categoryGroupId, 'categoryGroupId');
+  const actionTypeId = filters.actionTypeId === undefined || filters.actionTypeId === ''
+    ? null : positiveId(filters.actionTypeId, 'actionTypeId');
+  // Legacy callers may still send this switch. It never exposes card-wide
+  // private notes; reportable inspection-line notes are always included.
+  return { from, to, reasonId, categoryGroupId, actionTypeId, month: archiveMonth(filters.month, { filter: true }) };
 }
 
 function addFilters(conditions, parameters, filters, dateExpression) {
@@ -40,6 +46,14 @@ function addFilters(conditions, parameters, filters, dateExpression) {
   if (filters.reasonId !== null) {
     conditions.push(`(card.reason_id = ? OR EXISTS (SELECT 1 FROM json_each(COALESCE(card.reason_ids_json, '[]')) selected WHERE CAST(selected.value AS INTEGER) = ?) OR EXISTS (SELECT 1 FROM maintenance_card_lines selected_line WHERE selected_line.card_id = card.id AND selected_line.reason_id = ?))`);
     parameters.push(filters.reasonId, filters.reasonId, filters.reasonId);
+  }
+  if (filters.categoryGroupId !== null) {
+    conditions.push('EXISTS (SELECT 1 FROM maintenance_card_inspection_details detail WHERE detail.card_id = card.id AND detail.category_group_id = ?)');
+    parameters.push(filters.categoryGroupId);
+  }
+  if (filters.actionTypeId !== null) {
+    conditions.push('EXISTS (SELECT 1 FROM maintenance_card_inspection_details detail WHERE detail.card_id = card.id AND detail.action_type_id = ?)');
+    parameters.push(filters.actionTypeId);
   }
 }
 
@@ -115,7 +129,6 @@ export function getMaintenanceAnalysisRecords(input = {}, database = defaultDb) 
       card.id AS card_id,
       card.status AS card_status,
       card.reason_ids_json,
-      COALESCE(card.notes, '') AS notes,
       ${SERVICE_DATE} AS service_date,
       COALESCE((
         SELECT group_concat(ordered_technicians.name, '، ')
@@ -131,7 +144,7 @@ export function getMaintenanceAnalysisRecords(input = {}, database = defaultDb) 
     FROM maintenance_cards card
     JOIN maintenance_orders order_record ON order_record.id = card.order_id
     JOIN machines machine ON machine.id = card.machine_id
-    LEFT JOIN maintenance_reasons reason ON reason.id = card.reason_id AND reason.active = 1
+    LEFT JOIN maintenance_reasons reason ON reason.id = card.reason_id
     WHERE ${conditions.join(' AND ')}
     ORDER BY machine.area COLLATE NOCASE, machine.code COLLATE NOCASE,
       ${SERVICE_DATE} DESC, order_record.id DESC, card.id
@@ -140,14 +153,27 @@ export function getMaintenanceAnalysisRecords(input = {}, database = defaultDb) 
   const cardIds = records.map((r) => r.card_id);
   const linesByCard = new Map();
   if (cardIds.length > 0) {
+    const placeholders = cardIds.map(() => '?').join(',');
     const lines = database.prepare(`
-      SELECT card_id, reason_id, reason_label_snapshot, category_snapshot,
-        action_meaning_snapshot, quantity, unit_snapshot, quantity_provenance
-      FROM maintenance_card_lines
-      WHERE card_id IN (${cardIds.map(() => '?').join(',')})
-        AND (reason_id IS NULL OR reason_id IN (SELECT id FROM maintenance_reasons WHERE active = 1))
-      ORDER BY card_id, id
-    `).all(...cardIds);
+      SELECT detail.card_id, detail.reason_id, detail.reason_label_snapshot, detail.category_snapshot,
+        detail.category_group_id, detail.action_type_id, COALESCE(detail.action_snapshot, action.name, 'غير مسجّل') AS action,
+        detail.part_snapshot, detail.note, line.action_meaning_snapshot,
+        line.quantity, line.unit_snapshot, line.quantity_provenance, detail.id AS sort_id
+      FROM maintenance_card_inspection_details detail
+      LEFT JOIN maintenance_action_types action ON action.id = detail.action_type_id
+      LEFT JOIN maintenance_card_lines line ON line.card_id = detail.card_id AND line.reason_id = detail.reason_id
+      WHERE detail.card_id IN (${placeholders})
+      UNION ALL
+      SELECT line.card_id, line.reason_id, line.reason_label_snapshot, line.category_snapshot,
+        NULL AS category_group_id, NULL AS action_type_id, 'غير مسجّل' AS action,
+        NULL AS part_snapshot, NULL AS note, line.action_meaning_snapshot,
+        line.quantity, line.unit_snapshot, line.quantity_provenance, line.id AS sort_id
+      FROM maintenance_card_lines line
+      WHERE line.card_id IN (${placeholders})
+        AND NOT EXISTS (SELECT 1 FROM maintenance_card_inspection_details detail
+          WHERE detail.card_id = line.card_id AND detail.reason_id = line.reason_id)
+      ORDER BY card_id, sort_id
+    `).all(...cardIds, ...cardIds);
     for (const line of lines) {
       const cid = Number(line.card_id);
       if (!linesByCard.has(cid)) linesByCard.set(cid, []);
@@ -155,10 +181,14 @@ export function getMaintenanceAnalysisRecords(input = {}, database = defaultDb) 
         reasonId: Number(line.reason_id),
         label: line.reason_label_snapshot,
         category: line.category_snapshot,
-        actionMeaning: line.action_meaning_snapshot,
-        quantity: Number(line.quantity),
-        unit: line.unit_snapshot,
-        quantityProvenance: line.quantity_provenance,
+        categoryGroupId: line.category_group_id === null ? null : Number(line.category_group_id),
+        actionMeaning: line.action_meaning_snapshot ?? 'observation',
+        action: line.action,
+        part: line.part_snapshot ?? '',
+        note: line.note ?? '',
+        quantity: line.quantity === null ? null : Number(line.quantity),
+        unit: line.unit_snapshot ?? null,
+        quantityProvenance: line.quantity_provenance ?? null,
       });
     }
   }
@@ -167,7 +197,9 @@ export function getMaintenanceAnalysisRecords(input = {}, database = defaultDb) 
     const lines = linesByCard.get(Number(record.card_id)) || [];
     const totalQuantity = lines.reduce((sum, l) => sum + (Number(l.quantity) || 0), 0);
     const itemsSummary = lines
-      .map((l) => `${l.label} (${l.quantity} ${l.unit === 'piece' ? 'قطعة' : l.unit === 'set' ? 'طقم' : (l.unit || '')})`.trim())
+      .map((l) => l.quantity !== null
+        ? `${l.label} (${l.quantity} ${l.unit === 'piece' ? 'قطعة' : l.unit === 'set' ? 'طقم' : (l.unit || '')})`
+        : [l.category, l.label, l.action, l.part].filter(Boolean).join(' · '))
       .join('، ');
     return {
       ...record,
@@ -179,37 +211,37 @@ export function getMaintenanceAnalysisRecords(input = {}, database = defaultDb) 
 }
 
 export function buildMaintenanceAnalysisWorkbook(input = {}, database = defaultDb) {
+  const filters = normalizeFilters(input);
   const records = getMaintenanceAnalysisRecords(input, database)
     .sort((left, right) => compareMaintenanceAreas(left.area, right.area)
       || compareMachineCodes(left.machine_code, right.machine_code));
+  const headers = [
+    'المنطقة / Area', 'كود الماكينة', 'اسم الماكينة', 'رقم أمر الخدمة', 'التصنيف', 'سبب الفحص', 'الإجراء', 'الجزء والكمية',
+    'ملاحظات بنود الفحص', 'تاريخ الخدمة', 'الفنيون المكلفون', 'الحالة', 'شهر الأرشيف',
+  ];
   const rows = records.map((record) => [
     record.area,
     record.machine_code,
     record.machine_name,
     record.order_code,
-    record.reason_name ?? '',
-    record.notes,
+    [...new Set((record.maintenance_lines ?? []).map((line) => line.category).filter(Boolean))].join('، '),
+    [...new Set((record.maintenance_lines ?? []).map((line) => line.label).filter(Boolean))].join('، ') || record.reason_name || '',
+    [...new Set((record.maintenance_lines ?? []).map((line) => line.action).filter(Boolean))].join('، '),
+    (record.maintenance_lines ?? []).map((line) => [line.part, line.quantity === null ? '' : `${line.quantity} ${line.unit ?? ''}`].filter(Boolean).join(' ')).filter(Boolean).join('، '),
+    (record.maintenance_lines ?? []).map((line) => line.note
+      ? `${[line.category, line.label, line.action].filter(Boolean).join(' · ')}: ${line.note}`
+      : '').filter(Boolean).join('\n'),
     record.service_date,
     record.technicians,
     ({ in_progress: 'قيد التنفيذ', review: 'بانتظار المراجعة', archived: 'مؤرشف' })[record.status] ?? record.status,
     record.archive_month ?? 'غير محدد الشهر',
   ]);
-  const headers = [
-    'المنطقة / Area',
-    'كود الماكينة',
-    'اسم الماكينة',
-    'رقم أمر الخدمة',
-    'سبب العطل',
-    'الملاحظات الفنية',
-    'تاريخ الخدمة',
-    'الفنيون المكلفون',
-    'الحالة',
-    'شهر الأرشيف',
-  ];
   const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
   worksheet['!cols'] = [
     { wch: 24 }, { wch: 20 }, { wch: 32 }, { wch: 22 }, { wch: 32 },
-    { wch: 42 }, { wch: 22 }, { wch: 30 }, { wch: 20 }, { wch: 22 },
+    { wch: 42 }, { wch: 22 }, { wch: 30 },
+    { wch: 52 },
+    { wch: 20 }, { wch: 30 }, { wch: 20 }, { wch: 18 },
   ];
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'تحليل الصيانة');

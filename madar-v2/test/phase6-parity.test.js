@@ -636,9 +636,12 @@ test('V2 parity operations cover imports, area maintenance, HR, exports, users, 
   assert.equal(pptx.body.subarray(0, 2).toString(), 'PK');
   const singlePptxEntries = zipEntryNames(pptx.body);
   const latestOrder = await request(`/api/maintenance/orders/${order.body.id}`);
-  const completedCardCount = latestOrder.body.cards.filter((item) => item.status === 'completed').length;
-  assert.equal(singlePptxEntries.filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).length, completedCardCount + 3,
-    'the per-order deck should include a cover, index, mandatory area divider, and one slide per completed card only');
+  const completedCards = latestOrder.body.cards.filter((item) => item.status === 'completed');
+  const completedCardCount = completedCards.length;
+  const inspectionDetailCount = completedCards.filter((item) => item.maintenance_lines?.length).length;
+  assert.equal(singlePptxEntries.filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).length,
+    completedCardCount + inspectionDetailCount + 3,
+    'the per-order deck should include a cover, index, area divider, completed-card slides, and reportable inspection details');
   const coverSlide = (await readZipEntry(pptx.body, 'ppt/slides/slide1.xml')).toString('utf8');
   assert.match(coverSlide, new RegExp(`إجمالي الماكينات المشمولة: ${completedCardCount} ماكينة ATM`));
   assert.doesNotMatch(coverSlide, /PARITY-PENDING|ماكينة معلقة بدون صور/);
@@ -669,6 +672,12 @@ test('V2 parity operations cover imports, area maintenance, HR, exports, users, 
   const pageCounterShape = noReasonMachineSlide.split('<p:sp>').find((shape) => shape.includes('صفحة 4 من'));
   assert.match(pageCounterShape, /sz="1050"/, 'badge page text should use the larger 10.5 pt font');
   assert.match(pageCounterShape, /b="1"/, 'badge page text should be bold');
+  const inspectionSlides = await Promise.all(singlePptxEntries
+    .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
+    .map((name) => readZipEntry(pptx.body, name).then((xml) => xml.toString('utf8'))));
+  const firstInspectionSlide = inspectionSlides.find((slide) => slide.includes('بنود الفحص الفني المسجلة'));
+  assert.ok(firstInspectionSlide, 'reportable inspection details should be included in the per-order deck');
+  assert.doesNotMatch(firstInspectionSlide, /ملاحظة تُحفظ قبل إعادة التحميل/);
   const bulkPptx = await request('/api/maintenance/export/pptx', {
     ...json('POST', {
       orderIds: [order.body.id], reasonId: reasonList.body[0].id, area: 'cairo', groupBy: 'area', showReasonFooter: true,
@@ -682,11 +691,13 @@ test('V2 parity operations cover imports, area maintenance, HR, exports, users, 
   assert.match(bulkPptx.response.headers.get('content-disposition'), /filename\*=UTF-8''Madar_Report_/);
   assert.equal(bulkPptx.body.subarray(0, 2).toString(), 'PK');
   const bulkPptxEntries = zipEntryNames(bulkPptx.body);
-  assert.equal(bulkPptxEntries.filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).length, 4,
-    'a filtered, area-grouped deck should contain its cover, index, one divider, and one matching machine slide');
+  assert.equal(bulkPptxEntries.filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).length, 5,
+    'a filtered, area-grouped deck should include the matching machine slide and its reportable inspection details');
   const machineSlide = (await readZipEntry(bulkPptx.body, 'ppt/slides/slide4.xml')).toString('utf8');
   assert.match(machineSlide, /1\./);
   assert.ok(machineSlide.includes(reasonList.body[0].name), 'the filtered machine slide should show its maintenance reason under the machine name');
+  const bulkInspectionSlide = (await readZipEntry(bulkPptx.body, 'ppt/slides/slide5.xml')).toString('utf8');
+  assert.match(bulkInspectionSlide, /بنود الفحص الفني المسجلة/);
   const coverSlideXml = (await readZipEntry(bulkPptx.body, 'ppt/slides/slide1.xml')).toString('utf8');
   assert.match(coverSlideXml, /hlinkClick/, 'area page number on the cover should be clickable');
   const indexSlideXml = (await readZipEntry(bulkPptx.body, 'ppt/slides/slide3.xml')).toString('utf8');
@@ -988,7 +999,8 @@ test('maintenance reasons support audited soft deactivation and area analysis ex
   const completedCard = order.body.cards.find((card) => card.machine_id === machineOne.body.id);
   const updatedCard = await request(`/api/maintenance/orders/${order.body.id}/cards/${completedCard.id}`, json('PATCH', {
     reasonId,
-    notes: 'ملاحظة فنية للاختبار',
+    notes: 'ملاحظة داخلية لا تظهر في التقرير',
+    inspectionItems: [{ reasonId, part: 'وحدة اختبار', note: 'ملاحظة فنية للاختبار' }],
   }));
   assert.equal(updatedCard.response.status, 200);
   const analysisPhoto = await writePptxPhotoFixture('Maintenance/Export Fixtures/analysis-photo.jpg', '#1f77b4');
@@ -1019,8 +1031,8 @@ test('maintenance reasons support audited soft deactivation and area analysis ex
 
   const queryPptx = await request(`/api/maintenance/export/pptx?orderIds=${order.body.id}&reasonId=${reasonId}&groupBy=reason&showReasonFooter=true`);
   assert.equal(queryPptx.response.status, 200, JSON.stringify(queryPptx.body));
-  assert.equal(zipEntryNames(queryPptx.body).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).length, 5,
-    'GET query parameters should support an explicit order and optional reason filter with mandatory area divider');
+  assert.equal(zipEntryNames(queryPptx.body).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).length, 6,
+    'GET query parameters should support an explicit order and optional reason filter with mandatory area divider and inspection details');
   const coverSlide = (await readZipEntry(queryPptx.body, 'ppt/slides/slide1.xml')).toString('utf8');
   assert.match(coverSlide, /تقرير صيانة الشهر/);
   assert.match(coverSlide, /ماكينات الصراف الآلي \(ATM Maintenance\)/);
@@ -1036,7 +1048,7 @@ test('maintenance reasons support audited soft deactivation and area analysis ex
   assert.doesNotMatch(coverSlide, /MADAR|FIELD MAINTENANCE|رقم الأمر|عدد أوامر الصيانة|عدد الماكينات في التقرير|شهر التقرير/);
   const areaDividerSlide = (await readZipEntry(queryPptx.body, 'ppt/slides/slide2.xml')).toString('utf8');
   assert.match(areaDividerSlide, /مدينة التحليل/);
-  assert.match(areaDividerSlide, /صفحة 2 من 5/);
+  assert.match(areaDividerSlide, /صفحة 2 من 6/);
   const indexSlide = (await readZipEntry(queryPptx.body, 'ppt/slides/slide3.xml')).toString('utf8');
   assert.match(indexSlide, /فهرس الماكينات/);
   assert.match(indexSlide, /ANALYSIS-01/);
@@ -1044,7 +1056,7 @@ test('maintenance reasons support audited soft deactivation and area analysis ex
   assert.doesNotMatch(indexSlide, /سبب الصيانة/);
   const reasonDividerSlide = (await readZipEntry(queryPptx.body, 'ppt/slides/slide4.xml')).toString('utf8');
   assert.match(reasonDividerSlide, /الأسباب/);
-  assert.match(reasonDividerSlide, /صفحة 4 من 5/);
+  assert.match(reasonDividerSlide, /صفحة 4 من 6/);
   const indexedMachineSlide = (await readZipEntry(queryPptx.body, 'ppt/slides/slide5.xml')).toString('utf8');
   assert.ok(indexedMachineSlide.includes('1. سبب تحليل معدّل'));
   assert.match(indexedMachineSlide, /sz="1550"/);
@@ -1057,7 +1069,11 @@ test('maintenance reasons support audited soft deactivation and area analysis ex
   assert.match(indexedMachineSlide, /After/);
   assert.match(indexedMachineSlide, /Before/);
   assert.doesNotMatch(indexedMachineSlide, /MADAR|رقم الأمر|ماكينة التحليل|الفنيون|ملاحظات فنية|ملاحظات الزيارة/);
-  assert.match(indexedMachineSlide, /صفحة 5 من 5/);
+  assert.match(indexedMachineSlide, /صفحة 5 من 6/);
+  const inspectionSlide = (await readZipEntry(queryPptx.body, 'ppt/slides/slide6.xml')).toString('utf8');
+  assert.match(inspectionSlide, /بنود الفحص الفني المسجلة/);
+  assert.match(inspectionSlide, /ملاحظة فنية للاختبار/);
+  assert.doesNotMatch(inspectionSlide, /ملاحظة داخلية لا تظهر في التقرير/);
 
   const filteredAnalysis = await request(`/api/maintenance/analysis/areas?from=2026-02-01&to=2026-02-28&reasonId=${reasonId}`);
   assert.equal(filteredAnalysis.response.status, 200, JSON.stringify(filteredAnalysis.body));
@@ -1078,20 +1094,21 @@ test('maintenance reasons support audited soft deactivation and area analysis ex
   assert.equal(outsideArea.missing_count, 2);
   assert.equal((await request('/api/maintenance/analysis/areas?from=2026-03-01&to=2026-02-01')).response.status, 400);
 
-  const workbookResponse = await request(`/api/maintenance/analysis/export.xlsx?from=2026-02-01&to=2026-02-28&reasonId=${reasonId}`);
+  const workbookResponse = await request(`/api/maintenance/analysis/export.xlsx?from=2026-02-01&to=2026-02-28&reasonId=${reasonId}&includeTechnicalNotes=true`);
   assert.equal(workbookResponse.response.status, 200);
   assert.match(workbookResponse.response.headers.get('content-type'), /spreadsheetml\.sheet/);
   assert.match(workbookResponse.response.headers.get('content-disposition'), /Madar-Maintenance-Analysis\.xlsx/);
   assert.equal(workbookResponse.body.subarray(0, 2).toString(), 'PK');
   const workbook = XLSX.read(workbookResponse.body, { type: 'buffer' });
   const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { header: 1, defval: '' });
-  assert.deepEqual(rows[0], ['المنطقة / Area', 'كود الماكينة', 'اسم الماكينة', 'رقم أمر الخدمة', 'سبب العطل', 'الملاحظات الفنية', 'تاريخ الخدمة', 'الفنيون المكلفون', 'الحالة', 'شهر الأرشيف']);
+  assert.deepEqual(rows[0], ['المنطقة / Area', 'كود الماكينة', 'اسم الماكينة', 'رقم أمر الخدمة', 'التصنيف', 'سبب الفحص', 'الإجراء', 'الجزء والكمية', 'ملاحظات بنود الفحص', 'تاريخ الخدمة', 'الفنيون المكلفون', 'الحالة', 'شهر الأرشيف']);
   assert.equal(rows.length, 2);
   assert.equal(rows[1][0], 'مدينة التحليل');
   assert.equal(rows[1][1], 'ANALYSIS-01');
-  assert.equal(rows[1][4], 'سبب تحليل معدّل');
-  assert.equal(rows[1][5], 'ملاحظة فنية للاختبار');
-  assert.equal(rows[1][8], 'مؤرشف');
+  assert.equal(rows[1][5], 'سبب تحليل معدّل');
+  assert.match(rows[1][8], /ملاحظة فنية للاختبار/);
+  assert.doesNotMatch(rows[1][8], /ملاحظة داخلية لا تظهر في التقرير/);
+  assert.equal(rows[1][11], 'مؤرشف');
 
   const deactivated = await request(`/api/maintenance/reasons/${reasonId}`, { method: 'DELETE' });
   assert.equal(deactivated.response.status, 200);

@@ -11,10 +11,13 @@ import {
   recoverMaintenanceOrderDeletions,
   recoverTestMockPurges,
   recoverUnmatchedMaintenanceFolderDeletions,
+  startMaintenancePhotoDeletionPurgeScheduler,
+  stopMaintenancePhotoDeletionPurgeScheduler,
 } from './modules/maintenance/service.js';
 import { recoverRepVisitUploads } from './modules/rep/service.js';
 import { startOperationsOutboxScheduler, publishOperationsEvent } from './modules/operations-events.js';
 import { startN8nDeliveryScheduler } from './modules/operations/n8n-delivery.js';
+import { startMaintenanceFollowUpReminderScheduler, stopMaintenanceFollowUpReminderScheduler } from './modules/maintenance/follow-ups.js';
 import { startRepSupportAttachmentPurgeScheduler, stopRepSupportAttachmentPurgeScheduler, startBugStorageWatcher, stopBugStorageWatcher } from './modules/rep/support.js';
 
 const initialization = initializeDatabase();
@@ -72,6 +75,8 @@ const server = app.listen(env.port, env.host, () => {
   startN8nDeliveryScheduler();
   startSystemBackupScheduler();
   startDatabaseMaintenanceScheduler();
+  startMaintenancePhotoDeletionPurgeScheduler();
+  startMaintenanceFollowUpReminderScheduler();
   startRepSupportAttachmentPurgeScheduler();
   startBugStorageWatcher({ database: db });
 });
@@ -84,6 +89,8 @@ function shutdown(signal) {
   const attachmentPurge = stopRepSupportAttachmentPurgeScheduler();
   const bugWatcher = stopBugStorageWatcher();
   stopDatabaseMaintenanceScheduler();
+  const photoDeletionPurge = stopMaintenancePhotoDeletionPurgeScheduler();
+  stopMaintenanceFollowUpReminderScheduler();
   console.log(`${signal} received; shutting down MADAR V2.`);
   publishOperationsEvent('system.shutdown');
   server.close((error) => {
@@ -91,7 +98,7 @@ function shutdown(signal) {
       console.error('HTTP server shutdown failed:', error);
       process.exitCode = 1;
     }
-    void Promise.all([scheduledBackup, attachmentPurge, bugWatcher]).finally(() => {
+    void Promise.all([scheduledBackup, attachmentPurge, bugWatcher, photoDeletionPurge]).finally(() => {
       if (db.open) db.close();
     });
   });

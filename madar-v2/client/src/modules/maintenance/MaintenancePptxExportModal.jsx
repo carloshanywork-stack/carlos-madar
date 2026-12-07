@@ -255,6 +255,7 @@ export default function MaintenancePptxExportModal({
             <input type="checkbox" checked={useFixedLogoOnCover} onChange={(event) => setUseFixedLogoOnCover(event.target.checked)} />
             <span><strong>استخدام الشعار الثابت على غلاف التقرير أيضاً</strong><small>يظهر الشعار الثابت على شرائح الماكينات دائماً؛ عند تفعيل هذا الخيار يظهر على الغلاف بدلاً من شعار العميل.</small></span>
           </label>
+          <Alert tone="info">بنود الفحص وإجراءاتها وملاحظاتها تظهر تلقائيًا في التقرير. الملاحظات الداخلية والمتابعات القادمة لا تُصدّر.</Alert>
         </fieldset>
 
         {exporting && <div className="madar-export-progress-card" role="status" aria-live="polite">

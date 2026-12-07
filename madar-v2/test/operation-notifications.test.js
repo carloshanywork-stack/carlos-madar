@@ -32,5 +32,10 @@ test('the catalog covers overtime decisions and attendance cancellation', () => 
     /أُلغي تسجيل حضور/,
   );
   assert.equal(operationNotification({ type: 'unknown.business.event' }), null);
+  const dueFollowUp = operationNotification({
+    id: 8, type: 'maintenance.followup.due', orderId: 42, cardId: 17, followUpId: 23, employeeName: 'سالم',
+  });
+  assert.equal(dueFollowUp.href, '/maintenance/42?card=17&followUp=23');
+  assert.match(dueFollowUp.text, /سالم/);
   assert.equal(operationNotification(null), null);
 });

@@ -15,6 +15,8 @@ import Toast from '../../components/ui/Toast.jsx';
 
 export default function MaintenanceReasonsDirectory() {
   const { data: reasons, loading, error, reload } = useApi('/api/maintenance/reasons?includeInactive=true');
+  const { data: categories, reload: reloadCategories } = useApi('/api/maintenance/reasons/categories?includeInactive=true');
+  const { data: actions, reload: reloadActions } = useApi('/api/maintenance/reasons/actions?includeInactive=true');
   const [activeTab, setActiveTab] = useState('active');
   const [searchQuery, setSearchQuery] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
@@ -52,12 +54,18 @@ export default function MaintenanceReasonsDirectory() {
 
   async function saveReason(event) {
     event.preventDefault();
-    const name = new FormData(event.currentTarget).get('name');
+    const form = new FormData(event.currentTarget);
+    const name = form.get('name');
+    const categoryGroupId = Number(form.get('categoryGroupId')) || null;
+    const countable = form.has('countable');
+    const unit = countable ? String(form.get('unit') || 'piece') : null;
+    const actionMeaning = String(form.get('actionMeaning') || 'observation');
     setSaving(true);
     setFormError('');
     try {
-      if (editing) await api.patch(`/api/maintenance/reasons/${editing.id}`, { name });
-      else await api.post('/api/maintenance/reasons', { name });
+      const payload = { name, categoryGroupId, countable, unit, actionMeaning };
+      if (editing) await api.patch(`/api/maintenance/reasons/${editing.id}`, payload);
+      else await api.post('/api/maintenance/reasons', payload);
       setModalOpen(false);
       setEditing(null);
       await reload();
@@ -69,12 +77,42 @@ export default function MaintenanceReasonsDirectory() {
     }
   }
 
+  async function addCategory() {
+    const name = window.prompt('اسم التصنيف الرئيسي الجديد:');
+    if (!name?.trim()) return;
+    try {
+      await api.post('/api/maintenance/reasons/categories', { name: name.trim() });
+      await reloadCategories();
+      showToast('تمت إضافة التصنيف الرئيسي.');
+    } catch (caught) { showToast(errorMessage(caught), 'error'); }
+  }
+
+  async function addAction() {
+    const name = window.prompt('اسم الإجراء الجديد:');
+    if (!name?.trim()) return;
+    try {
+      await api.post('/api/maintenance/reasons/actions', { name: name.trim() });
+      await reloadActions();
+      showToast('تمت إضافة الإجراء.');
+    } catch (caught) { showToast(errorMessage(caught), 'error'); }
+  }
+
+  async function renameCatalogEntry(endpoint, item, label, reloadCatalog) {
+    const name = window.prompt(`الاسم الجديد لـ «${item.name}»:`, item.name);
+    if (!name?.trim() || name.trim() === item.name) return;
+    try {
+      await api.patch(`${endpoint}/${item.id}`, { name: name.trim() });
+      await reloadCatalog();
+      showToast(`تم تحديث ${label}.`);
+    } catch (caught) { showToast(errorMessage(caught), 'error'); }
+  }
+
   async function deactivate(reason) {
-    if (!window.confirm(`سيتم تعطيل سبب «${reason.name}» وإخفاؤه من القائمة والتقارير. متابعة؟`)) return;
+    if (!window.confirm(`سيتم تعطيل سبب «${reason.name}» ومنع اختياره في الكروت الجديدة. ستظل الكروت والتقارير القديمة محتفظة به. متابعة؟`)) return;
     try {
       await api.delete(`/api/maintenance/reasons/${reason.id}`);
       await reload();
-      showToast('تم تعطيل سبب العطل وإخفاؤه من القائمة والتقارير.');
+      showToast('تم تعطيل السبب من الاختيارات الجديدة، مع الاحتفاظ بسجله التاريخي.');
     } catch (caught) {
       showToast(errorMessage(caught), 'error');
     }
@@ -95,9 +133,31 @@ export default function MaintenanceReasonsDirectory() {
       <div className="madar-list-toolbar madar-section madar-reasons-toolbar">
         <div>
           <strong>قاعدة أسباب الأعطال</strong>
-          <div className="madar-section-note">إدارة أسباب الأعطال المتاحة لبطاقات فحص الصيانة والتقارير. تعطيل السبب يخفيه تلقائياً من القائمة النشطة ومن كافة التقارير.</div>
+          <div className="madar-section-note">إدارة تصنيفات وأسباب وإجراءات الفحص. التعطيل يمنع الاختيار الجديد ويحافظ على الاسم والتفاصيل المسجلة في الكروت والتقارير التاريخية.</div>
         </div>
-        <Button icon="plus" onClick={openCreate}>إضافة سبب عطل جديد</Button>
+        <div className="madar-inline-wrap">
+          <Button variant="secondary" icon="plus" onClick={addCategory}>إضافة تصنيف</Button>
+          <Button variant="secondary" icon="plus" onClick={addAction}>إضافة إجراء</Button>
+          <Button icon="plus" onClick={openCreate}>إضافة سبب فحص</Button>
+        </div>
+      </div>
+
+      <div className="madar-section madar-panel" style={{ display: 'grid', gap: '12px' }}>
+        <strong>التصنيفات والإجراءات المتاحة</strong>
+        <div className="madar-inline-wrap">
+          {(categories ?? []).map((category) => <Badge key={category.id} tone={category.active ? 'info' : 'warning'}>
+            {category.name}{!category.active && ' · معطّل'}
+            <button type="button" aria-label={`تعديل ${category.name}`} onClick={() => void renameCatalogEntry('/api/maintenance/reasons/categories', category, 'التصنيف', reloadCategories)}>✎</button>
+            {category.active ? <button type="button" aria-label={`تعطيل ${category.name}`} onClick={() => void api.patch(`/api/maintenance/reasons/categories/${category.id}`, { active: false }).then(reloadCategories).catch((caught) => showToast(errorMessage(caught), 'error'))}> ×</button>
+              : <button type="button" aria-label={`تفعيل ${category.name}`} onClick={() => void api.patch(`/api/maintenance/reasons/categories/${category.id}`, { active: true }).then(reloadCategories).catch((caught) => showToast(errorMessage(caught), 'error'))}> ↻</button>}
+          </Badge>)}
+          {(actions ?? []).map((action) => <Badge key={action.id} tone={action.active ? 'success' : 'warning'}>
+            {action.name}{!action.active && ' · معطّل'}
+            <button type="button" aria-label={`تعديل ${action.name}`} onClick={() => void renameCatalogEntry('/api/maintenance/reasons/actions', action, 'الإجراء', reloadActions)}>✎</button>
+            {action.active ? <button type="button" aria-label={`تعطيل ${action.name}`} onClick={() => void api.patch(`/api/maintenance/reasons/actions/${action.id}`, { active: false }).then(reloadActions).catch((caught) => showToast(errorMessage(caught), 'error'))}> ×</button>
+              : <button type="button" aria-label={`تفعيل ${action.name}`} onClick={() => void api.patch(`/api/maintenance/reasons/actions/${action.id}`, { active: true }).then(reloadActions).catch((caught) => showToast(errorMessage(caught), 'error'))}> ↻</button>}
+          </Badge>)}
+        </div>
       </div>
 
       <div className="madar-section" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
@@ -129,6 +189,7 @@ export default function MaintenanceReasonsDirectory() {
             <table className="madar-table">
               <thead>
                 <tr>
+                  <th>التصنيف</th>
                   <th>سبب العطل</th>
                   <th>الحالة</th>
                   <th>تاريخ الإضافة</th>
@@ -138,6 +199,7 @@ export default function MaintenanceReasonsDirectory() {
               <tbody>
                 {displayedReasons.map((reason) => (
                   <tr key={reason.id}>
+                    <td>{reason.categoryGroupName || 'ملاحظات عامة'}</td>
                     <td><strong>{reason.name}</strong></td>
                     <td>
                       <Badge tone={reason.active ? 'success' : 'warning'}>
@@ -180,6 +242,26 @@ export default function MaintenanceReasonsDirectory() {
         <form onSubmit={saveReason}>
           <div className="madar-form-stack">
             <Input label="اسم سبب العطل *" name="name" required maxLength={200} defaultValue={editing?.name ?? ''} autoFocus />
+            <Select label="التصنيف الرئيسي *" name="categoryGroupId" required defaultValue={editing?.categoryGroupId ?? (categories ?? []).find((category) => category.active)?.id ?? ''}>
+              <option value="">اختر تصنيفًا...</option>
+              {(categories ?? []).filter((category) => category.active || category.id === editing?.categoryGroupId)
+                .map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+            </Select>
+            <Select label="دلالة السبب" name="actionMeaning" defaultValue={editing?.actionMeaning ?? 'observation'}>
+              <option value="observation">ملاحظة</option>
+              <option value="assessment">فحص وتقييم</option>
+              <option value="required_work">يتطلب تنفيذ عمل</option>
+              <option value="executed_work">عمل تم تنفيذه</option>
+              <option value="blocker">عائق</option>
+            </Select>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input type="checkbox" name="countable" defaultChecked={Boolean(editing?.countable)} />
+              هذا السبب يحتاج كمية
+            </label>
+            <Select label="وحدة الكمية" name="unit" defaultValue={editing?.unit ?? 'piece'}>
+              <option value="piece">قطعة</option>
+              <option value="set">طقم</option>
+            </Select>
             {formError && <Alert tone="error">{formError}</Alert>}
           </div>
           <div className="madar-form-actions">

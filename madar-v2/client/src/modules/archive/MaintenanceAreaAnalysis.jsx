@@ -10,11 +10,13 @@ import LoadingState from '../../components/ui/LoadingState.jsx';
 
 const EMPTY_LIST = [];
 
-function queryString(from, to, reasonId, month) {
+function queryString(from, to, reasonId, categoryGroupId, actionTypeId, month) {
   const query = new URLSearchParams();
   if (from) query.set('from', from);
   if (to) query.set('to', to);
   if (reasonId) query.set('reasonId', reasonId);
+  if (categoryGroupId) query.set('categoryGroupId', categoryGroupId);
+  if (actionTypeId) query.set('actionTypeId', actionTypeId);
   if (month) query.set('month', month);
   return query.toString();
 }
@@ -23,11 +25,15 @@ export default function MaintenanceAreaAnalysis({ month = '' }) {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [reasonId, setReasonId] = useState('');
+  const [categoryGroupId, setCategoryGroupId] = useState('');
+  const [actionTypeId, setActionTypeId] = useState('');
   useEffect(() => { setFrom(''); setTo(''); }, [month]);
-  const search = queryString(month ? '' : from, month ? '' : to, reasonId, month);
+  const search = queryString(month ? '' : from, month ? '' : to, reasonId, categoryGroupId, actionTypeId, month);
   const path = `/api/maintenance/analysis/areas${search ? `?${search}` : ''}`;
   const { data: areas, loading, error } = useApi(path);
   const { data: reasons } = useApi('/api/maintenance/reasons');
+  const { data: categories } = useApi('/api/maintenance/reasons/categories');
+  const { data: actions } = useApi('/api/maintenance/reasons/actions');
   const areaRows = Array.isArray(areas)
     ? areas.filter((area) => area && typeof area === 'object')
     : Array.isArray(areas?.areas) ? areas.areas.filter((area) => area && typeof area === 'object') : EMPTY_LIST;
@@ -42,7 +48,7 @@ export default function MaintenanceAreaAnalysis({ month = '' }) {
   }), { total: 0, completed: 0, missing: 0 }), [areaRows]);
 
   function downloadMaintenanceExcel() {
-    const query = queryString(month ? '' : from, month ? '' : to, reasonId, month);
+    const query = queryString(month ? '' : from, month ? '' : to, reasonId, categoryGroupId, actionTypeId, month);
     window.location.href = `/api/maintenance/analysis/export.xlsx${query ? `?${query}` : ''}`;
   }
 
@@ -56,6 +62,18 @@ export default function MaintenanceAreaAnalysis({ month = '' }) {
         <Button icon="file" variant="secondary" onClick={downloadMaintenanceExcel}>
           تصدير إكسيل تقرير الصيانة والأعطال (Excel)
         </Button>
+      </div>
+
+      <div className="madar-inline-wrap madar-section">
+        <Select label="التصنيف" value={categoryGroupId} onChange={(event) => setCategoryGroupId(event.target.value)}>
+          <option value="">كل التصنيفات</option>
+          {(categories ?? []).map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+        </Select>
+        <Select label="الإجراء" value={actionTypeId} onChange={(event) => setActionTypeId(event.target.value)}>
+          <option value="">كل الإجراءات</option>
+          {(actions ?? []).map((action) => <option key={action.id} value={action.id}>{action.name}</option>)}
+        </Select>
+        <small className="madar-muted" style={{ alignSelf: 'end', padding: '10px 0' }}>ملاحظات بنود الفحص تظهر تلقائيًا في ملف التصدير؛ الملاحظات الداخلية مستبعدة.</small>
       </div>
 
       <div className="madar-analysis-filters">
