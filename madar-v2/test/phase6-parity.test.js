@@ -416,7 +416,8 @@ test('V2 parity operations cover imports, area maintenance, HR, exports, users, 
   assert.ok(multipleReasonsSlide.includes(`1. ${reasonList.body[0].name}`));
   assert.ok(multipleReasonsSlide.includes(`2. ${reasonList.body[1].name}`));
   assert.match(multipleReasonsSlide, /<a:pPr[^>]*rtl="1"/);
-  assert.match(multipleReasonsSlide, /sz="950"/);
+  assert.match(multipleReasonsSlide, /sz="1250"/);
+  assert.doesNotMatch(multipleReasonsSlide, /بنود الفحص الفني|التصنيف:|الإجراء:|الجزء:/);
   const restoreSingleReason = await request(`/api/maintenance/orders/${order.body.id}/cards/${arabicNameCard.id}`, json('PATCH', {
     reasonId: reasonList.body[0].id,
   }));
@@ -674,10 +675,9 @@ test('V2 parity operations cover imports, area maintenance, HR, exports, users, 
   const inspectionSlides = await Promise.all(singlePptxEntries
     .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
     .map((name) => readZipEntry(pptx.body, name).then((xml) => xml.toString('utf8'))));
-  const firstInspectionSlide = inspectionSlides.find((slide) => slide.includes('بنود الفحص الفني'));
-  assert.ok(firstInspectionSlide, 'reportable inspection details should be included on a machine slide');
-  assert.doesNotMatch(inspectionSlides.join('\n'), /بنود الفحص الفني المسجلة/, 'inspection details should not create a standalone slide');
-  assert.doesNotMatch(firstInspectionSlide, /ملاحظة تُحفظ قبل إعادة التحميل/);
+  assert.doesNotMatch(inspectionSlides.join('\n'), /بنود الفحص الفني المسجلة|بنود الفحص الفني|التصنيف:|الإجراء:|الجزء:/,
+    'machine slides should show only maintenance reasons in the header without category/action/part blocks');
+  assert.doesNotMatch(inspectionSlides.join('\n'), /ملاحظة تُحفظ قبل إعادة التحميل/);
   const bulkPptx = await request('/api/maintenance/export/pptx', {
     ...json('POST', {
       orderIds: [order.body.id], reasonId: reasonList.body[0].id, area: 'cairo', groupBy: 'area', showReasonFooter: true,
@@ -695,8 +695,8 @@ test('V2 parity operations cover imports, area maintenance, HR, exports, users, 
     'a filtered, area-grouped deck should include reportable inspection details on the matching machine slide');
   const machineSlide = (await readZipEntry(bulkPptx.body, 'ppt/slides/slide4.xml')).toString('utf8');
   assert.match(machineSlide, /1\./);
-  assert.ok(machineSlide.includes(reasonList.body[0].name), 'the filtered machine slide should show its maintenance reason under the machine name');
-  assert.match(machineSlide, /بنود الفحص الفني/);
+  assert.ok(machineSlide.includes(reasonList.body[0].name), 'the filtered machine slide should show its maintenance reason in the top-center header');
+  assert.doesNotMatch(machineSlide, /بنود الفحص الفني|التصنيف:|الإجراء:|الجزء:/);
   const coverSlideXml = (await readZipEntry(bulkPptx.body, 'ppt/slides/slide1.xml')).toString('utf8');
   assert.match(coverSlideXml, /hlinkClick/, 'area page number on the cover should be clickable');
   const indexSlideXml = (await readZipEntry(bulkPptx.body, 'ppt/slides/slide3.xml')).toString('utf8');
@@ -1066,14 +1066,14 @@ test('maintenance reasons support audited soft deactivation and area analysis ex
   assert.match(reasonDividerSlide, /صفحة 4 من 5/);
   const indexedMachineSlide = (await readZipEntry(queryPptx.body, 'ppt/slides/slide5.xml')).toString('utf8');
   assert.ok(indexedMachineSlide.includes('1. سبب تحليل معدّل'));
-  assert.match(indexedMachineSlide, /sz="1700"/);
+  assert.match(indexedMachineSlide, /sz="1550"/);
   assert.match(indexedMachineSlide, /<a:pPr[^>]*rtl="1"/);
+  assert.match(indexedMachineSlide, /<a:off x="1645920" y="146304"\/><a:ext cx="6035040" cy="777240"\/>/);
+  assert.match(indexedMachineSlide, /<a:off x="6071616" y="1234440"\/><a:ext cx="36576" cy="5166360"\/>/);
   assert.match(indexedMachineSlide, /algn="ctr"/);
   assert.match(indexedMachineSlide, /After/);
   assert.match(indexedMachineSlide, /Before/);
-  assert.doesNotMatch(indexedMachineSlide, /MADAR|رقم الأمر|ماكينة التحليل|الفنيون|ملاحظات الزيارة/);
-  assert.match(indexedMachineSlide, /بنود الفحص الفني/);
-  assert.match(indexedMachineSlide, /ملاحظة فنية للاختبار/);
+  assert.doesNotMatch(indexedMachineSlide, /MADAR|رقم الأمر|ماكينة التحليل|الفنيون|ملاحظات فنية|ملاحظات الزيارة|بنود الفحص الفني|التصنيف:|الإجراء:|الجزء:/);
   assert.doesNotMatch(indexedMachineSlide, /ملاحظة داخلية لا تظهر في التقرير/);
   assert.match(indexedMachineSlide, /صفحة 5 من 5/);
 

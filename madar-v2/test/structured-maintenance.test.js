@@ -179,7 +179,8 @@ test('categorized inspection details preserve snapshots while reports include on
   const annotatedPptx = await exportModule.buildMaintenancePptxExport({ orderIds: [orderId], includeTechnicalNotes: true }, db);
   const pptxTexts = await readAllSlideTexts(annotatedPptx.buffer);
   assert.equal(pptxTexts.some((text) => text.includes('فحص شريط الإضاءة')), true, 'Deactivated catalog entries remain visible in historical exports.');
-  assert.equal(pptxTexts.some((text) => text.includes('ملاحظة بند سرية')), true);
+  assert.equal(pptxTexts.some((text) => text.includes('ملاحظة بند سرية')), false);
+  assert.equal(pptxTexts.some((text) => /التصنيف:|الإجراء:|الجزء:|بنود الفحص الفني/.test(text)), false);
   assert.equal(pptxTexts.some((text) => text.includes('ملاحظة زيارة سرية') || text.includes('ملاحظة بطاقة محدثة')), false);
   assert.equal(pptxTexts.some((text) => text.includes('متابعة داخلية الشهر القادم')), false);
 });
