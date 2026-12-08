@@ -1008,6 +1008,14 @@ test('maintenance reasons support audited soft deactivation and area analysis ex
   db.prepare("UPDATE maintenance_orders SET status = 'archived', archive_month = '2026-02', archived_at = '2026-02-14 12:00:00' WHERE id = ?").run(order.body.id);
   db.prepare("UPDATE maintenance_cards SET status = 'completed' WHERE id = ?").run(completedCard.id);
 
+  const archiveMonthPptx = await request('/api/maintenance/export/pptx', json('POST', {
+    scope: 'archive', archiveMonth: '2026-02', orderIds: [], groupBy: 'area',
+  }));
+  assert.equal(archiveMonthPptx.response.status, 200, JSON.stringify(archiveMonthPptx.body));
+  const archiveMonthCover = (await readZipEntry(archiveMonthPptx.body, 'ppt/slides/slide1.xml')).toString('utf8');
+  assert.match(archiveMonthCover, /فترة التقرير: فبراير 2026/,
+    'archive scope should select every archived order in the chosen month on the server');
+
   const additionalExportOrderIds = [];
   for (let index = 0; index < 4; index += 1) {
     const additionalOrder = await request('/api/maintenance/orders', json('POST', {

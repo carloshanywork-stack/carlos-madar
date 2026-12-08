@@ -26,6 +26,11 @@ function createExportId() {
     ?? `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
 
+function archiveMonthLabel(month) {
+  const date = new Date(`${month}-01T00:00:00.000Z`);
+  return new Intl.DateTimeFormat('ar-EG', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(date);
+}
+
 export default function MaintenancePptxExportModal({
   open,
   onClose,
@@ -35,10 +40,11 @@ export default function MaintenancePptxExportModal({
 }) {
   const { data: inProgressOrders, loading: inProgressLoading } = useApi('/api/maintenance/orders?status=in_progress', { enabled: open });
   const { data: reviewOrders, loading: reviewLoading } = useApi('/api/maintenance/orders?status=review', { enabled: open });
-  const { data: archivedOrders, loading: archivedLoading } = useApi(`/api/maintenance/orders?status=archived${archiveMonthFilter ? `&month=${encodeURIComponent(archiveMonthFilter)}` : ''}`, { enabled: open });
+  const { data: archivedOrders, loading: archivedLoading } = useApi('/api/maintenance/orders?status=archived', { enabled: open });
   const { data: reasons, loading: reasonsLoading, error: reasonsError } = useApi('/api/maintenance/reasons', { enabled: open });
   const [scope, setScope] = useState(defaultScope);
   const [selectedOrderIds, setSelectedOrderIds] = useState([]);
+  const [selectedArchiveMonth, setSelectedArchiveMonth] = useState(archiveMonthFilter);
   const [reasonId, setReasonId] = useState('');
   const [area, setArea] = useState('');
   const [groupBy, setGroupBy] = useState('area');
@@ -58,11 +64,28 @@ export default function MaintenancePptxExportModal({
   }, [archivedOrders, currentOrder, inProgressOrders, reviewOrders]);
   const areas = useMemo(() => [...new Set(allOrders.map((order) => order.area).filter(Boolean))]
     .sort((left, right) => left.localeCompare(right, 'ar')), [allOrders]);
+  const archiveMonthOptions = useMemo(() => {
+    const counts = new Map();
+    for (const order of archivedOrders ?? []) {
+      const month = order.archive_month ?? '';
+      if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) continue;
+      const key = month || 'unassigned';
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .map(([value, count]) => ({ value, count, label: value === 'unassigned' ? 'غير محدد الشهر' : archiveMonthLabel(value) }))
+      .sort((left, right) => left.value === 'unassigned' ? 1 : right.value === 'unassigned' ? -1 : right.value.localeCompare(left.value));
+  }, [archivedOrders]);
+  const selectedArchiveOrderCount = useMemo(() => (archivedOrders ?? []).filter((order) => (
+    !selectedArchiveMonth
+      || (selectedArchiveMonth === 'unassigned' ? !order.archive_month : order.archive_month === selectedArchiveMonth)
+  )).length, [archivedOrders, selectedArchiveMonth]);
 
   useEffect(() => {
     if (!open) return;
     setScope(currentOrder ? defaultScope : 'archive');
     setSelectedOrderIds(currentOrder ? [currentOrder.id] : []);
+    setSelectedArchiveMonth(archiveMonthFilter || '');
     setReasonId('');
     setArea('');
     setGroupBy('area');
@@ -71,7 +94,7 @@ export default function MaintenancePptxExportModal({
     setExporting(false);
     setLiveProgress(null);
     setError('');
-  }, [currentOrder?.id, defaultScope, open]);
+  }, [archiveMonthFilter, currentOrder?.id, defaultScope, open]);
 
   useEffect(() => () => {
     const polling = progressPollingRef.current;
@@ -150,8 +173,8 @@ export default function MaintenancePptxExportModal({
       }
       orderIds = [currentOrder.id];
     } else if (scope === 'archive') {
-      orderIds = (archivedOrders ?? []).map((order) => order.id);
-      if (!orderIds.length) { setError('لا توجد أوامر مؤرشفة ضمن الشهر المحدد للتصدير.'); return; }
+      orderIds = [];
+      if (!selectedArchiveOrderCount) { setError('لا توجد أوامر مؤرشفة ضمن الشهر المحدد للتصدير.'); return; }
     } else {
       orderIds = selectedOrderIds;
       if (!orderIds.length) {
@@ -167,7 +190,7 @@ export default function MaintenancePptxExportModal({
     try {
       const result = await api.post('/api/maintenance/export/pptx', {
         orderIds,
-        ...(scope === 'archive' && archiveMonthFilter ? { archiveMonth: archiveMonthFilter } : {}),
+        ...(scope === 'archive' ? { scope: 'archive', archiveMonth: selectedArchiveMonth || null } : {}),
         reasonId: reasonId ? Number(reasonId) : null,
         area: area || null,
         groupBy,
@@ -212,6 +235,18 @@ export default function MaintenancePptxExportModal({
               <span><strong>تحديد أوامر محددة</strong><small>اختر أكثر من أمر صيانة عند الحاجة</small></span>
             </label>
           </div>
+          {scope === 'archive' && <div className="madar-export-filter-grid">
+            <Select label="فلترة حسب شهر الأرشيف" value={selectedArchiveMonth} disabled={archivedLoading || !archiveMonthOptions.length}
+              onChange={(event) => setSelectedArchiveMonth(event.target.value)}>
+              <option value="">كل الشهور</option>
+              {archiveMonthOptions.map((option) => <option key={option.value} value={option.value}>
+                {option.label} · {option.count.toLocaleString('ar-EG')} أمر
+              </option>)}
+            </Select>
+            <p className="madar-small madar-muted" role="status">
+              {archivedLoading ? 'جارٍ تحميل أشهر الأرشيف…' : `سيشمل التقرير ${selectedArchiveOrderCount.toLocaleString('ar-EG')} أمر مؤرشف.`}
+            </p>
+          </div>}
           {scope === 'selected' && <div className="madar-export-order-picker" aria-label="الأوامر المتاحة للتحديد">
             {ordersLoading ? <LoadingState label="جارٍ تحميل أوامر الصيانة" /> : allOrders.length ? allOrders.map((order) => (
               <label className="madar-export-order-option" key={order.id}>
@@ -282,7 +317,7 @@ export default function MaintenancePptxExportModal({
         </div>}
         <div className="madar-form-actions">
           <Button variant="secondary" disabled={exporting} onClick={close}>إلغاء</Button>
-          <Button type="submit" icon="presentation" disabled={exporting || reasonsLoading || (scope === 'selected' && (ordersLoading || !selectedOrderIds.length))}>
+          <Button type="submit" icon="presentation" disabled={exporting || reasonsLoading || (scope === 'archive' && (archivedLoading || !selectedArchiveOrderCount)) || (scope === 'selected' && (ordersLoading || !selectedOrderIds.length))}>
             {exporting ? 'جارٍ إنشاء العرض…' : 'إنشاء وتنزيل ملف PowerPoint'}
           </Button>
         </div>

@@ -702,12 +702,35 @@ export async function buildMaintenancePptx(orderId, database, { showReasonFooter
 
 export async function buildMaintenancePptxExport(input, database = defaultDatabase) {
   const body = requireObject(input);
-  allowOnlyKeys(body, ['orderIds', 'reasonId', 'area', 'groupBy', 'showReasonFooter', 'exportId', 'useFixedLogoOnCover', 'archiveMonth', 'includeTechnicalNotes']);
+  allowOnlyKeys(body, ['orderIds', 'scope', 'reasonId', 'area', 'groupBy', 'showReasonFooter', 'exportId', 'useFixedLogoOnCover', 'archiveMonth', 'includeTechnicalNotes']);
+  const scope = body.scope ?? 'orders';
+  if (!['orders', 'archive'].includes(scope)) throw new HttpError(400, 'scope must be orders or archive.');
   const selectedMonth = archiveMonth(body.archiveMonth, { filter: true });
-  if (!Array.isArray(body.orderIds)) throw new HttpError(400, 'orderIds must be an array of maintenance order IDs.');
-  if (body.orderIds.length > MAX_PPTX_EXPORT_ORDERS) throw new HttpError(400, TOO_MANY_PPTX_ORDERS_MESSAGE);
-  const requestedOrderIds = integerIdArray(body.orderIds, 'orderIds');
-  if (!requestedOrderIds.length) throw new HttpError(400, 'يرجى تحديد أمر صيانة واحد على الأقل للتصدير.');
+  let requestedOrderIds;
+  if (scope === 'archive') {
+    if (body.orderIds !== undefined && (!Array.isArray(body.orderIds) || body.orderIds.length)) {
+      throw new HttpError(400, 'Archive exports select orders by archive month, not by explicit orderIds.');
+    }
+    const conditions = ["status = 'archived'", 'deleted_at IS NULL'];
+    const parameters = [];
+    if (selectedMonth === 'unassigned') conditions.push('archive_month IS NULL');
+    else if (selectedMonth) {
+      conditions.push('archive_month = ?');
+      parameters.push(selectedMonth);
+    }
+    requestedOrderIds = database.prepare(`
+      SELECT id FROM maintenance_orders
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY archive_month, created_at, id
+    `).all(...parameters).map(({ id }) => Number(id));
+    if (!requestedOrderIds.length) throw new HttpError(404, 'لا توجد أوامر مؤرشفة في الشهر المحدد.');
+  } else {
+    if (selectedMonth) throw new HttpError(400, 'archiveMonth is only valid for archive scope.');
+    if (!Array.isArray(body.orderIds)) throw new HttpError(400, 'orderIds must be an array of maintenance order IDs.');
+    if (body.orderIds.length > MAX_PPTX_EXPORT_ORDERS) throw new HttpError(400, TOO_MANY_PPTX_ORDERS_MESSAGE);
+    requestedOrderIds = integerIdArray(body.orderIds, 'orderIds');
+    if (!requestedOrderIds.length) throw new HttpError(400, 'يرجى تحديد أمر صيانة واحد على الأقل للتصدير.');
+  }
   const exportId = optionalText(body.exportId, 'exportId', { maxLength: 128 }) || null;
   const reasonId = body.reasonId === undefined || body.reasonId === null || body.reasonId === ''
     ? null
@@ -721,9 +744,7 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
   // visit/card notes in a maintenance report.
   optionalBoolean(body.includeTechnicalNotes, 'includeTechnicalNotes');
 
-  const orders = requestedOrderIds.map((orderId) => getMaintenanceOrder(orderId, database))
-    .filter((order) => !selectedMonth || (order.status === 'archived'
-      && (selectedMonth === 'unassigned' ? !order.archive_month : order.archive_month === selectedMonth)));
+  const orders = requestedOrderIds.map((orderId) => getMaintenanceOrder(orderId, database));
   if (!orders.length) throw new HttpError(400, 'لا توجد أوامر صيانة مؤرشفة ضمن الشهر المحدد.');
   let reasonName = null;
   if (reasonId !== null) {
@@ -1153,13 +1174,17 @@ export async function exportMaintenancePptx(req, res, database = defaultDatabase
       return cleaned ? cleaned.split(',').map((id) => id.trim()) : [];
     });
   }
-  for (const key of ['reasonId', 'area', 'groupBy', 'showReasonFooter', 'exportId', 'useFixedLogoOnCover', 'mode', 'archiveMonth', 'includeTechnicalNotes']) {
+  for (const key of ['scope', 'reasonId', 'area', 'groupBy', 'showReasonFooter', 'exportId', 'useFixedLogoOnCover', 'mode', 'archiveMonth', 'includeTechnicalNotes']) {
     if (query[key] !== undefined) input[key] = query[key];
   }
   if (input.orderIds === undefined) input.orderIds = [];
   if (!Array.isArray(input.orderIds)) throw new HttpError(400, 'orderIds must be an array of maintenance order IDs.');
-  if (input.orderIds.length > MAX_PPTX_EXPORT_ORDERS) throw new HttpError(400, TOO_MANY_PPTX_ORDERS_MESSAGE);
-  if (!input.orderIds.length) throw new HttpError(400, 'يرجى تحديد أمر صيانة واحد على الأقل للتصدير.');
+  if (input.scope === 'archive') {
+    if (input.orderIds.length) throw new HttpError(400, 'Archive exports select orders by archive month, not by explicit orderIds.');
+  } else {
+    if (input.orderIds.length > MAX_PPTX_EXPORT_ORDERS) throw new HttpError(400, TOO_MANY_PPTX_ORDERS_MESSAGE);
+    if (!input.orderIds.length) throw new HttpError(400, 'يرجى تحديد أمر صيانة واحد على الأقل للتصدير.');
+  }
   const mode = optionalText(input.mode, 'mode', { maxLength: 16 }) ?? 'sync';
   delete input.mode;
   if (!['sync', 'async'].includes(mode)) throw new HttpError(400, 'mode must be sync or async.');
