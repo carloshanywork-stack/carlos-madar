@@ -1217,7 +1217,7 @@ test('area maintenance notes show the latest eligible note, export styled area g
   const eastSheetIndex = allWorkbook.SheetNames.indexOf('Area Notes East') + 1;
   assert.ok(eastSheetIndex > 0);
   const sheetXml = (await readZipEntry(allExport.body, `xl/worksheets/sheet${eastSheetIndex}.xml`)).toString('utf8');
-  assert.match(styleXml, /174F63/, 'area banner fill color should be written into the workbook styles');
+  assert.match(styleXml, /38765D/, 'Area Notes East should use its deterministic area banner color');
   assert.match(styleXml, /DCEBF0/, 'table header fill color should be written into the workbook styles');
   assert.match(styleXml, /<sz val="15"\s*\/>/, 'area banner font should be enlarged');
   assert.match(styleXml, /<sz val="12"\s*\/>/, 'column header font should be readable');
