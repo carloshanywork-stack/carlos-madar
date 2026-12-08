@@ -741,6 +741,13 @@ body.madar-document { min-width: 320px; min-height: 100vh; margin: 0; background
 #madar-app .madar-report-photo-columns h4 { margin: 0 0 7px; font-size: var(--madar-text-xs); }
 #madar-app .madar-report-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 6px; }
 #madar-app .madar-report-photos img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 7px; }
+#madar-app .madar-archive-print-order-heading { margin: 14px 0 0; padding: 10px 15px; border-bottom: 1px solid var(--madar-border); }
+#madar-app .madar-archive-print-order-heading h3 { margin: 0; font-size: 13px; }
+#madar-app .madar-archive-print-order-heading p { margin: 4px 0 0; color: var(--madar-muted); font-size: var(--madar-text-xs); }
+#madar-app .madar-archive-print-month-title { margin: 16px 0 8px; padding: 12px 15px; border-radius: 9px; color: var(--madar-accent); background: var(--madar-surface-alt); }
+#madar-app .madar-archive-print-inspection { margin-top: 12px; padding: 10px; border: 1px solid var(--madar-border); border-radius: 8px; }
+#madar-app .madar-archive-print-inspection h4 { margin: 0 0 7px; font-size: var(--madar-text-xs); }
+#madar-app .madar-archive-print-inspection ul { margin: 0; padding-inline-start: 20px; font-size: var(--madar-text-xs); line-height: 1.7; }
 
 @media (max-width: 760px) {
   #madar-app .madar-toolbar, #madar-app .madar-list-toolbar, #madar-app .madar-warehouse-toolbar, #madar-app .madar-finance-switch { align-items: stretch; }
@@ -765,8 +772,12 @@ body.madar-document { min-width: 320px; min-height: 100vh; margin: 0; background
   #madar-app .madar-modal { width: 100%; max-height: none; overflow: visible; border: 0; box-shadow: none; }
   #madar-app .madar-modal-body { padding: 0; }
   #madar-app .madar-print-report { color: #111; }
-  #madar-app .madar-report-machine { break-inside: avoid; }
+  #madar-app .madar-archive-print-month + .madar-archive-print-month { break-before: page; }
+  #madar-app .madar-archive-print-month-title,
+  #madar-app .madar-archive-print-order-heading { break-after: avoid; }
+  #madar-app .madar-report-machine { break-inside: avoid; page-break-inside: avoid; }
   #madar-app .madar-report-photos img { break-inside: avoid; }
+  #madar-app .madar-archive-print-report .madar-report-photos img { max-height: 170px; object-fit: contain; }
 }
 #madar-app .madar-storage-explorer { display: grid; gap: 13px; }
 #madar-app .madar-storage-breadcrumbs { display: flex; min-height: 43px; flex-wrap: wrap; align-items: center; gap: 7px; padding: 8px 12px; border: 1px solid var(--madar-border); border-radius: 11px; background: var(--madar-text); }
@@ -843,7 +854,12 @@ body.madar-document { min-width: 320px; min-height: 100vh; margin: 0; background
 #madar-app .madar-export-fieldset { min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--madar-border); border-radius: 12px; background: var(--madar-surface); }
 #madar-app .madar-export-fieldset legend { padding: 0 7px; color: var(--madar-text); font-size: var(--madar-text-xs); font-weight: 850; }
 #madar-app .madar-export-scope-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
-#madar-app .madar-export-group-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+#madar-app .madar-export-group-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+#madar-app .madar-export-month-picker { display: grid; gap: 10px; margin-top: 12px; }
+#madar-app .madar-export-month-options { display: grid; max-height: 230px; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 7px; overflow: auto; padding: 2px; }
+#madar-app .madar-export-month-option { align-items: center; justify-content: space-between; }
+#madar-app .madar-export-month-option > span { flex: 1; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+#madar-app .madar-export-month-option small { white-space: nowrap; }
 #madar-app .madar-export-radio-option { display: flex; min-width: 0; align-items: flex-start; gap: 9px; padding: 10px; border: 1px solid var(--madar-border); border-radius: 10px; color: var(--madar-text); background: var(--madar-surface-alt); cursor: pointer; }
 #madar-app .madar-export-radio-option input { width: 16px; height: 16px; flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--madar-accent); }
 #madar-app .madar-export-radio-option > span { display: grid; gap: 3px; }

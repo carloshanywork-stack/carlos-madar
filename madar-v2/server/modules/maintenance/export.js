@@ -347,19 +347,16 @@ function addClientLogo(slide, pptx, logo, client, x, y, width, height) {
   else slide.addText(initials(client?.name), { x, y: y + height / 2 - 0.18, w: width, h: 0.36, fontFace: 'Arial', fontSize: 19, bold: true, color: '07509B', align: 'center', valign: 'mid' });
 }
 
-function maintenanceReportPeriod(entries) {
-  const months = [...new Set(entries
-    .map(({ order }) => order.archive_month || 'unassigned')
-    .filter(Boolean))].sort();
-  if (!months.length) return null;
+function maintenanceArchiveMonthLabel(month) {
+  if (!month || month === 'unassigned') return 'غير محدد الشهر';
+  const date = new Date(`${month}-01T00:00:00.000Z`);
+  const label = new Intl.DateTimeFormat('ar-EG', { month: 'long', timeZone: 'UTC' }).format(date);
+  return `${label} ${month.slice(0, 4)}`;
+}
 
-  const formatMonth = (month) => {
-    if (month === 'unassigned') return 'غير محدد الشهر';
-    const date = new Date(`${month}-01T00:00:00.000Z`);
-    const label = new Intl.DateTimeFormat('ar-EG', { month: 'long', timeZone: 'UTC' }).format(date);
-    return `${label} ${month.slice(0, 4)}`;
-  };
-  return months.map(formatMonth).join(' – ');
+function maintenanceReportPeriod(entries) {
+  const months = [...new Set(entries.map(({ order }) => order.archive_month || 'unassigned'))].sort();
+  return months.length ? months.map(maintenanceArchiveMonthLabel).join(' – ') : null;
 }
 
 function addMaintenanceCoverSlide(pptx, client, logo, primary, secondary, areaIndex, totalMachines, reportPeriod, pageCount) {
@@ -530,43 +527,48 @@ function addReasonDividerSlide(pptx, groupName, entries, pageNumber, pageCount, 
   return slide;
 }
 
+function addArchiveMonthDividerSlide(pptx, month, entries, pageNumber, pageCount, primary, secondary) {
+  const slide = pptx.addSlide();
+  slide.background = { color: 'F3F7FB' };
+  slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 13.333, h: 0.92, line: { color: primary }, fill: { color: primary } });
+  slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0.92, w: 13.333, h: 0.06, line: { color: secondary }, fill: { color: secondary } });
+  slide.addText('أرشيف الصيانة · الفترة المحددة', {
+    x: 1.1, y: 1.72, w: 11.13, h: 0.3, fontFace: 'Arial', fontSize: 13, bold: true,
+    color: '64748B', align: 'center', rtlMode: true,
+  });
+  slide.addText(maintenanceArchiveMonthLabel(month), {
+    x: 1.0, y: 2.24, w: 11.33, h: 0.75, fontFace: 'Arial', fontSize: 30, bold: true,
+    color: primary, align: 'center', valign: 'mid', fit: 'shrink', rtlMode: true,
+  });
+  const orders = new Set(entries.map(({ order }) => order.id));
+  slide.addShape(pptx.ShapeType.roundRect, {
+    x: 4.2, y: 3.45, w: 4.93, h: 0.72, rectRadius: 0.12,
+    line: { color: primary }, fill: { color: primary },
+  });
+  slide.addText(`${orders.size} أمر صيانة · ${entries.length} ماكينة`, {
+    x: 4.35, y: 3.64, w: 4.63, h: 0.3, fontFace: 'Arial', fontSize: 16, bold: true,
+    color: 'FFFFFF', align: 'center', valign: 'mid', rtlMode: true,
+  });
+  slide.addText(`العميل: ${[...new Set(entries.map(({ order }) => order.client?.name).filter(Boolean))].join('، ') || '—'}`, {
+    x: 1.1, y: 4.75, w: 11.13, h: 0.38, fontFace: 'Arial', fontSize: 13,
+    color: '475569', align: 'center', fit: 'shrink', rtlMode: true,
+  });
+  slide.addShape(pptx.ShapeType.line, { x: 4.25, y: 5.55, w: 4.83, h: 0, line: { color: secondary, width: 1.5, transparency: 14 } });
+  addSlideFooter(slide, pageNumber, pageCount, primary, secondary);
+  return slide;
+}
+
 function maintenanceInspectionEntries(card) {
   return (card.maintenance_lines ?? []).map((line) => {
-    const label = [line.category, line.label].filter(Boolean).join(' · ') || 'بند فحص';
+    const label = String(line.category ?? '').trim() || 'بند فحص';
     const details = [
+      maintenanceLineText(line.label, line),
       line.action ? `الإجراء: ${line.action}` : 'الإجراء: غير مسجّل',
       line.part ? `الجزء: ${line.part}` : '',
-      line.quantity === null || line.quantity === undefined ? '' : `الكمية: ${line.quantity} ${line.unit ?? ''}`.trim(),
       String(line.note ?? '').trim() ? `ملاحظة البند: ${String(line.note).trim()}` : '',
     ].filter(Boolean);
     return { label, note: details.join(' · ') };
   });
-}
-
-function addTechnicalNotesSlide(pptx, order, card, notes, pageNumber, pageCount, primary, secondary) {
-  const slide = pptx.addSlide();
-  slide.background = { color: 'F7F9FC' };
-  slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 13.333, h: 0.92, line: { color: primary }, fill: { color: primary } });
-  slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0.92, w: 13.333, h: 0.05, line: { color: secondary }, fill: { color: secondary } });
-  slide.addText('بنود الفحص الفني المسجلة', {
-    x: 0.7, y: 0.2, w: 8.1, h: 0.42, fontFace: 'Arial', fontSize: 20, bold: true,
-    color: 'FFFFFF', align: 'right', rtlMode: true,
-  });
-  slide.addText(`${card.machine_name_ar || card.machine_code} · ${card.machine_code} · ${order.order_code}`, {
-    x: 0.8, y: 1.22, w: 11.75, h: 0.42, fontFace: 'Arial', fontSize: 15, bold: true,
-    color: primary, align: 'right', fit: 'shrink', rtlMode: true,
-  });
-  const content = notes.map(({ label, note }) => `${label}: ${note}`).join('\n\n');
-  slide.addShape(pptx.ShapeType.roundRect, {
-    x: 0.8, y: 1.85, w: 11.75, h: 4.8, rectRadius: 0.08,
-    line: { color: 'D8E1EB' }, fill: { color: 'FFFFFF' },
-  });
-  slide.addText(content, {
-    x: 1.05, y: 2.08, w: 11.25, h: 4.35, fontFace: 'Arial', fontSize: 13,
-    color: '1F2937', align: 'right', valign: 'top', fit: 'shrink', breakLine: false,
-    margin: 0.08, paraSpaceAfterPt: 8, rtlMode: true,
-  });
-  addSlideFooter(slide, pageNumber, pageCount, primary, secondary);
 }
 
 async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo, primary, secondary, pageNumber, pageCount) {
@@ -595,48 +597,33 @@ async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo,
       ? card.reason_names.map((name, index) => ({ id: Array.isArray(card.reason_ids) ? Number(card.reason_ids[index]) : null, name: String(name ?? '').trim() }))
       : (card.reason_name ? card.reason_name.split(/ • |، /).map((name) => ({ id: null, name: String(name ?? '').trim() })) : []));
   const reasons = reasonEntries.filter((entry) => entry.name && entry.name !== 'غير محدد');
-  const linesByReasonId = new Map(
-    (card.maintenance_lines ?? []).map((line) => [Number(line.reasonId), line])
-  );
-  const linesByLabel = new Map(
-    (card.maintenance_lines ?? []).map((line) => [String(line.label).trim(), line])
-  );
-  if (reasons.length) {
-    const fontSize = reasons.length === 1 ? 15.5 : (reasons.length === 2 ? 12.5 : 11);
-    const reasonRuns = reasons.map((entry, index) => {
-      const reasonText = entry.name;
-      const line = (entry.id !== null && linesByReasonId.get(entry.id))
-        || linesByLabel.get(reasonText);
-      const formattedText = maintenanceLineText(line?.label || reasonText, line);
-      return {
-        text: `${index + 1}. ${formattedText}`,
-        options: {
-          rtlMode: true,
-          fontSize,
-          bold: true,
-          color: primary,
-          lang: 'ar-EG',
-          breakLine: index < reasons.length - 1,
-        },
-      };
-    });
-    slide.addText(reasonRuns, {
-      x: 1.8,
-      y: 0.16,
-      w: 6.6,
-      h: 0.85,
-      fontFace: 'Arial',
-      align: 'center',
-      valign: 'mid',
-      fit: 'shrink',
-      rtlMode: true,
-    });
+  const inspectionLines = card.maintenance_lines ?? [];
+  const unusedInspectionLines = new Set(inspectionLines);
+  const reportEntries = reasons.map((reason, index) => {
+    const line = inspectionLines.find((candidate) => Number(candidate.reasonId) === reason.id)
+      ?? inspectionLines.find((candidate) => String(candidate.label ?? '').trim() === reason.name);
+    if (line) unusedInspectionLines.delete(line);
+    const inspection = line ? maintenanceInspectionEntries({ maintenance_lines: [line] })[0] : null;
+    return {
+      label: `${index + 1}. ${inspection?.label || reason.name}`,
+      note: inspection?.note || '',
+    };
+  });
+  for (const line of unusedInspectionLines) {
+    const inspection = maintenanceInspectionEntries({ maintenance_lines: [line] })[0];
+    reportEntries.push({ ...inspection, label: `${reportEntries.length + 1}. ${inspection.label}` });
+  }
+  if (!reportEntries.length) {
+    reportEntries.push(...maintenanceInspectionEntries(card).map((entry, index) => ({
+      ...entry,
+      label: `${index + 1}. ${entry.label}`,
+    })));
   }
   const [before, after] = await Promise.all([
     loadCardImages(card.before_photos, card.before_photo_rotations),
     loadCardImages(card.after_photos, card.after_photo_rotations),
   ]);
-  const photoGridHeight = 5.1;
+  const photoGridHeight = reportEntries.length ? 3.55 : 5.1;
   slide.addShape(pptx.ShapeType.roundRect, { x: 0.48, y: 1.35, w: 6.05, h: 0.43, rectRadius: 0.1, line: { color: 'DDE6EF' }, fill: { color: 'EAF4F4' } });
   slide.addText('After', { x: 0.6, y: 1.45, w: 5.8, h: 0.2, fontFace: 'Arial', fontSize: 13, bold: true, color: primary, align: 'center' });
   slide.addShape(pptx.ShapeType.roundRect, { x: 6.8, y: 1.35, w: 6.05, h: 0.43, rectRadius: 0.1, line: { color: 'DDE6EF' }, fill: { color: 'EEF3FA' } });
@@ -647,10 +634,38 @@ async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo,
     x: 6.64,
     y: 1.35,
     w: 0.04,
-    h: 5.65,
+    h: photoGridHeight + 0.55,
     line: { color: secondary },
     fill: { color: secondary },
   });
+  if (reportEntries.length) {
+    const fullInspectionText = reportEntries
+      .map(({ label, note }) => `${label}${note ? ` · ${note}` : ''}`)
+      .join('\n');
+    const visibleTextLimit = 480;
+    const visibleInspectionText = Array.from(fullInspectionText).slice(0, visibleTextLimit).join('');
+    const hasOverflow = Array.from(fullInspectionText).length > visibleTextLimit;
+    const displayedText = hasOverflow
+      ? `${visibleInspectionText.trimEnd()}…\nتنبيه: التفاصيل الكاملة في ملاحظات هذه الشريحة.`
+      : fullInspectionText;
+    const sectionTop = 5.62;
+    slide.addShape(pptx.ShapeType.roundRect, {
+      x: 0.48, y: sectionTop, w: 12.37, h: 1.22, rectRadius: 0.08,
+      line: { color: 'D4DEE8', width: 0.8 }, fill: { color: 'F7F9FC' },
+    });
+    slide.addText('بنود الفحص الفني', {
+      x: 0.72, y: sectionTop + 0.1, w: 11.88, h: 0.22,
+      fontFace: 'Arial', fontSize: 12, bold: true, color: primary, align: 'right', rtlMode: true,
+    });
+    slide.addText(displayedText, {
+      x: 0.72, y: sectionTop + 0.37, w: 11.88, h: 0.73,
+      fontFace: 'Arial', fontSize: 9.5, color: '263B50', align: 'right', valign: 'top',
+      fit: 'shrink', breakLine: false, margin: 0.02, rtlMode: true,
+    });
+    if (hasOverflow) {
+      slide.addNotes(`بنود الفحص الفني كاملة للماكينة ${card.machine_code}\n${fullInspectionText}`);
+    }
+  }
   if (pageNumber && pageCount) addSlideFooter(slide, pageNumber, pageCount, primary, secondary);
 }
 
@@ -696,34 +711,58 @@ function extendPptxExportSocketTimeout(req, res) {
   res.once('close', restoreTimeout);
 }
 
-export async function buildMaintenancePptx(orderId, database, { showReasonFooter = false, useFixedLogoOnCover = false } = {}) {
-  const order = getMaintenanceOrder(positiveId(orderId, 'orderId'), database);
-  const report = await buildMaintenancePptxExport({
-    orderIds: [order.id],
-    showReasonFooter,
-    useFixedLogoOnCover,
-    groupBy: 'area',
-  }, database);
-  return { ...report, filename: safeReportName(order, 'pptx') };
+function normalizeArchiveMonthSelection(value) {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new HttpError(400, 'يرجى اختيار شهر أرشيف واحد على الأقل.');
+  }
+  if (value.length > 120) throw new HttpError(400, 'لا يمكن اختيار أكثر من 120 شهرًا للتصدير الواحد.');
+  if (value.some((month) => typeof month !== 'string' || !month.trim())) {
+    throw new HttpError(400, 'كل شهر أرشيف يجب أن يكون بصيغة YYYY-MM.');
+  }
+  const months = [...new Set(value.map((month) => archiveMonth(month)))];
+  return months;
 }
 
-export async function buildMaintenancePptxExport(input, database = defaultDatabase) {
+function resolveMaintenanceReportSelection(input, database) {
   const body = requireObject(input);
-  allowOnlyKeys(body, ['orderIds', 'reasonId', 'area', 'groupBy', 'showReasonFooter', 'exportId', 'useFixedLogoOnCover', 'archiveMonth', 'includeTechnicalNotes']);
+  allowOnlyKeys(body, [
+    'orderIds', 'scope', 'archiveMonths', 'reasonId', 'area', 'groupBy', 'showReasonFooter',
+    'exportId', 'useFixedLogoOnCover', 'archiveMonth', 'includeTechnicalNotes',
+  ]);
+  const scope = body.scope ?? 'orders';
+  if (!['orders', 'archive'].includes(scope)) throw new HttpError(400, 'scope must be orders or archive.');
+
   const selectedMonth = archiveMonth(body.archiveMonth, { filter: true });
-  if (!Array.isArray(body.orderIds)) throw new HttpError(400, 'orderIds must be an array of maintenance order IDs.');
-  if (body.orderIds.length > MAX_PPTX_EXPORT_ORDERS) throw new HttpError(400, TOO_MANY_PPTX_ORDERS_MESSAGE);
-  const requestedOrderIds = integerIdArray(body.orderIds, 'orderIds');
-  if (!requestedOrderIds.length) throw new HttpError(400, 'يرجى تحديد أمر صيانة واحد على الأقل للتصدير.');
+  let requestedOrderIds;
+  if (scope === 'archive') {
+    if (selectedMonth) throw new HttpError(400, 'Use archiveMonths when exporting the archive.');
+    const months = normalizeArchiveMonthSelection(body.archiveMonths);
+    const placeholders = months.map(() => '?').join(',');
+    requestedOrderIds = database.prepare(`
+      SELECT id FROM maintenance_orders
+      WHERE status = 'archived' AND deleted_at IS NULL AND archive_month IN (${placeholders})
+      ORDER BY archive_month, created_at, id
+    `).all(...months).map(({ id }) => Number(id));
+    if (!requestedOrderIds.length) throw new HttpError(404, 'لا توجد أوامر مؤرشفة في الأشهر المحددة.');
+  } else {
+    if (body.archiveMonths !== undefined) throw new HttpError(400, 'archiveMonths is only valid for archive scope.');
+    if (!Array.isArray(body.orderIds)) throw new HttpError(400, 'orderIds must be an array of maintenance order IDs.');
+    if (body.orderIds.length > MAX_PPTX_EXPORT_ORDERS) throw new HttpError(400, TOO_MANY_PPTX_ORDERS_MESSAGE);
+    requestedOrderIds = integerIdArray(body.orderIds, 'orderIds');
+    if (!requestedOrderIds.length) throw new HttpError(400, 'يرجى تحديد أمر صيانة واحد على الأقل للتصدير.');
+  }
+
   const exportId = optionalText(body.exportId, 'exportId', { maxLength: 128 }) || null;
   const reasonId = body.reasonId === undefined || body.reasonId === null || body.reasonId === ''
     ? null
     : positiveId(body.reasonId, 'reasonId');
   const area = optionalText(body.area, 'area', { maxLength: 160 });
   const groupBy = body.groupBy ?? 'area';
-  if (!['reason', 'area', 'none'].includes(groupBy)) throw new HttpError(400, 'groupBy must be reason, area, or none.');
-  optionalBoolean(body.showReasonFooter, 'showReasonFooter');
-  const useFixedLogoOnCover = optionalBoolean(body.useFixedLogoOnCover, 'useFixedLogoOnCover');
+  if (!['reason', 'area', 'month', 'none'].includes(groupBy)) {
+    throw new HttpError(400, 'groupBy must be reason, area, month, or none.');
+  }
+  const showReasonFooter = optionalBoolean(body.showReasonFooter, 'showReasonFooter') ?? false;
+  const useFixedLogoOnCover = optionalBoolean(body.useFixedLogoOnCover, 'useFixedLogoOnCover') ?? false;
   // Accept the retired switch for older clients, but never include private
   // visit/card notes in a maintenance report.
   optionalBoolean(body.includeTechnicalNotes, 'includeTechnicalNotes');
@@ -763,13 +802,54 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
       latestCardByMachine.set(machineKey, candidate);
     }
   }
-  const cards = [...latestCardByMachine.values()].map(({ entry }) => entry).filter(({ order, card }) => (
+  const selectedCards = scope === 'archive'
+    ? cardCandidates
+    : [...latestCardByMachine.values()].map(({ entry }) => entry);
+  const cards = selectedCards.filter(({ order, card }) => (
     card.status !== 'excluded'
     && (card.before_photos?.length > 0 || card.after_photos?.length > 0)
     && (reasonId === null || card.reason_id === reasonId || (Array.isArray(card.reason_ids) && card.reason_ids.includes(reasonId)))
     && (normalizedArea === null || String(card.machine_area || order.area || '').trim().toLocaleLowerCase('ar-EG') === normalizedArea)
   ));
   if (!cards.length) throw new HttpError(404, 'لا توجد بطاقات صيانة تحتوي على صور للأوامر والفلاتر المحددة.');
+  return { scope, exportId, reasonId, reasonName, area, groupBy, showReasonFooter, useFixedLogoOnCover, orders, cards };
+}
+
+export function buildMaintenanceArchivePrintData(input, database = defaultDatabase) {
+  const selection = resolveMaintenanceReportSelection(input, database);
+  return {
+    title: 'تقرير أرشيف الصيانة',
+    scope: selection.scope,
+    groupBy: selection.groupBy,
+    reportPeriod: maintenanceReportPeriod(selection.cards),
+    entries: selection.cards.map(({ order, card }) => ({
+      orderId: order.id,
+      orderCode: order.order_code,
+      archiveMonth: order.archive_month,
+      clientName: order.client?.name ?? order.client_name ?? '',
+      machineCode: card.machine_code,
+      machineName: card.machine_name_ar || card.machine_name_en || 'ماكينة',
+      area: card.machine_area || order.area || 'منطقة غير محددة',
+      beforePhotoUrls: card.before_photo_urls ?? [],
+      afterPhotoUrls: card.after_photo_urls ?? [],
+      inspectionEntries: maintenanceInspectionEntries(card),
+    })),
+  };
+}
+
+export async function buildMaintenancePptx(orderId, database, { showReasonFooter = false, useFixedLogoOnCover = false } = {}) {
+  const order = getMaintenanceOrder(positiveId(orderId, 'orderId'), database);
+  const report = await buildMaintenancePptxExport({
+    orderIds: [order.id],
+    showReasonFooter,
+    useFixedLogoOnCover,
+    groupBy: 'area',
+  }, database);
+  return { ...report, filename: safeReportName(order, 'pptx') };
+}
+
+export async function buildMaintenancePptxExport(input, database = defaultDatabase) {
+  const { exportId, reasonName, area, groupBy, showReasonFooter, useFixedLogoOnCover, cards } = resolveMaintenanceReportSelection(input, database);
 
   const totalCards = cards.length;
   const startTime = Date.now();
@@ -831,61 +911,93 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
     const presentedRowsByKey = new Map();
     const presentationPlan = [];
     const areaDividerPages = new Map();
-    for (const areaRows of orderedAreas) {
-      const areaKey = areaRows.area.toLocaleLowerCase('ar-EG');
-      const areaDividerPage = ++slideCursor;
-      areaDividerPages.set(areaKey, areaDividerPage);
-      presentationPlan.push({
-        type: 'area-divider',
-        area: areaRows.area,
-        entries: areaRows.entries,
-        pageNumber: areaDividerPage,
-      });
-      const indexPageCount = Math.ceil(areaRows.entries.length / INDEX_ROWS_PER_SLIDE);
-      for (let page = 0; page < indexPageCount; page += 1) {
+    const groupEntriesByArea = (entries) => {
+      const groups = new Map();
+      for (const entry of entries) {
+        const areaName = areaForEntry(entry);
+        const areaKey = areaName.toLocaleLowerCase('ar-EG');
+        const areaRows = groups.get(areaKey) ?? { area: areaName, entries: [] };
+        areaRows.entries.push(entry);
+        groups.set(areaKey, areaRows);
+      }
+      return [...groups.values()]
+        .sort((left, right) => compareMaintenanceAreas(left.area, right.area))
+        .map((areaRows) => ({
+          ...areaRows,
+          entries: areaRows.entries.sort((left, right) => (
+            compareMachineCodes(left.card.machine_code, right.card.machine_code)
+            || String(left.order.order_code).localeCompare(String(right.order.order_code), undefined, { numeric: true, sensitivity: 'base' })
+            || left.card.id - right.card.id
+          )),
+        }));
+    };
+    const archiveMonthGroups = groupBy === 'month'
+      ? [...cards.reduce((groups, entry) => {
+        const month = entry.order.archive_month || 'unassigned';
+        const group = groups.get(month) ?? { month, entries: [] };
+        group.entries.push(entry);
+        groups.set(month, group);
+        return groups;
+      }, new Map()).values()].sort((left, right) => (
+        left.month === 'unassigned' ? 1 : right.month === 'unassigned' ? -1 : left.month.localeCompare(right.month)
+      ))
+      : [{ month: null, entries: cards }];
+    for (const monthGroup of archiveMonthGroups) {
+      if (groupBy === 'month') {
         presentationPlan.push({
-          type: 'area-index',
-          area: areaRows.area,
-          indexPage: page + 1,
-          indexPageCount,
+          type: 'month-divider', month: monthGroup.month, entries: monthGroup.entries,
           pageNumber: ++slideCursor,
-          entries: areaRows.entries.slice(page * INDEX_ROWS_PER_SLIDE, (page + 1) * INDEX_ROWS_PER_SLIDE),
         });
       }
-
-      let cardGroups = [{ groupName: '', entries: areaRows.entries }];
-      if (groupBy === 'reason') {
-        const groupsByReason = new Map();
-        for (const entry of areaRows.entries) {
-          const groupName = entry.card.reason_name || 'سبب غير محدد';
-          const groupKey = groupName.toLocaleLowerCase('ar-EG');
-          if (!groupsByReason.has(groupKey)) groupsByReason.set(groupKey, { groupName, entries: [] });
-          groupsByReason.get(groupKey).entries.push(entry);
-        }
-        cardGroups = [...groupsByReason.values()];
-      }
-
-      for (const { groupName, entries } of cardGroups) {
-        if (groupBy === 'reason') {
+      const monthAreas = groupBy === 'month' ? groupEntriesByArea(monthGroup.entries) : orderedAreas;
+      for (const areaRows of monthAreas) {
+        const areaKey = areaRows.area.toLocaleLowerCase('ar-EG');
+        const areaDividerPage = ++slideCursor;
+        if (!areaDividerPages.has(areaKey)) areaDividerPages.set(areaKey, areaDividerPage);
+        presentationPlan.push({
+          type: 'area-divider',
+          area: areaRows.area,
+          entries: areaRows.entries,
+          pageNumber: areaDividerPage,
+        });
+        const indexPageCount = Math.ceil(areaRows.entries.length / INDEX_ROWS_PER_SLIDE);
+        for (let page = 0; page < indexPageCount; page += 1) {
           presentationPlan.push({
-            type: 'reason-divider',
-            groupName,
-            entries,
+            type: 'area-index',
+            area: areaRows.area,
+            indexPage: page + 1,
+            indexPageCount,
             pageNumber: ++slideCursor,
+            entries: areaRows.entries.slice(page * INDEX_ROWS_PER_SLIDE, (page + 1) * INDEX_ROWS_PER_SLIDE),
           });
         }
-        for (const entry of entries) {
-          const row = { ...entry, index: ++machineIndex, pageNumber: ++slideCursor };
-          presentedRowsByKey.set(`${row.order.id}:${row.card.id}`, row);
-          presentationPlan.push({ type: 'machine', ...row });
-          const items = maintenanceInspectionEntries(row.card);
-          if (items.length) presentationPlan.push({
-            type: 'technical-notes',
-            order: row.order,
-            card: row.card,
-            notes: items,
-            pageNumber: ++slideCursor,
-          });
+
+        let cardGroups = [{ groupName: '', entries: areaRows.entries }];
+        if (groupBy === 'reason') {
+          const groupsByReason = new Map();
+          for (const entry of areaRows.entries) {
+            const groupName = entry.card.reason_name || 'سبب غير محدد';
+            const groupKey = groupName.toLocaleLowerCase('ar-EG');
+            if (!groupsByReason.has(groupKey)) groupsByReason.set(groupKey, { groupName, entries: [] });
+            groupsByReason.get(groupKey).entries.push(entry);
+          }
+          cardGroups = [...groupsByReason.values()];
+        }
+
+        for (const { groupName, entries } of cardGroups) {
+          if (groupBy === 'reason') {
+            presentationPlan.push({
+              type: 'reason-divider',
+              groupName,
+              entries,
+              pageNumber: ++slideCursor,
+            });
+          }
+          for (const entry of entries) {
+            const row = { ...entry, index: ++machineIndex, pageNumber: ++slideCursor };
+            presentedRowsByKey.set(`${row.order.id}:${row.card.id}`, row);
+            presentationPlan.push({ type: 'machine', ...row });
+          }
         }
       }
     }
@@ -921,6 +1033,10 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
         addAreaDividerSlide(pptx, plannedSlide.area, plannedSlide.entries, plannedSlide.pageNumber, pageCount, primary, secondary);
         continue;
       }
+      if (plannedSlide.type === 'month-divider') {
+        addArchiveMonthDividerSlide(pptx, plannedSlide.month, plannedSlide.entries, plannedSlide.pageNumber, pageCount, primary, secondary);
+        continue;
+      }
       if (plannedSlide.type === 'area-index') {
         const rows = plannedSlide.entries.map((entry) => presentedRowsByKey.get(`${entry.order.id}:${entry.card.id}`));
         addMaintenanceIndexSlide(
@@ -937,10 +1053,6 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
       }
       if (plannedSlide.type === 'reason-divider') {
         addReasonDividerSlide(pptx, plannedSlide.groupName, plannedSlide.entries, plannedSlide.pageNumber, pageCount, primary, secondary);
-        continue;
-      }
-      if (plannedSlide.type === 'technical-notes') {
-        addTechnicalNotesSlide(pptx, plannedSlide.order, plannedSlide.card, plannedSlide.notes, plannedSlide.pageNumber, pageCount, primary, secondary);
         continue;
       }
       if (plannedSlide.type === 'machine') {
@@ -1172,13 +1284,23 @@ export async function exportMaintenancePptx(req, res, database = defaultDatabase
       return cleaned ? cleaned.split(',').map((id) => id.trim()) : [];
     });
   }
-  for (const key of ['reasonId', 'area', 'groupBy', 'showReasonFooter', 'exportId', 'useFixedLogoOnCover', 'mode', 'archiveMonth', 'includeTechnicalNotes']) {
+  for (const key of ['scope', 'reasonId', 'area', 'groupBy', 'showReasonFooter', 'exportId', 'useFixedLogoOnCover', 'mode', 'archiveMonth', 'includeTechnicalNotes']) {
     if (query[key] !== undefined) input[key] = query[key];
   }
-  if (input.orderIds === undefined) input.orderIds = [];
-  if (!Array.isArray(input.orderIds)) throw new HttpError(400, 'orderIds must be an array of maintenance order IDs.');
-  if (input.orderIds.length > MAX_PPTX_EXPORT_ORDERS) throw new HttpError(400, TOO_MANY_PPTX_ORDERS_MESSAGE);
-  if (!input.orderIds.length) throw new HttpError(400, 'يرجى تحديد أمر صيانة واحد على الأقل للتصدير.');
+  const scope = input.scope ?? 'orders';
+  if (!['orders', 'archive'].includes(scope)) throw new HttpError(400, 'scope must be orders or archive.');
+  if (scope === 'archive') {
+    const months = normalizeArchiveMonthSelection(input.archiveMonths);
+    const placeholders = months.map(() => '?').join(',');
+    const available = database.prepare(`SELECT 1 FROM maintenance_orders
+      WHERE status = 'archived' AND deleted_at IS NULL AND archive_month IN (${placeholders}) LIMIT 1`).get(...months);
+    if (!available) throw new HttpError(404, 'لا توجد أوامر مؤرشفة في الأشهر المحددة.');
+  } else {
+    if (input.orderIds === undefined) input.orderIds = [];
+    if (!Array.isArray(input.orderIds)) throw new HttpError(400, 'orderIds must be an array of maintenance order IDs.');
+    if (input.orderIds.length > MAX_PPTX_EXPORT_ORDERS) throw new HttpError(400, TOO_MANY_PPTX_ORDERS_MESSAGE);
+    if (!input.orderIds.length) throw new HttpError(400, 'يرجى تحديد أمر صيانة واحد على الأقل للتصدير.');
+  }
   const mode = optionalText(input.mode, 'mode', { maxLength: 16 }) ?? 'sync';
   delete input.mode;
   if (!['sync', 'async'].includes(mode)) throw new HttpError(400, 'mode must be sync or async.');

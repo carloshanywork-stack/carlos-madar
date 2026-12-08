@@ -97,8 +97,8 @@ function ArchivePageContent({ isAdmin = false }) {
 
   return (
     <>
-      <PageHeader kicker="الأعمال المكتملة · السجل التاريخي" title="الأرشيف والتقارير" description="تصفح أوامر الصيانة المؤرشفة وأوامر الورشة المسلّمة مع الاحتفاظ بسجلها وملفاتها." actions={tab === 'maintenance' && <Button icon="presentation" onClick={() => openPptxExport()}>تصدير تقرير PowerPoint</Button>} />
-      <div className="madar-integration-notice"><Alert tone="info">يمكن تنزيل تقارير الصيانة المؤرشفة بصيغ PowerPoint وWord، أو طباعة المعاينة وحفظها PDF.</Alert></div>
+      <PageHeader kicker="الأعمال المكتملة · السجل التاريخي" title="الأرشيف والتقارير" description="تصفح أوامر الصيانة المؤرشفة وأوامر الورشة المسلّمة مع الاحتفاظ بسجلها وملفاتها." actions={tab === 'maintenance' && <Button icon="presentation" onClick={() => openPptxExport()}>تصدير أرشيف الصيانة</Button>} />
+      <div className="madar-integration-notice"><Alert tone="info">من «تصدير أرشيف الصيانة» اختر أشهرًا متعددة لإنشاء PowerPoint مجمّع شهريًا أو معاينة قابلة للطباعة والحفظ كـ PDF. تصدير الصف يخص الأمر المعروض فقط.</Alert></div>
       <section className="madar-panel madar-panel-pad madar-section">
         <div className="madar-inline-wrap">
           <Input label="شهر الأرشيف · اتركه فارغاً لعرض كل الشهور" type="month" value={month === 'unassigned' ? '' : month} disabled={month === 'unassigned'} onChange={(event) => setMonth(event.target.value)} />
@@ -130,7 +130,7 @@ function ArchivePageContent({ isAdmin = false }) {
               <td>{formatDate(order.archived_at ?? order.delivered_at)}</td>
               <td><span>{order.archive_month || 'غير محدد الشهر'}</span>{isAdmin && <Button size="small" variant="secondary" onClick={() => { setMonthOrder({ ...order, kind: tab }); setMonthDraft(order.archive_month || ''); setMonthError(''); }}>تحديد الشهر</Button>}</td>
               <td><Badge status={order.status} /></td>
-              <td>{tab === 'maintenance' ? <div className="madar-inline-wrap"><Button size="small" variant="secondary" icon="image" onClick={() => openPhotoReport(order)}>معاينة</Button><Button size="small" variant="primary" icon="presentation" onClick={() => openPptxExport(order)}>تصدير PowerPoint</Button><Button size="small" variant="secondary" icon="file" onClick={() => { window.location.href = `/api/maintenance/orders/${order.id}/export.docx`; }}>Word</Button></div> : <Link className="madar-button madar-button-secondary madar-button-small" to={`/workshop/${order.id}`}>عرض التفاصيل <Icon name="chevron" size={12} /></Link>}</td>
+              <td>{tab === 'maintenance' ? <div className="madar-inline-wrap"><Button size="small" variant="secondary" icon="image" onClick={() => openPhotoReport(order)}>معاينة</Button><Button size="small" variant="primary" icon="presentation" onClick={() => openPptxExport(order)}>PowerPoint لهذا الأمر</Button><Button size="small" variant="secondary" icon="file" onClick={() => { window.location.href = `/api/maintenance/orders/${order.id}/export.docx`; }}>Word</Button></div> : <Link className="madar-button madar-button-secondary madar-button-small" to={`/workshop/${order.id}`}>عرض التفاصيل <Icon name="chevron" size={12} /></Link>}</td>
             </tr>;
           })}</tbody></table></div> : <EmptyState icon="archive" title="لا توجد سجلات مؤرشفة" description="ستظهر هنا الطلبات المكتملة مع الاحتفاظ بسجلها التاريخي." />}
         </section>

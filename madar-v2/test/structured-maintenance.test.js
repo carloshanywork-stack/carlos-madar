@@ -66,6 +66,48 @@ function readAllSlideTexts(buffer) {
   });
 }
 
+function readAllPowerPointNotes(buffer) {
+  return new Promise((resolve, reject) => {
+    yauzl.fromBuffer(buffer, { lazyEntries: true }, (err, zipfile) => {
+      if (err) return reject(err);
+      const allNotes = [];
+      zipfile.on('entry', (entry) => {
+        if (/^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(entry.fileName)) {
+          zipfile.openReadStream(entry, (streamErr, stream) => {
+            if (streamErr) return reject(streamErr);
+            const chunks = [];
+            stream.on('data', (chunk) => chunks.push(chunk));
+            stream.on('end', () => {
+              allNotes.push(...pptxTextValues(Buffer.concat(chunks).toString('utf8')));
+              zipfile.readEntry();
+            });
+            stream.on('error', reject);
+          });
+        } else {
+          zipfile.readEntry();
+        }
+      });
+      zipfile.on('end', () => resolve(allNotes));
+      zipfile.readEntry();
+    });
+  });
+}
+
+function countPowerPointSlides(buffer) {
+  return new Promise((resolve, reject) => {
+    yauzl.fromBuffer(buffer, { lazyEntries: true }, (err, zipfile) => {
+      if (err) return reject(err);
+      let count = 0;
+      zipfile.on('entry', (entry) => {
+        if (/^ppt\/slides\/slide\d+\.xml$/.test(entry.fileName)) count += 1;
+        zipfile.readEntry();
+      });
+      zipfile.on('end', () => resolve(count));
+      zipfile.readEntry();
+    });
+  });
+}
+
 function pptxTextValues(xml) {
   if (!xml) return [];
   return [...xml.matchAll(/<a:t>([\s\S]*?)<\/a:t>/gu)].map((match) => match[1]
@@ -78,9 +120,10 @@ function pptxTextValues(xml) {
 
 test('catalog API stores typed configuration, validates units, versions changes, and audits', () => {
   const adminId = db.prepare("SELECT id FROM users WHERE username = 'admin'").get().id;
+  const originalCategory = maintenance.createMaintenanceReasonCategory({ name: 'تصنيف مؤرشف للاختبار' }, adminId, db);
   const created = maintenance.createMaintenanceReason({
     name: 'اختبار تغيير سبوت', category: 'spotlights_transformers', actionMeaning: 'executed_work',
-    countable: true, unit: 'piece',
+    countable: true, unit: 'piece', categoryGroupId: originalCategory.id,
   }, adminId, db);
   assert.equal(created.countable, 1);
   assert.equal(created.unit, 'piece');
@@ -90,8 +133,17 @@ test('catalog API stores typed configuration, validates units, versions changes,
   assert.throws(() => maintenance.createMaintenanceReason({
     name: 'وحدة دون كمية', category: 'electrical_lighting', actionMeaning: 'assessment', countable: false, unit: 'piece',
   }, adminId, db), /cannot have a unit/);
-  maintenance.updateMaintenanceReason(created.id, { unit: 'set' }, adminId, db);
-  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM maintenance_reason_versions WHERE reason_id = ?').get(created.id).count, 1);
+  maintenance.updateMaintenanceReasonCategory(originalCategory.id, { active: false }, adminId, db);
+  maintenance.updateMaintenanceReason(created.id, { name: 'سبب معدل ضمن تصنيف معطل' }, adminId, db);
+  assert.equal(maintenance.listMaintenanceReasons({ includeInactive: true }, db).find((reason) => reason.id === created.id).categoryGroupId, originalCategory.id);
+  assert.throws(() => maintenance.createMaintenanceReason({
+    name: 'سبب جديد بتصنيف معطل', category: 'spotlights_transformers', actionMeaning: 'executed_work',
+    countable: true, unit: 'piece', categoryGroupId: originalCategory.id,
+  }, adminId, db), /Active maintenance category/);
+  const replacementCategory = maintenance.createMaintenanceReasonCategory({ name: 'تصنيف نشط بديل للاختبار' }, adminId, db);
+  maintenance.updateMaintenanceReason(created.id, { categoryGroupId: replacementCategory.id, unit: 'set' }, adminId, db);
+  assert.equal(db.prepare('SELECT category_group_id FROM maintenance_reasons WHERE id = ?').get(created.id).category_group_id, replacementCategory.id);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM maintenance_reason_versions WHERE reason_id = ?').get(created.id).count, 2);
   assert.ok(db.prepare("SELECT 1 FROM audit_log WHERE entity_type = 'maintenance_reason' AND entity_id = ?").get(created.id));
 });
 
@@ -163,10 +215,22 @@ test('categorized inspection details preserve snapshots while reports include on
   maintenance.deactivateMaintenanceReason(reason.id, admin.id, db);
   const annotatedPptx = await exportModule.buildMaintenancePptxExport({ orderIds: [orderId], includeTechnicalNotes: true }, db);
   const pptxTexts = await readAllSlideTexts(annotatedPptx.buffer);
+  assert.equal(await countPowerPointSlides(annotatedPptx.buffer), 4, 'Inspection details share the machine slide instead of adding a fifth slide.');
+  assert.equal(pptxTexts.some((text) => text.includes('بنود الفحص الفني المسجلة')), false, 'The separate inspection slide is removed.');
   assert.equal(pptxTexts.some((text) => text.includes('فحص شريط الإضاءة')), true, 'Deactivated catalog entries remain visible in historical exports.');
   assert.equal(pptxTexts.some((text) => text.includes('ملاحظة بند سرية')), true);
   assert.equal(pptxTexts.some((text) => text.includes('ملاحظة زيارة سرية') || text.includes('ملاحظة بطاقة محدثة')), false);
   assert.equal(pptxTexts.some((text) => text.includes('متابعة داخلية الشهر القادم')), false);
+
+  const longTechnicalNote = 'تفصيل فني طويل '.repeat(45);
+  await maintenance.updateMaintenanceCard(orderId, cardId, {
+    inspectionItems: [{ reasonId: reason.id, actionTypeId: action.id, part: 'وحدة الإضاءة', note: longTechnicalNote }],
+  }, admin.id, db);
+  const longNotePptx = await exportModule.buildMaintenancePptxExport({ orderIds: [orderId] }, db);
+  const longNoteSlideTexts = await readAllSlideTexts(longNotePptx.buffer);
+  const longNoteSpeakerNotes = await readAllPowerPointNotes(longNotePptx.buffer);
+  assert.equal(longNoteSlideTexts.some((text) => text.includes('التفاصيل الكاملة في ملاحظات هذه الشريحة.')), true);
+  assert.equal(longNoteSpeakerNotes.join(' ').includes(longTechnicalNote), true, 'The complete long inspection note remains in the same slide speaker notes.');
 });
 
 test('legacy card backfill uses explicit defaults once, preserves explicit lines and snapshots, and reruns safely', () => {
