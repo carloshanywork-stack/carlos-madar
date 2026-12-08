@@ -22,6 +22,7 @@ import {
 } from './follow-ups.js';
 import { ensureStorageDirectory, listStorageDirectories, removeStorageFile } from '../storage.js';
 import {
+  buildMaintenanceArchivePrintData,
   downloadReport,
   exportMaintenancePptx,
   exportMaintenanceReport,
@@ -722,6 +723,11 @@ router.get('/export/pptx/download/:exportId', asyncHandler(async (req, res) => {
     throw new HttpError(403, 'Administrator or Operations access is required to download this report.');
   }
   downloadReport(res, report);
+}));
+
+router.post('/export/archive-report-data', asyncHandler(async (req, res) => {
+  const report = buildMaintenanceArchivePrintData(req.body);
+  res.set({ ...NO_CACHE_HEADERS, 'Content-Type': 'application/json; charset=utf-8' }).json(report);
 }));
 
 router.get('/export/pptx', asyncHandler(async (req, res) => {

@@ -1883,13 +1883,15 @@ export function updateMaintenanceActionType(actionId, input, actorId = null, dat
   return database.prepare('SELECT id, code, name, active FROM maintenance_action_types WHERE id = ?').get(id);
 }
 
-function normalizeCategoryGroupId(categoryGroupId, legacyCategory, database) {
+function normalizeCategoryGroupId(categoryGroupId, legacyCategory, database, allowedInactiveCategoryId = null) {
   if (categoryGroupId === undefined || categoryGroupId === null || categoryGroupId === '') {
     const byLegacyCode = database.prepare('SELECT id FROM maintenance_reason_categories WHERE code = ?').get(legacyCategory);
     return byLegacyCode?.id ?? database.prepare('SELECT id FROM maintenance_reason_categories WHERE active = 1 ORDER BY id LIMIT 1').get()?.id ?? null;
   }
   const id = positiveId(categoryGroupId, 'categoryGroupId');
-  if (!database.prepare('SELECT 1 FROM maintenance_reason_categories WHERE id = ? AND active = 1').get(id)) throw new HttpError(404, 'Active maintenance category was not found.');
+  if (!database.prepare('SELECT 1 FROM maintenance_reason_categories WHERE id = ? AND (active = 1 OR id = ?)').get(id, allowedInactiveCategoryId)) {
+    throw new HttpError(404, 'Active maintenance category was not found.');
+  }
   return id;
 }
 
@@ -1954,7 +1956,12 @@ export function updateMaintenanceReason(reasonId, input, actorId = null, databas
     active = Number(body.active);
   }
   const config = normalizeReasonConfiguration(body, current);
-  const categoryGroupId = normalizeCategoryGroupId(body.categoryGroupId === undefined ? current.category_group_id : body.categoryGroupId, config.category, database);
+  const categoryGroupId = normalizeCategoryGroupId(
+    body.categoryGroupId === undefined ? current.category_group_id : body.categoryGroupId,
+    config.category,
+    database,
+    current.category_group_id,
+  );
 
   try {
     database.transaction(() => {

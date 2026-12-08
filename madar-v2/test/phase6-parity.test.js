@@ -953,7 +953,7 @@ test('asynchronous maintenance PPTX exports return 202 and expose the completed 
       if (failureProgress?.error) break;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-    assert.equal(failureProgress?.error, 'groupBy must be reason, area, or none.');
+    assert.equal(failureProgress?.error, 'groupBy must be reason, area, month, or none.');
     assert.equal(failureProgress.active, false);
   } finally {
     if (orderId) db.prepare('UPDATE maintenance_orders SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?').run(orderId);

@@ -144,6 +144,51 @@ test('a single archived order exported asynchronously embeds both before and aft
   assert.ok(includesColor([204, 68, 34]), 'The red after photo must be embedded');
 });
 
+test('archive report selection exports more than 20 orders grouped by selected month and excludes unassigned orders', async () => {
+  const archived = [];
+  for (let index = 0; index < 21; index += 1) {
+    const f = fixture();
+    assert.equal((await upload(f)).status, 201);
+    const month = index < 11 ? '2026-10' : '2026-11';
+    db.prepare("UPDATE maintenance_orders SET status='archived', archive_month=?, archived_at=CURRENT_TIMESTAMP WHERE id=?")
+      .run(month, f.orderId);
+    archived.push(f);
+  }
+  const repeatMachine = fixture();
+  db.prepare('UPDATE maintenance_cards SET machine_id=? WHERE id=?').run(archived[0].machineId, repeatMachine.cardId);
+  assert.equal((await upload(repeatMachine)).status, 201);
+  db.prepare("UPDATE maintenance_orders SET status='archived', archive_month='2026-11', archived_at=CURRENT_TIMESTAMP WHERE id=?")
+    .run(repeatMachine.orderId);
+  archived.push(repeatMachine);
+  const unassigned = fixture();
+  assert.equal((await upload(unassigned)).status, 201);
+  db.prepare("UPDATE maintenance_orders SET status='archived', archive_month=NULL, archived_at=CURRENT_TIMESTAMP WHERE id=?")
+    .run(unassigned.orderId);
+
+  const archiveSelection = { scope: 'archive', archiveMonths: ['2026-10', '2026-11'], groupBy: 'month' };
+  const printData = await request('/api/maintenance/export/archive-report-data', admin, archiveSelection);
+  assert.equal(printData.status, 200, JSON.stringify(printData.body));
+  assert.equal(printData.body.entries.length, 22);
+  assert.equal(printData.body.entries.some((entry) => entry.machineCode === unassigned.code), false);
+  assert.ok(printData.body.entries.some((entry) => entry.orderId === repeatMachine.orderId),
+    'The monthly archive must retain a machine visit from a separate archived order even when the machine repeats.');
+
+  const pptx = await request('/api/maintenance/export/pptx', admin, { ...archiveSelection, mode: 'sync' });
+  assert.equal(pptx.status, 200, Buffer.isBuffer(pptx.body) ? '' : JSON.stringify(pptx.body));
+  const { xml } = await inspectPptx(pptx.body);
+  assert.match(xml, /أكتوبر 2026/);
+  assert.match(xml, /نوفمبر 2026/);
+  for (const f of archived) assert.ok(xml.includes(f.code), `The archive deck must include ${f.code}`);
+  assert.ok(xml.includes(repeatMachine.code), 'The monthly archive deck must include the repeated machine\'s separate order code.');
+  assert.equal(xml.includes(unassigned.code), false);
+
+  const manualSelection = await request('/api/maintenance/export/pptx', admin, {
+    orderIds: archived.map((order) => order.orderId), groupBy: 'month',
+  });
+  assert.equal(manualSelection.status, 400);
+  assert.match(manualSelection.body.error, /20/);
+});
+
 test('manual photos become durable pending review, stale approvals conflict, approval and reshoot reconcile representative work', async () => {
   const f = fixture(); assert.equal((await routeCard(f)).canVisit, true);
   assert.equal((await upload(f)).status, 201);
