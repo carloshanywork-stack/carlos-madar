@@ -51,17 +51,21 @@ self.addEventListener('fetch', (event) => {
   if (request.headers.has('range')) return;
 
   if (request.mode === 'navigate') {
-    const cachePromise = caches.open(CACHE_NAME);
-    const shellPromise = cachePromise.then(async (cache) => await cache.match('/') || await cache.match('/index.html'));
-    const updateShell = cachePromise.then((cache) => fetch(request).then(async (response) => {
-      if (response.ok) {
-        await cache.put('/', response.clone());
-        await cache.put('/index.html', response.clone());
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      try {
+        const response = await fetch(request, { cache: 'no-cache' });
+        if (response.ok) {
+          await cache.put('/', response.clone());
+          await cache.put('/index.html', response.clone());
+        }
+        return response;
+      } catch {
+        const cached = await cache.match('/') || await cache.match('/index.html');
+        if (cached) return cached;
+        throw new Error('Offline shell unavailable');
       }
-      return response;
-    }));
-    event.waitUntil(updateShell.then(() => undefined).catch(() => undefined));
-    event.respondWith(shellPromise.then((shell) => shell || updateShell));
+    })());
     return;
   }
 

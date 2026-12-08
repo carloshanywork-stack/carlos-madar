@@ -160,6 +160,8 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
   const [overtimeBusy, setOvertimeBusy] = useState(false);
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [reasons, setReasons] = useState([]);
+  const [reasonCategories, setReasonCategories] = useState([]);
+  const [reasonActionTypes, setReasonActionTypes] = useState([]);
   const [pendingVisits, setPendingVisits] = useState([]);
   const [pendingMachineActions, setPendingMachineActions] = useState([]);
   const [pendingAttendanceActions, setPendingAttendanceActions] = useState([]);
@@ -167,6 +169,8 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
   const [query, setQuery] = useState('');
   const [routeFilter, setRouteFilter] = useState('remaining');
   const [selectedMachine, setSelectedMachine] = useState(null);
+  const [focusMapMachine, setFocusMapMachine] = useState(null);
+  const [sortByNearest, setSortByNearest] = useState(false);
   const [networkOnline, setNetworkOnline] = useState(navigator.onLine);
   const [serverState, setServerState] = useState('checking');
   const [routeLoading, setRouteLoading] = useState(false);
@@ -467,6 +471,18 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
       const cachedReasons = savedReasons?.reasons ?? nativeCache?.reasons;
       if (cachedRoute) setRoute(applyPendingMachineLocations({ ...cachedRoute, cachedAt: savedRoute?.cachedAt ?? cachedRoute.cachedAt }, actions));
       if (cachedReasons) setReasons(cachedReasons);
+      if (Array.isArray(savedReasons?.categories)) setReasonCategories(savedReasons.categories);
+      if (Array.isArray(savedReasons?.actionTypes)) setReasonActionTypes(savedReasons.actionTypes);
+      if (!savedReasons?.categories || !savedReasons?.actionTypes) {
+        try {
+          const metaRaw = window.localStorage.getItem(`madar-rep-reason-meta:${userId}`);
+          if (metaRaw) {
+            const meta = JSON.parse(metaRaw);
+            if (!savedReasons?.categories && Array.isArray(meta?.categories)) setReasonCategories(meta.categories);
+            if (!savedReasons?.actionTypes && Array.isArray(meta?.actionTypes)) setReasonActionTypes(meta.actionTypes);
+          }
+        } catch { /* Ignore localStorage read errors. */ }
+      }
       if (savedAttendance?.date === currentBusinessDate() || attendanceActions.length) {
         const cachedAttendance = applyPendingAttendance(savedAttendance.attendance ?? null, attendanceActions);
         setAttendance(cachedAttendance);
@@ -543,10 +559,26 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
       window.dispatchEvent(new Event('madar-auth-expired'));
     }
     if (reasonsResult.status === 'fulfilled' && Array.isArray(reasonsResult.value?.reasons)) {
-      setReasons(reasonsResult.value.reasons);
-      if (nativeApp) void cacheNativeReasons(userId, reasonsResult.value.reasons).catch(() => undefined);
+      const nextReasons = reasonsResult.value.reasons;
+      const nextCategories = Array.isArray(reasonsResult.value.categories) ? reasonsResult.value.categories : [];
+      const nextActionTypes = Array.isArray(reasonsResult.value.actionTypes) ? reasonsResult.value.actionTypes : [];
+      setReasons(nextReasons);
+      setReasonCategories(nextCategories);
+      setReasonActionTypes(nextActionTypes);
+      if (nativeApp) void cacheNativeReasons(userId, nextReasons).catch(() => undefined);
       try {
-        await saveSnapshot('reason_snapshots', userId, { reasons: reasonsResult.value.reasons, cachedAt: new Date().toISOString() });
+        window.localStorage.setItem(`madar-rep-reason-meta:${userId}`, JSON.stringify({
+          categories: nextCategories,
+          actionTypes: nextActionTypes,
+        }));
+      } catch { /* Non-fatal if storage quota is disabled. */ }
+      try {
+        await saveSnapshot('reason_snapshots', userId, {
+          reasons: nextReasons,
+          categories: nextCategories,
+          actionTypes: nextActionTypes,
+          cachedAt: new Date().toISOString(),
+        });
       } catch (error) {
         setStorageError(error.message || 'تعذر حفظ أسباب الصيانة محلياً.');
       }
@@ -1482,10 +1514,21 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  const machineDistanceMeters = (machine) => {
+    if (!gps || !Number.isFinite(gps.latitude) || !Number.isFinite(gps.longitude)) return null;
+    if (!Number.isFinite(machine?.latitude) || !Number.isFinite(machine?.longitude)) return null;
+    const rad = (deg) => deg * Math.PI / 180;
+    const dLat = rad(Number(machine.latitude) - Number(gps.latitude));
+    const dLon = rad(Number(machine.longitude) - Number(gps.longitude));
+    const a = Math.sin(dLat / 2) ** 2
+      + Math.cos(rad(Number(gps.latitude))) * Math.cos(rad(Number(machine.latitude))) * Math.sin(dLon / 2) ** 2;
+    return Math.round(6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a))));
+  };
+
   const summary = route?.summary ?? { totalMachines: 0, completed: 0, pending: 0, pendingReview: 0, progress: 0 };
   const filteredRegions = useMemo(() => {
     const term = normalize(query);
-    return groupRouteMachinesByRegion(route?.regions, (machine) => {
+    const regionsList = groupRouteMachinesByRegion(route?.regions, (machine) => {
       if (machine.workOrderStatus && machine.workOrderStatus !== 'in_progress') return false;
       const matchesTerm = !term
         || normalize(machine.machineCode).includes(term)
@@ -1501,7 +1544,19 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
         || (routeFilter === 'completed' && machine.isCompleted);
       return matchesTerm && matchesFilter;
     });
-  }, [query, route, routeFilter]);
+    if (!sortByNearest || !gps || !Number.isFinite(gps.latitude) || !Number.isFinite(gps.longitude)) return regionsList;
+    return regionsList.map((region) => ({
+      ...region,
+      machines: [...region.machines].sort((left, right) => {
+        const dLeft = machineDistanceMeters(left) ?? Number.POSITIVE_INFINITY;
+        const dRight = machineDistanceMeters(right) ?? Number.POSITIVE_INFINITY;
+        return dLeft - dRight;
+      }),
+    }));
+  }, [gps, query, route, routeFilter, sortByNearest]);
+
+  const filteredFlatMachines = useMemo(() => filteredRegions.flatMap((region) =>
+    region.machines.map((machine) => ({ ...machine, regionName: region.regionName }))), [filteredRegions]);
 
   const routeMachines = useMemo(() => (route?.regions ?? []).flatMap((region) => (region.machines ?? []).map((machine) => ({ ...machine, regionName: region.regionName }))), [route]);
   const routeFilterCounts = {
@@ -1614,7 +1669,7 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
     await onLogout();
   };
 
-  const saveVisit = async ({ visitUuid: draftVisitUuid, machineCondition, reasonIds, maintenanceLines, notes, beforePhotos, afterPhotos, beforeCapturedAt, afterCapturedAt, capturedAt, location }) => {
+  const saveVisit = async ({ visitUuid: draftVisitUuid, machineCondition, reasonIds, maintenanceLines, inspectionItems, notes, beforePhotos, afterPhotos, beforeCapturedAt, afterCapturedAt, capturedAt, location }) => {
     const visitUuid = draftVisitUuid || createVisitUuid();
     const payload = {
       visitUuid,
@@ -1625,6 +1680,7 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
       machineCondition,
       reasonIds,
       maintenanceLines: maintenanceLines || [],
+      ...(Array.isArray(inspectionItems) && inspectionItems.length ? { inspectionItems } : {}),
       notes,
       capturedAt,
       beforeCapturedAt,
@@ -2079,8 +2135,19 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
               <div><span className="rep-eyebrow">أوامر الصيانة المعيّنة لك</span><h2>ماكيناتك <small>{summary.totalMachines} بطاقة</small></h2></div>
               <div className="rep-route-heading-actions">
                 <button type="button" className={`rep-map-toggle ${showOfflineMap ? 'active' : ''}`} onClick={() => setShowOfflineMap((value) => !value)} aria-expanded={showOfflineMap}>
-                  ⌖ {showOfflineMap ? 'إخفاء خريطة الماكينات' : 'خريطة الماكينات · متاحة دون إنترنت'}
+                  ⌖ {showOfflineMap ? 'إخفاء الخريطة' : 'عرض الخريطة'}
                 </button>
+                {gps && (
+                  <button
+                    type="button"
+                    className={`rep-map-toggle ${sortByNearest ? 'active' : ''}`}
+                    onClick={() => setSortByNearest((value) => !value)}
+                    aria-pressed={sortByNearest}
+                    title="ترتيب الماكينات من الأقرب إلى موقعك"
+                  >
+                    {sortByNearest ? '✓ الأقرب لموقعي' : 'ترتيب بالأقرب'}
+                  </button>
+                )}
                 <label className="rep-search">
                   <span aria-hidden="true">⌕</span>
                   <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ابحث بالكود أو العميل أو المنطقة" aria-label="ابحث بالكود أو العميل أو المنطقة" />
@@ -2103,9 +2170,11 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
               <Suspense fallback={<div className="rep-lazy-loading" role="status">جارٍ تحميل خريطة الماكينات…</div>}>
                 <OfflineMapPanel
                   route={route}
+                  filteredMachines={filteredFlatMachines}
                   gps={gps}
                   online={serverState === 'online' && networkOnline}
                   offlineOnly={offlineOnly}
+                  focusMachine={focusMapMachine}
                   onMachineSelect={(machine) => setSelectedMachine(machine)}
                 />
               </Suspense>
@@ -2124,7 +2193,10 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
                         <span className="rep-folder-chevron" aria-hidden="true">⌄</span>
                       </summary>
                       <div className="rep-machine-grid">
-                        {region.machines.map((machine) => (
+                        {region.machines.map((machine) => {
+                          const dist = machineDistanceMeters(machine);
+                          const hasPin = Number.isFinite(machine.latitude) && Number.isFinite(machine.longitude);
+                          return (
                           <article className="rep-machine-card-wrap" key={`${machine.cardId}-${machine.machineCode}`}>
                             <button
                               type="button"
@@ -2137,11 +2209,36 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
                               {machine.clientName && <strong className="rep-machine-branch">{machine.clientName}</strong>}
                               <span className="rep-machine-name">{machine.arabicName || `ماكينة ${machine.machineCode}`}</span>
                               <span className="rep-machine-address"><i aria-hidden="true">⌖</i>{machine.address || 'عنوان العميل غير مسجل'}</span>
+                              {dist !== null && <span className="rep-machine-distance"><i aria-hidden="true">⌖</i>يبعد {dist > 1000 ? `${(dist / 1000).toFixed(1)} كم` : `${dist} م`}</span>}
                               {machine.reviewNote && <small className="rep-review-note">ملاحظة المشرف: {machine.reviewNote}</small>}
                               <span className="rep-machine-open">{machine.isCompleted ? 'تم اعتماد الزيارة' : machine.reviewStatus === 'pending' ? 'بانتظار مراجعة الصور · تابع إلى ماكينة أخرى' : machine.reviewStatus === 'reshoot' ? 'افتح لإعادة التصوير' : machine.canVisit === false ? 'للعرض فقط' : 'ابدأ الزيارة'} <b aria-hidden="true">←</b></span>
                             </button>
+                            {hasPin && (
+                              <div className="rep-machine-card-map-bar">
+                                <button
+                                  type="button"
+                                  className="rep-map-link"
+                                  onClick={() => {
+                                    setShowOfflineMap(true);
+                                    setFocusMapMachine({ ...machine, regionName: region.regionName });
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                  }}
+                                >
+                                  عرض على الخريطة
+                                </button>
+                                <a
+                                  className="rep-machine-directions"
+                                  href={`https://www.google.com/maps/dir/?api=1&destination=${machine.latitude},${machine.longitude}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  توجيه GPS ↗
+                                </a>
+                              </div>
+                            )}
                           </article>
-                        ))}
+                          );
+                        })}
                       </div>
                     </details>
                   );
@@ -2184,15 +2281,24 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
         </button>
         <button
           type="button"
-          className={`rep-nav-item ${activeTab === 'route' ? 'active' : ''}`}
-          onClick={() => { setShowQueue(false); setActiveTab('route'); }}
+          className={`rep-nav-item ${activeTab === 'route' && !showOfflineMap ? 'active' : ''}`}
+          onClick={() => { setShowQueue(false); setActiveTab('route'); setShowOfflineMap(false); }}
           aria-label="تبويب خط السير"
         >
-          <Icon name="map" size={20} className="rep-nav-icon" />
-          <span className="rep-nav-label">خط السير</span>
+          <Icon name="grid" size={20} className="rep-nav-icon" />
+          <span className="rep-nav-label">الماكينات</span>
           {routeFilterCounts.remaining > 0 && (
             <span className="rep-nav-badge">{routeFilterCounts.remaining}</span>
           )}
+        </button>
+        <button
+          type="button"
+          className={`rep-nav-item ${activeTab === 'route' && showOfflineMap ? 'active' : ''}`}
+          onClick={() => { setShowQueue(false); setActiveTab('route'); setShowOfflineMap(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+          aria-label="تبويب الخريطة"
+        >
+          <Icon name="map" size={20} className="rep-nav-icon" />
+          <span className="rep-nav-label">الخريطة</span>
         </button>
         <button
           type="button"
@@ -2221,7 +2327,7 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
 
       {selectedMachine && (
         <Suspense fallback={<div className="rep-lazy-loading rep-lazy-loading-sheet" role="status">جارٍ فتح بطاقة الماكينة…</div>}>
-          <MachineVisitSheet machine={{ ...selectedMachine, ...(route?.regions ?? []).flatMap((region) => region.machines).find((machine) => machine.cardId === selectedMachine.cardId) }} repId={userId} repName={user.fullName} reasons={reasons} gps={gps} gpsError={visibleGpsError} captureLocation={captureVisitLocation} onStartWork={startMachineWork} onStopWork={stopMachineWork} onClose={() => setSelectedMachine(null)} onSave={saveVisit} onConfirmLocation={confirmSelectedMachineLocation} onReportCorrection={submitSelectedMachineCorrection} onRequestLocationChange={submitSelectedMachineLocationChange} />
+          <MachineVisitSheet machine={{ ...selectedMachine, ...(route?.regions ?? []).flatMap((region) => region.machines).find((machine) => machine.cardId === selectedMachine.cardId) }} repId={userId} repName={user.fullName} reasons={reasons} categories={reasonCategories} actionTypes={reasonActionTypes} gps={gps} gpsError={visibleGpsError} captureLocation={captureVisitLocation} onStartWork={startMachineWork} onStopWork={stopMachineWork} onClose={() => setSelectedMachine(null)} onSave={saveVisit} onConfirmLocation={confirmSelectedMachineLocation} onReportCorrection={submitSelectedMachineCorrection} onRequestLocationChange={submitSelectedMachineLocationChange} />
         </Suspense>
       )}
       {tutorialOpen && <Tutorial nativeApp={nativeApp} onFinish={finishTutorial} />}

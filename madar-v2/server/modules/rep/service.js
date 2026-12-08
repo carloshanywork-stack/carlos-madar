@@ -198,6 +198,7 @@ export function getRepTodayRoute(rep, database = db) {
     SELECT order_record.id AS order_id, order_record.order_code, order_record.status AS order_status,
       order_record.archived_at,
       card.id AS card_id, card.status AS card_status, card.before_photos_json, card.after_photos_json,
+      card.reason_id, card.reason_ids_json,
       machine.id AS machine_id, machine.code AS machine_code,
       machine.name_ar AS machine_name_ar, machine.area AS region_name,
       machine.area_name, machine.latitude, machine.longitude, machine.is_location_locked,
@@ -272,6 +273,27 @@ export function getRepTodayRoute(rep, database = db) {
       unit: line.unit, quantityProvenance: line.quantityProvenance,
     });
   }
+  const cardInspectionDetails = database.prepare(`
+    SELECT detail.card_id, detail.reason_id AS reasonId, detail.action_type_id AS actionTypeId,
+      COALESCE(action.name, detail.action_snapshot, 'غير مسجّل') AS actionName,
+      detail.part_snapshot AS part, detail.note
+    FROM maintenance_card_inspection_details detail
+    LEFT JOIN maintenance_action_types action ON action.id = detail.action_type_id
+    WHERE detail.card_id IN (SELECT value FROM json_each(?))
+    ORDER BY detail.card_id, detail.id
+  `).all(routeCardIds);
+  const inspectionDetailsByCard = new Map();
+  for (const detail of cardInspectionDetails) {
+    const cardId = Number(detail.card_id);
+    if (!inspectionDetailsByCard.has(cardId)) inspectionDetailsByCard.set(cardId, []);
+    inspectionDetailsByCard.get(cardId).push({
+      reasonId: Number(detail.reasonId),
+      actionTypeId: detail.actionTypeId === null ? null : Number(detail.actionTypeId),
+      actionName: detail.actionName || 'غير مسجّل',
+      part: detail.part ?? null,
+      note: detail.note ?? null,
+    });
+  }
   const reviewByCard = new Map();
   for (const visit of visitReviews) {
     if (!reviewByCard.has(Number(visit.card_id))) reviewByCard.set(Number(visit.card_id), visit);
@@ -316,6 +338,12 @@ export function getRepTodayRoute(rep, database = db) {
       || (!needsReshoot && (row.order_status === 'review' || (!latestVisit && !manualReview && (beforePhotos.length > 0 || afterPhotos.length > 0))));
     const workStatus = isCompleted ? 'done' : isSubmitted ? 'pending_review' : activeWork ? 'in_progress' : 'available';
     if (!regionsByKey.has(groupKey)) regionsByKey.set(groupKey, { regionName, machines: [] });
+    const cardReasonIds = parsePhotoList(row.reason_ids_json)
+      .map((value) => Number(value))
+      .filter((value) => Number.isSafeInteger(value) && value > 0);
+    if (!cardReasonIds.length && Number.isSafeInteger(Number(row.reason_id)) && Number(row.reason_id) > 0) {
+      cardReasonIds.push(Number(row.reason_id));
+    }
     regionsByKey.get(groupKey).machines.push({
       machineCode: row.machine_code,
       machineId: Number(row.machine_id),
@@ -328,8 +356,10 @@ export function getRepTodayRoute(rep, database = db) {
       address: row.client_address ?? '',
       areaName: row.area_name || row.region_name || 'المنطقة العامة',
       visitRegionName: row.region_name,
+      reasonIds: [...new Set(cardReasonIds)],
       maintenanceLines: latestVisitLinesByCard.get(Number(row.card_id))
         ?? legacyLinesByCard.get(Number(row.card_id)) ?? [],
+      inspectionItems: inspectionDetailsByCard.get(Number(row.card_id)) ?? [],
       isCompleted,
       isSubmitted,
       workStatus,
@@ -465,7 +495,7 @@ export function releaseRepMachineWork(rep, cardIdValue, input, database = db) {
 function normalizeVisitInput(input) {
   const body = requireObject(input, 'visit');
   allowOnlyKeys(body, [
-    'visitUuid', 'cardId', 'machineCode', 'regionName', 'machineCondition', 'reasonIds', 'maintenanceLines', 'notes',
+    'visitUuid', 'cardId', 'machineCode', 'regionName', 'machineCondition', 'reasonIds', 'maintenanceLines', 'inspectionItems', 'notes',
     'capturedAt', 'beforeCapturedAt', 'afterCapturedAt', 'location', 'photoPolicyVersion',
   ]);
   const visitUuid = requireText(body.visitUuid, 'visitUuid', { maxLength: 36 });
@@ -509,7 +539,37 @@ function normalizeVisitInput(input) {
     });
     maintenanceLines.sort((left, right) => left.reasonId - right.reasonId);
   }
-  const reasonIds = [...new Set([...explicitReasonIds, ...maintenanceLines.map((line) => line.reasonId)])];
+  let inspectionItems;
+  if (body.inspectionItems !== undefined) {
+    if (!Array.isArray(body.inspectionItems) || body.inspectionItems.length > 50) {
+      throw new HttpError(400, 'inspectionItems must be an array containing at most 50 items.');
+    }
+    const seenInspectionReasons = new Set();
+    inspectionItems = body.inspectionItems.map((rawItem, index) => {
+      const item = requireObject(rawItem, `inspectionItems[${index}]`);
+      allowOnlyKeys(item, ['reasonId', 'actionTypeId', 'part', 'note']);
+      const reasonId = positiveId(item.reasonId, `inspectionItems[${index}].reasonId`);
+      if (seenInspectionReasons.has(reasonId)) {
+        throw new HttpError(400, `Duplicate inspection item for reason ${reasonId}.`);
+      }
+      seenInspectionReasons.add(reasonId);
+      const actionTypeId = item.actionTypeId === undefined || item.actionTypeId === null || item.actionTypeId === ''
+        ? null : positiveId(item.actionTypeId, `inspectionItems[${index}].actionTypeId`);
+      const part = item.part === undefined || item.part === null
+        ? null : optionalText(item.part, `inspectionItems[${index}].part`, { maxLength: 200 });
+      const note = item.note === undefined || item.note === null
+        ? null : optionalText(item.note, `inspectionItems[${index}].note`, { maxLength: 3000 });
+      return { reasonId, actionTypeId, part, note };
+    });
+    inspectionItems.sort((left, right) => left.reasonId - right.reasonId);
+  }
+  const reasonIds = [
+    ...new Set([
+      ...explicitReasonIds,
+      ...maintenanceLines.map((line) => line.reasonId),
+      ...(inspectionItems ?? []).map((item) => item.reasonId),
+    ]),
+  ];
   const notes = optionalText(body.notes, 'notes', { maxLength: 10000 });
   const capturedAt = requireText(body.capturedAt, 'capturedAt', { maxLength: 64 });
   const capturedDate = new Date(capturedAt);
@@ -528,6 +588,7 @@ function normalizeVisitInput(input) {
     machineCondition,
     reasonIds,
     maintenanceLines,
+    ...(inspectionItems === undefined ? {} : { inspectionItems }),
     notes,
     capturedAt: capturedDate.toISOString(),
     beforeCapturedAt: parseCapturedTimestamps(body.beforeCapturedAt, capturedDate, 'beforeCapturedAt'),
@@ -618,6 +679,16 @@ function visitResult(row, database = db, { idempotent = false, processing = fals
     FROM rep_visit_lines WHERE visit_id = ? ORDER BY id`).all(row.id).map((line) => ({
     ...line, reasonId: Number(line.reasonId), quantity: Number(line.quantity),
   }));
+  const inspectionItems = database.prepare(`SELECT reason_id AS reasonId,
+      reason_label_snapshot AS reasonLabel, category_snapshot AS category,
+      category_group_id AS categoryGroupId, action_type_id AS actionTypeId,
+      action_snapshot AS actionName, part_snapshot AS part, note
+    FROM rep_visit_inspection_details WHERE visit_id = ? ORDER BY id`).all(row.id).map((item) => ({
+    ...item,
+    reasonId: Number(item.reasonId),
+    categoryGroupId: item.categoryGroupId === null ? null : Number(item.categoryGroupId),
+    actionTypeId: item.actionTypeId === null ? null : Number(item.actionTypeId),
+  }));
   return {
     success: true,
     status: repFacingReviewStatus(reviewStatus),
@@ -630,6 +701,7 @@ function visitResult(row, database = db, { idempotent = false, processing = fals
     beforePhotoCount: counts.before ?? 0,
     afterPhotoCount: counts.after ?? 0,
     maintenanceLines,
+    inspectionItems,
     idempotent,
   };
 }
@@ -743,6 +815,20 @@ function findRepVisitCard(rep, visit, database) {
     const activeIds = new Set(rows.filter((row) => row.active).map((row) => Number(row.id)));
     if (visit.reasonIds.some((id) => !activeIds.has(id))) {
       throw new HttpError(409, 'One or more selected maintenance reasons are no longer active. Refresh the reasons and try again.');
+    }
+  }
+  const actionIds = [...new Set((visit.inspectionItems ?? [])
+    .map((item) => item.actionTypeId)
+    .filter((id) => id !== null))];
+  if (actionIds.length) {
+    const placeholders = actionIds.map(() => '?').join(',');
+    const activeActions = new Set(
+      database.prepare(`SELECT id FROM maintenance_action_types WHERE active = 1 AND id IN (${placeholders})`)
+        .all(...actionIds)
+        .map((row) => Number(row.id)),
+    );
+    if (actionIds.some((id) => !activeActions.has(id))) {
+      throw new HttpError(409, 'One or more selected maintenance actions are no longer active. Refresh and try again.');
     }
   }
   const configuredReasons = visit.reasonIds.length
@@ -1581,6 +1667,7 @@ function createVisitReservation(rep, visit, payloadHash, card, stagingPath, fina
 
     if (existing) {
       persistRepVisitLines(visit, existing.id, database);
+      persistRepVisitInspectionDetails(visit, existing.id, database);
       database.prepare(`
         UPDATE rep_visits SET status = 'receiving', failure_message = NULL,
           staging_path = ?, final_path = ?, before_path = NULL, after_path = NULL,
@@ -1603,8 +1690,10 @@ function createVisitReservation(rep, visit, payloadHash, card, stagingPath, fina
       visit.location ? JSON.stringify(visit.location) : null,
       stagingPath, finalPath,
     );
-    persistRepVisitLines(visit, Number(result.lastInsertRowid), database);
-    return { row: findVisit(visit.visitUuid, database), kind: 'reserved', id: Number(result.lastInsertRowid) };
+    const visitId = Number(result.lastInsertRowid);
+    persistRepVisitLines(visit, visitId, database);
+    persistRepVisitInspectionDetails(visit, visitId, database);
+    return { row: findVisit(visit.visitUuid, database), kind: 'reserved', id: visitId };
   }).immediate();
 }
 
@@ -1615,6 +1704,42 @@ function persistRepVisitLines(visit, visitId, database) {
     SELECT ?, id, name, category, action_meaning, ?, unit, 'user_entered'
     FROM maintenance_reasons WHERE id = ? AND is_countable = 1`);
   for (const line of visit.maintenanceLines) insert.run(visitId, line.quantity, line.reasonId);
+}
+
+function persistRepVisitInspectionDetails(visit, visitId, database) {
+  database.prepare('DELETE FROM rep_visit_inspection_details WHERE visit_id = ?').run(visitId);
+  const items = visit.inspectionItems ?? [];
+  if (!items.length) return;
+  const selectReason = database.prepare(`
+    SELECT reason.id, reason.name, reason.category, reason.category_group_id,
+      COALESCE(category.name, reason.category) AS category_label
+    FROM maintenance_reasons reason
+    LEFT JOIN maintenance_reason_categories category ON category.id = reason.category_group_id
+    WHERE reason.id = ?
+  `);
+  const selectAction = database.prepare('SELECT id, name FROM maintenance_action_types WHERE id = ?');
+  const insert = database.prepare(`
+    INSERT INTO rep_visit_inspection_details (
+      visit_id, reason_id, reason_label_snapshot, category_snapshot, category_group_id,
+      action_type_id, action_snapshot, part_snapshot, note
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const item of items) {
+    const reason = selectReason.get(item.reasonId);
+    if (!reason) continue;
+    const action = item.actionTypeId ? selectAction.get(item.actionTypeId) : null;
+    insert.run(
+      visitId,
+      reason.id,
+      reason.name,
+      reason.category_label,
+      reason.category_group_id ?? null,
+      action ? action.id : null,
+      action?.name ?? 'غير مسجّل',
+      item.part ?? null,
+      item.note ?? null,
+    );
+  }
 }
 
 function recordReceivedVisit(rep, visit, visitId, photoRows, database) {
@@ -2210,13 +2335,27 @@ export async function recoverRepVisitUploads(database = db) {
 
 export function getRepFaultReasons(database = db) {
   const reasons = database.prepare(`
-    SELECT id, name, category, action_meaning AS actionMeaning,
-      is_countable AS countable, unit
-    FROM maintenance_reasons
-    WHERE active = 1
-    ORDER BY name COLLATE NOCASE, id
+    SELECT reason.id, reason.name, reason.category,
+      reason.category_group_id AS categoryGroupId,
+      category.name AS categoryGroupName,
+      reason.action_meaning AS actionMeaning,
+      reason.is_countable AS countable, reason.unit
+    FROM maintenance_reasons reason
+    LEFT JOIN maintenance_reason_categories category ON category.id = reason.category_group_id
+    WHERE reason.active = 1 AND COALESCE(category.active, 1) = 1
+    ORDER BY COALESCE(category.name, reason.category) COLLATE NOCASE, reason.name COLLATE NOCASE, reason.id
   `).all();
-  return { success: true, reasons };
+  const categories = database.prepare(`
+    SELECT id, name FROM maintenance_reason_categories
+    WHERE active = 1
+    ORDER BY id
+  `).all();
+  const actionTypes = database.prepare(`
+    SELECT id, code, name FROM maintenance_action_types
+    WHERE active = 1
+    ORDER BY id
+  `).all();
+  return { success: true, reasons, categories, actionTypes };
 }
 
 export function requireRepUsername(queryValue, authenticatedUsername) {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl } from '../../lib/api.js';
-import { deleteOfflineMapPack, listOfflineMapPacks, listOfflineMapTileKeys, saveOfflineMapPack, saveOfflineMapTiles } from './offline-store.js';
+import { deleteOfflineMapPack, getOfflineMapTile, listOfflineMapPacks, listOfflineMapTileKeys, saveOfflineMapPack, saveOfflineMapTiles } from './offline-store.js';
 import { OFFLINE_MAP_PACKS } from './map-utils.js';
 import { getNativeAuthorizationHeaders } from './native-session.js';
 import OfflineRouteMap from './OfflineRouteMap.jsx';
@@ -66,7 +66,7 @@ async function fetchTileWithRetries(packId, tile, signal) {
   throw lastError ?? new Error('تعذر تنزيل بلاطة الخريطة بعد إعادة المحاولة.');
 }
 
-export default function OfflineMapPanel({ route, gps, online, offlineOnly, onMachineSelect }) {
+export default function OfflineMapPanel({ route, filteredMachines = null, gps, online, offlineOnly, focusMachine = null, onMachineSelect }) {
   const [selectedId, setSelectedId] = useState(OFFLINE_MAP_PACKS[0].id);
   const [catalog, setCatalog] = useState([]);
   const [installed, setInstalled] = useState([]);
@@ -74,6 +74,8 @@ export default function OfflineMapPanel({ route, gps, online, offlineOnly, onMac
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState({ completed: 0, total: 0 });
   const [error, setError] = useState('');
+  const [packsOpen, setPacksOpen] = useState(false);
+  const [showFilteredOnly, setShowFilteredOnly] = useState(true);
   const downloadController = useRef(null);
 
   const selectedDefinition = OFFLINE_MAP_PACKS.find((pack) => pack.id === selectedId) ?? OFFLINE_MAP_PACKS[0];
@@ -82,8 +84,12 @@ export default function OfflineMapPanel({ route, gps, online, offlineOnly, onMac
   const selectedMapUnavailable = online && !offlineOnly && !catalogLoading && selectedCatalogPack && !selectedCatalogPack.available;
   const mapPackageMissing = selectedMapUnavailable && /لا توجد حزمة MBTiles/.test(selectedCatalogPack.reason || '');
   const mapRegionMissing = selectedMapUnavailable && /لا توجد بلاطات محلية ضمن نطاق/.test(selectedCatalogPack.reason || '');
-  const routeMachines = useMemo(() => (route?.regions ?? []).flatMap((region) =>
+  const allRouteMachines = useMemo(() => (route?.regions ?? []).flatMap((region) =>
     (region.machines ?? []).map((machine) => ({ ...machine, regionName: region.regionName }))), [route]);
+  const mapMachines = useMemo(() => {
+    if (showFilteredOnly && Array.isArray(filteredMachines)) return filteredMachines;
+    return allRouteMachines;
+  }, [allRouteMachines, filteredMachines, showFilteredOnly]);
 
   async function refreshInstalled() {
     const packs = await listOfflineMapPacks();
@@ -196,60 +202,117 @@ export default function OfflineMapPanel({ route, gps, online, offlineOnly, onMac
 
   const downloadAllowed = Boolean(selectedCatalogPack?.available && online && !offlineOnly);
   const onlineNow = online && !offlineOnly;
+  const hasLocalPack = ['ready', 'partial'].includes(selectedInstalledPack?.status);
+  const canRenderMap = hasLocalPack || onlineNow;
+  const effectiveMapPack = hasLocalPack
+    ? selectedInstalledPack
+    : { ...selectedDefinition, ...(selectedCatalogPack ?? {}), packId: selectedId };
+
+  const loadMapTile = useMemo(() => async (pack, tile) => {
+    const localBlob = await getOfflineMapTile(pack.packId, tile.z, tile.x, tile.y).catch(() => null);
+    if (localBlob) return localBlob;
+    if (onlineNow && selectedCatalogPack?.available && tile.z >= selectedCatalogPack.minZoom && tile.z <= selectedCatalogPack.maxZoom) {
+      try {
+        return await fetchWithTimeout(`/api/rep/map/tiles/${selectedCatalogPack.id}/${tile.z}/${tile.x}/${tile.y}`, {
+          binary: true,
+          timeoutMs: 6000,
+        });
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }, [onlineNow, selectedCatalogPack]);
+
+  const locatedCount = mapMachines.filter((m) => Number.isFinite(m.latitude) && Number.isFinite(m.longitude)).length;
+
   return (
     <section className="rep-offline-map-panel" aria-label="خريطة ماكينات اليوم">
       <div className="rep-offline-map-panel-head">
-        <div><span className="rep-eyebrow">خريطة التطبيق · نزّل حزم المناطق من خادم MADAR</span><h3>خريطة الماكينات والمسار</h3></div>
-        <span className={`rep-map-network ${onlineNow ? 'online' : ''}`}>{onlineNow
-          ? selectedCatalogPack?.available ? 'متصل · حزمة خريطة متاحة' : catalogLoading ? 'متصل · جارٍ فحص الخرائط' : catalog.length ? 'متصل · الخريطة غير مهيأة' : 'متصل · لم يُفحص توفر الخريطة'
-          : selectedInstalledPack?.status === 'ready' ? 'أوفلاين · خريطة محفوظة' : 'أوفلاين · لا توجد خريطة محفوظة'}</span>
-      </div>
-      <div className="rep-map-pack-row">
-        <label>
-          <span>اختر حزمة المنطقة</span>
-          <select value={selectedId} onChange={(event) => choosePack(event.target.value)} disabled={downloading}>
-            {OFFLINE_MAP_PACKS.map((pack) => <option key={pack.id} value={pack.id}>{pack.name}</option>)}
-          </select>
-        </label>
-        <div className="rep-map-pack-actions">
-          <button type="button" className="rep-button rep-button-primary" onClick={() => void downloadPack()} disabled={!downloadAllowed || downloading}>
-            {downloading ? `جارٍ التنزيل ${progress.completed}/${progress.total}` : selectedInstalledPack?.status === 'partial' ? 'استكمال التنزيل' : selectedInstalledPack?.status === 'ready' ? 'تحديث الحزمة' : 'تحميل الخريطة'}
+        <div>
+          <span className="rep-eyebrow">خريطة الماكينات التفاعلية · {locatedCount} محددة الموقع من {mapMachines.length}</span>
+          <h3>خريطة الماكينات والمسار</h3>
+        </div>
+        <div className="rep-map-head-controls">
+          {Array.isArray(filteredMachines) && (
+            <button
+              type="button"
+              className={`rep-map-chip-btn ${showFilteredOnly ? 'active' : ''}`}
+              onClick={() => setShowFilteredOnly((value) => !value)}
+              title="التبديل بين الماكينات المصفّاة حالياً وكل ماكينات اليوم"
+            >
+              {showFilteredOnly ? `حسب التصفية (${filteredMachines.length})` : `كل الماكينات (${allRouteMachines.length})`}
+            </button>
+          )}
+          <button
+            type="button"
+            className={`rep-map-chip-btn ${packsOpen ? 'active' : ''}`}
+            onClick={() => setPacksOpen((value) => !value)}
+          >
+            {hasLocalPack ? 'أوفلاين ✓' : 'تنزيل أوفلاين'} {packsOpen ? '▴' : '▾'}
           </button>
-          {selectedInstalledPack && <button type="button" className="rep-button rep-button-light" onClick={() => void removePack()} disabled={downloading}>حذف من الهاتف</button>}
-          {downloading && <button type="button" className="rep-button rep-button-danger-light" onClick={() => downloadController.current?.abort()}>إيقاف</button>}
+          <span className={`rep-map-network ${onlineNow ? 'online' : ''}`}>{onlineNow
+            ? hasLocalPack ? 'متصل · محفوظة أوفلاين' : 'متصل · خريطة مباشرة'
+            : selectedInstalledPack?.status === 'ready' ? 'أوفلاين · خريطة محفوظة' : 'أوفلاين · بلا خريطة'}</span>
         </div>
       </div>
-      {downloading && <div className="rep-map-progress" role="progressbar" aria-valuemin="0" aria-valuemax={progress.total} aria-valuenow={progress.completed}>
-        <span style={{ width: `${progress.total ? (progress.completed / progress.total) * 100 : 0}%` }} />
-      </div>}
-      <div className="rep-map-pack-summary" role="status">
-        {selectedInstalledPack?.status === 'ready'
-          ? `محفوظة محلياً · ${formatSize(selectedInstalledPack.sizeBytes)} · ${Number(selectedInstalledPack.tileCount).toLocaleString('ar-EG')} بلاطة${selectedInstalledPack.attribution ? ` · ${selectedInstalledPack.attribution}` : ''}`
-          : selectedInstalledPack?.status === 'partial'
-            ? `تنزيل جزئي: ${Number(selectedInstalledPack.downloadedCount ?? 0).toLocaleString('ar-EG')} بلاطة محفوظة؛ يمكنك الاستكمال عند توفر الخادم.`
-            : selectedCatalogPack?.available
-              ? `${selectedCatalogPack.sourceName || 'خريطة الخادم'} · ${formatSize(selectedCatalogPack.sizeBytes)} · ${Number(selectedCatalogPack.tileCount).toLocaleString('ar-EG')} بلاطة · التكبير ${selectedCatalogPack.minZoom}–${selectedCatalogPack.maxZoom}`
-              : catalogLoading
-                ? 'جارٍ فحص الحزم المحلية على الخادم…'
-                : selectedCatalogPack?.reason || (online ? 'تعذر التحقق من حزمة المنطقة.' : 'لا توجد نسخة محلية من هذه المنطقة بعد؛ اتصل بالخادم لتنزيلها أولاً.')}
-      </div>
-      {selectedMapUnavailable && <aside className="rep-map-warning rep-map-provisioning" role="status">
-        <strong>{mapPackageMissing ? 'بيانات الخريطة غير مهيأة على خادم MADAR' : mapRegionMissing ? 'حزمة الخريطة لا تغطي هذه المنطقة' : 'لا توجد حزمة قابلة للتنزيل لهذه المنطقة حالياً'}</strong>
-        <span>{mapPackageMissing
-          ? 'هذا نقص في ملف بيانات الخرائط أو إعداد الخادم، وليس عطلاً في زر التنزيل. يلزم مسؤول النظام توفير ملف MBTiles نقطي مرخّص بصيغة PNG/JPEG/WebP وإعداده على الخادم. مسارك المخزّن محلياً والزيارات أوفلاين يظلان متاحين.'
-          : mapRegionMissing
-            ? 'ملف MBTiles موجود، لكنه لا يحتوي بلاطات للمنطقة أو مستويات التكبير المطلوبة. يلزم تجهيز بيانات تغطي هذا النطاق؛ لن ينشئ التطبيق بلاطات مفقودة.'
-            : selectedCatalogPack.reason || 'تحقق من صيغة ملف MBTiles وحدود الحجم والتغطية.'}</span>
-      </aside>}
-      {!catalog.length && !online && <p className="rep-map-warning">لا يمكن تنزيل خرائط جديدة أثناء انقطاع الاتصال. نزّل الحزمة المطلوبة مسبقاً عبر شبكة MADAR المحلية.</p>}
-      {['ready', 'partial'].includes(selectedInstalledPack?.status) && <OfflineRouteMap
-        pack={selectedInstalledPack}
-        machines={routeMachines}
-        gps={gps}
-        onMachineSelect={onMachineSelect}
-      />}
+
+      {canRenderMap && (
+        <OfflineRouteMap
+          pack={effectiveMapPack}
+          machines={mapMachines}
+          gps={gps}
+          selectedMachine={focusMachine}
+          tileLoader={loadMapTile}
+          enableClustering={mapMachines.length > 25}
+          onMachineSelect={onMachineSelect}
+        />
+      )}
+
+      {(packsOpen || (!canRenderMap && !onlineNow)) && (
+        <div className="rep-map-packs-drawer">
+          <div className="rep-map-pack-row">
+            <label>
+              <span>اختر حزمة المنطقة للعمل دون إنترنت</span>
+              <select value={selectedId} onChange={(event) => choosePack(event.target.value)} disabled={downloading}>
+                {OFFLINE_MAP_PACKS.map((pack) => <option key={pack.id} value={pack.id}>{pack.name}</option>)}
+              </select>
+            </label>
+            <div className="rep-map-pack-actions">
+              <button type="button" className="rep-button rep-button-primary" onClick={() => void downloadPack()} disabled={!downloadAllowed || downloading}>
+                {downloading ? `جارٍ التنزيل ${progress.completed}/${progress.total}` : selectedInstalledPack?.status === 'partial' ? 'استكمال التنزيل' : selectedInstalledPack?.status === 'ready' ? 'تحديث الحزمة' : 'تحميل الخريطة'}
+              </button>
+              {selectedInstalledPack && <button type="button" className="rep-button rep-button-light" onClick={() => void removePack()} disabled={downloading}>حذف من الهاتف</button>}
+              {downloading && <button type="button" className="rep-button rep-button-danger-light" onClick={() => downloadController.current?.abort()}>إيقاف</button>}
+            </div>
+          </div>
+          {downloading && <div className="rep-map-progress" role="progressbar" aria-valuemin="0" aria-valuemax={progress.total} aria-valuenow={progress.completed}>
+            <span style={{ width: `${progress.total ? (progress.completed / progress.total) * 100 : 0}%` }} />
+          </div>}
+          <div className="rep-map-pack-summary" role="status">
+            {selectedInstalledPack?.status === 'ready'
+              ? `محفوظة محلياً · ${formatSize(selectedInstalledPack.sizeBytes)} · ${Number(selectedInstalledPack.tileCount).toLocaleString('ar-EG')} بلاطة${selectedInstalledPack.attribution ? ` · ${selectedInstalledPack.attribution}` : ''}`
+              : selectedInstalledPack?.status === 'partial'
+                ? `تنزيل جزئي: ${Number(selectedInstalledPack.downloadedCount ?? 0).toLocaleString('ar-EG')} بلاطة محفوظة؛ يمكنك الاستكمال عند توفر الخادم.`
+                : selectedCatalogPack?.available
+                  ? `${selectedCatalogPack.sourceName || 'خريطة الخادم'} · ${formatSize(selectedCatalogPack.sizeBytes)} · ${Number(selectedCatalogPack.tileCount).toLocaleString('ar-EG')} بلاطة · التكبير ${selectedCatalogPack.minZoom}–${selectedCatalogPack.maxZoom}`
+                  : catalogLoading
+                    ? 'جارٍ فحص الحزم المحلية على الخادم…'
+                    : selectedCatalogPack?.reason || (online ? 'تعذر التحقق من حزمة المنطقة.' : 'لا توجد نسخة محلية من هذه المنطقة بعد؛ اتصل بالخادم لتنزيلها أولاً.')}
+          </div>
+          {selectedMapUnavailable && <aside className="rep-map-warning rep-map-provisioning" role="status">
+            <strong>{mapPackageMissing ? 'بيانات الخريطة غير مهيأة على خادم MADAR' : mapRegionMissing ? 'حزمة الخريطة لا تغطي هذه المنطقة' : 'لا توجد حزمة قابلة للتنزيل لهذه المنطقة حالياً'}</strong>
+            <span>{mapPackageMissing
+              ? 'يمكنك عرض الخريطة المباشرة أثناء الاتصال بالإنترنت؛ أوفر حزمة MBTiles للعمل بلا إنترنت.'
+              : mapRegionMissing
+                ? 'ملف MBTiles موجود، لكنه لا يحتوي بلاطات للمنطقة أو مستويات التكبير المطلوبة.'
+                : selectedCatalogPack.reason || 'تحقق من صيغة ملف MBTiles وحدود الحجم والتغطية.'}</span>
+          </aside>}
+        </div>
+      )}
+      {!catalog.length && !online && !hasLocalPack && <p className="rep-map-warning">لا يمكن تنزيل خرائط جديدة أثناء انقطاع الاتصال. نزّل الحزمة المطلوبة مسبقاً عند توفر الإنترنت.</p>}
       {error && <p className="rep-map-error" role="alert">{error}</p>}
-      <p className="rep-map-disclaimer">نزّل حزمة المنطقة من خادم MADAR قبل الخروج للعمل؛ تبقى الخريطة المحفوظة متاحة دون إنترنت. GPS يعمل بلا إنترنت، ولا تُرسل إحداثيات المندوب إلى مزوّد خرائط خارجي. الخريطة تعرض المواقع والمسار ولا تحسب اتجاهات القيادة.</p>
+      <p className="rep-map-disclaimer">اضغط على أي دبوس على الخريطة لمعاينة الماكينة وفتح الزيارة أو التوجيه عبر GPS.</p>
     </section>
   );
 }

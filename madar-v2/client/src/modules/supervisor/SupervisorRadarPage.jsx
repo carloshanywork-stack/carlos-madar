@@ -528,6 +528,21 @@ export default function SupervisorRadarPage() {
                   <span>الرفع <b>{formatTime(visit.capturedAt)}</b></span>
                 </div>
                 <div className="qa-reasons"><strong>أسباب الصيانة</strong><span>{visit.reasonNames.length ? visit.reasonNames.join('، ') : 'لم يُحدد سبب'}</span></div>
+                {visit.inspectionItems?.length > 0 && (
+                  <div className="qa-reasons" style={{ marginTop: '4px' }}>
+                    <strong>تفاصيل الصيانة من المندوب</strong>
+                    <div style={{ display: 'grid', gap: '4px', marginTop: '3px' }}>
+                      {visit.inspectionItems.map((item) => (
+                        <div key={item.reasonId} style={{ fontSize: '12px', color: '#334155', background: '#f8fafc', padding: '4px 8px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+                          <b>{item.reasonLabel}</b>
+                          {item.actionName && item.actionName !== 'غير مسجّل' ? ` · الإجراء: ${item.actionName}` : ''}
+                          {item.part ? ` · الجزء: ${item.part}` : ''}
+                          {item.note ? ` · ${item.note}` : ''}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {visit.maintenanceLines?.length > 0 && (
                   <div className="qa-reasons qa-quantities" style={{ marginTop: '4px' }}>
                     <strong>القطع المستبدلة والكميات</strong>

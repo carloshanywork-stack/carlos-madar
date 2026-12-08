@@ -60,6 +60,15 @@ function routeCenter(machines, pack) {
   return { latitude: 30.0444, longitude: 31.2357 };
 }
 
+function straightDistance(first, second) {
+  const radians = (degrees) => degrees * Math.PI / 180;
+  const dLat = radians(Number(second.latitude) - Number(first.latitude));
+  const dLon = radians(Number(second.longitude) - Number(first.longitude));
+  const a = Math.sin(dLat / 2) ** 2
+    + Math.cos(radians(first.latitude)) * Math.cos(radians(second.latitude)) * Math.sin(dLon / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+}
+
 export default function OfflineRouteMap({
   pack,
   machines = [],
@@ -76,8 +85,10 @@ export default function OfflineRouteMap({
   const defaultCenter = useMemo(() => initialCenter || routeCenter(machines, pack), [initialCenter, machines, pack]);
   const [center, setCenter] = useState(() => gps ? { latitude: gps.latitude, longitude: gps.longitude } : defaultCenter);
   const isOnline = typeof navigator !== 'undefined' && navigator.onLine;
-  const effectiveMaxZoom = pack.maxZoom;
-  const [zoom, setZoom] = useState(() => Math.min(pack.maxZoom, initialZoom ?? getDefaultZoom(pack)));
+  const packMinZoom = Number(pack?.minZoom ?? 5);
+  const packMaxZoom = Number(pack?.maxZoom ?? 12);
+  const effectiveMaxZoom = isOnline ? Math.max(16, packMaxZoom) : packMaxZoom;
+  const [zoom, setZoom] = useState(() => Math.min(effectiveMaxZoom, initialZoom ?? getDefaultZoom(pack)));
   const [tiles, setTiles] = useState([]);
   const [tilesLoading, setTilesLoading] = useState(true);
   const [selectedMachineId, setSelectedMachineId] = useState(() => selectedMachine?.id || selectedMachine?.machineId || null);
@@ -217,7 +228,36 @@ export default function OfflineRouteMap({
   }, [pack, tileCoordinates, tileLoader, worldCenter]);
 
   function zoomBy(delta) {
-    setZoom((current) => Math.min(effectiveMaxZoom, Math.max(pack.minZoom, current + delta)));
+    setZoom((current) => Math.min(effectiveMaxZoom, Math.max(packMinZoom, current + delta)));
+  }
+
+  function focusOnMachine(machine) {
+    const mId = Number(machine.machineId || machine.id);
+    setSelectedMachineId(mId);
+    if (Number.isFinite(machine.latitude) && Number.isFinite(machine.longitude)) {
+      setCenter({ latitude: Number(machine.latitude), longitude: Number(machine.longitude) });
+      setZoom((current) => Math.max(current, Math.min(effectiveMaxZoom, 14)));
+    }
+  }
+
+  function fitAllMachines() {
+    const pts = [...locatedMachines.map((m) => ({ latitude: m.latitude, longitude: m.longitude }))];
+    if (gps && Number.isFinite(gps.latitude) && Number.isFinite(gps.longitude)) {
+      pts.push({ latitude: gps.latitude, longitude: gps.longitude });
+    }
+    const fit = computeFitBounds(pts, VIEW_WIDTH, VIEW_HEIGHT, packMinZoom, effectiveMaxZoom);
+    if (fit) {
+      setCenter(fit.center);
+      setZoom(fit.zoom);
+    } else {
+      setCenter(defaultCenter);
+      setZoom(getDefaultZoom(pack));
+    }
+  }
+
+  function onWheelZoom(event) {
+    if (!event.deltaY) return;
+    zoomBy(event.deltaY < 0 ? 1 : -1);
   }
 
   function onPointerDown(event) {
@@ -253,31 +293,33 @@ export default function OfflineRouteMap({
           <small>{pack.serverSource ? 'بلاطات من خادم الخرائط المحلي' : `${Number(pack.tileCount || 0).toLocaleString('ar-EG')} بلاطة محفوظة`}{isOnline ? ' · وضع تفصيلي متصل' : ` · التكبير ${pack.minZoom}–${pack.maxZoom}`}</small>
         </span>
         <div>
-          <button type="button" onClick={() => zoomBy(-1)} disabled={zoom <= pack.minZoom} aria-label="تصغير الخريطة">−</button>
+          <button type="button" onClick={() => zoomBy(-1)} disabled={zoom <= packMinZoom} aria-label="تصغير الخريطة">−</button>
           <b>{zoom}</b>
           <button type="button" onClick={() => zoomBy(1)} disabled={zoom >= effectiveMaxZoom} aria-label="تكبير الخريطة">+</button>
+          <button type="button" onClick={fitAllMachines} title="عرض كل الماكينات على الخريطة">الكل</button>
           <button
             type="button"
             onClick={() => {
-              if (selectedMachine && Number.isFinite(selectedMachine.latitude) && Number.isFinite(selectedMachine.longitude)) {
-                setCenter({ latitude: selectedMachine.latitude, longitude: selectedMachine.longitude });
-              } else if (gps) {
+              if (gps && Number.isFinite(gps.latitude) && Number.isFinite(gps.longitude)) {
                 setCenter({ latitude: gps.latitude, longitude: gps.longitude });
+                setZoom((current) => Math.max(current, Math.min(effectiveMaxZoom, 14)));
+              } else if (activeMachine && Number.isFinite(activeMachine.latitude) && Number.isFinite(activeMachine.longitude)) {
+                setCenter({ latitude: activeMachine.latitude, longitude: activeMachine.longitude });
               } else {
                 setCenter(defaultCenter);
               }
             }}
           >
-            {selectedMachine ? 'موقع الماكينة' : 'موقعي / المسار'}
+            {gps ? 'موقعي' : 'توسيط'}
           </button>
         </div>
       </div>
-      {outOfBoundsCount > 0 && outOfBoundsCount === locatedMachines.length && (
+      {outOfBoundsCount > 0 && outOfBoundsCount === locatedMachines.length && !isOnline && (
         <p className="rep-map-warning" role="alert">
           تنبيه: مواقع الماكينات تقع خارج نطاق حزمة &quot;{pack.name}&quot;. اختر خريطة مصر العامة أو الحزمة المطابقة لمنطقتك.
         </p>
       )}
-      {pack.maxZoom < 10 && <p className="rep-map-warning">حزمة الخادم المتاحة منخفضة التفاصيل؛ يلزم ملف MBTiles بمستويات تكبير أعلى لعرض الشوارع بدقة.</p>}
+      {!isOnline && packMaxZoom < 10 && <p className="rep-map-warning">حزمة الخادم المتاحة منخفضة التفاصيل؛ يلزم ملف MBTiles بمستويات تكبير أعلى لعرض الشوارع بدقة.</p>}
       <div className="rep-offline-map-canvas">
         <svg
           viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
@@ -285,6 +327,7 @@ export default function OfflineRouteMap({
           aria-label={`خريطة أوفلاين مع ${locatedMachines.length} ماكينة محددة الموقع`}
           onPointerDown={onPointerDown}
           onPointerUp={onPointerUp}
+          onWheel={onWheelZoom}
           onPointerCancel={() => { dragRef.current = null; }}
         >
           <rect width={VIEW_WIDTH} height={VIEW_HEIGHT} fill="#e8efeb" />
@@ -424,12 +467,12 @@ export default function OfflineRouteMap({
                       role="button"
                       tabIndex="0"
                       onClick={() => {
-                        setSelectedMachineId(machine.cardId || machine.id);
-                        onMachineSelect?.(machine);
+                        focusOnMachine(machine);
                       }}
                     >
                       <circle cx={x} cy={y} r={selected ? 14 : 11} fill="#fff" stroke={pinColor} strokeWidth="3.5" />
                       <circle cx={x} cy={y} r="4" fill={pinColor} />
+                      <text x={x} y={y - 16} textAnchor="middle" fill="#13293d" fontSize="10" fontWeight="800" paintOrder="stroke" stroke="#ffffff" strokeWidth="3">{machine.machineCode || machine.code}</text>
                       <title>{`${machine.machineCode || machine.code} · ${machine.arabicName || machine.name_ar || ''}`}</title>
                     </g>
                   );
@@ -478,14 +521,12 @@ export default function OfflineRouteMap({
                 onClick={() => {
                   const mId = Number(machine.machineId || machine.id);
                   setSelectedMachineId(mId);
-                  onMachineSelect?.(machine);
                 }}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
                     const mId = Number(machine.machineId || machine.id);
                     setSelectedMachineId(mId);
-                    onMachineSelect?.(machine);
                   }
                 }}
               >
@@ -494,6 +535,9 @@ export default function OfflineRouteMap({
                 )}
                 <circle cx={x} cy={y} r={selected ? 15 : 12} fill="#fff" stroke={pinColor} strokeWidth="4" />
                 <circle cx={x} cy={y} r="4" fill={pinColor} />
+                {(selected || zoom >= 12) && (
+                  <text x={x} y={y - (selected ? 20 : 16)} textAnchor="middle" fill="#13293d" fontSize="10" fontWeight="800" paintOrder="stroke" stroke="#ffffff" strokeWidth="3">{machine.machineCode || machine.code}</text>
+                )}
                 <title>{`${machine.machineCode || machine.code} · ${machine.arabicName || machine.name_ar || ''} · ${machine.isPublicSite ? 'موقع CIB عام' : machine.isCorrectionPin ? 'موقع مقترح' : machine.isUnverifiedPin ? 'غير مؤكد' : 'معتمد'}`}</title>
               </g>
             );
@@ -520,21 +564,40 @@ export default function OfflineRouteMap({
             <button type="button" className="rep-map-machine-popup-close" aria-label="إغلاق تفاصيل الماكينة" onClick={() => setSelectedMachineId(null)}>×</button>
             <span className="rep-map-machine-status" style={{ '--machine-status-color': getMachineStatus(activeMachine).color }}>
               <i aria-hidden="true" />{getMachineStatus(activeMachine).label}
+              {gps && Number.isFinite(activeMachine.latitude) && Number.isFinite(activeMachine.longitude) && (
+                <> · {Math.round(straightDistance(gps, activeMachine))} م من موقعك</>
+              )}
             </span>
             <strong>{activeMachine.machineCode || activeMachine.code} · {activeMachine.arabicName || activeMachine.name_ar || 'ماكينة'}</strong>
-            <small>{activeMachine.address || 'العنوان غير مسجل'}{(activeMachine.regionName || activeMachine.area) ? ` · ${activeMachine.regionName || activeMachine.area}` : ''}</small>
-            <button
-              type="button"
-              className="rep-button rep-button-primary"
-              disabled={activeMachine.canVisit === false}
-              onClick={() => {
-                if (activeMachine.canVisit !== false) {
-                  onMachineSelect?.({ ...activeMachine, regionName: activeMachine.regionName || activeMachine.area });
-                }
-              }}
-            >
-              {activeMachine.canVisit === false ? 'الزيارة غير متاحة حالياً' : 'ابدأ الزيارة'}
-            </button>
+            <small>
+              {activeMachine.clientName ? `${activeMachine.clientName} · ` : ''}
+              {activeMachine.address || 'العنوان غير مسجل'}
+              {(activeMachine.regionName || activeMachine.area) ? ` · ${activeMachine.regionName || activeMachine.area}` : ''}
+            </small>
+            <div className="rep-map-popup-actions">
+              <button
+                type="button"
+                className="rep-button rep-button-primary"
+                disabled={activeMachine.canVisit === false}
+                onClick={() => {
+                  if (activeMachine.canVisit !== false) {
+                    onMachineSelect?.({ ...activeMachine, regionName: activeMachine.regionName || activeMachine.area });
+                  }
+                }}
+              >
+                {activeMachine.canVisit === false ? 'الزيارة غير متاحة حالياً' : 'ابدأ الزيارة'}
+              </button>
+              {Number.isFinite(activeMachine.latitude) && Number.isFinite(activeMachine.longitude) && (
+                <a
+                  className="rep-map-link"
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${activeMachine.latitude},${activeMachine.longitude}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  توجيه GPS ↗
+                </a>
+              )}
+            </div>
           </aside>
         )}
 
@@ -587,12 +650,22 @@ export default function OfflineRouteMap({
 
       {distanceGroups && distanceGroups.located.length > 0 && (
         <section className="rep-map-nearest-list" aria-label="الماكينات مرتبة حسب المسافة المستقيمة">
-          <strong>الأقرب إلى موقعك · مسافة خط مستقيم فقط</strong>
+          <strong>الأقرب إلى موقعك · اضغط لتحديدها على الخريطة أو بدء الزيارة</strong>
           {distanceGroups.located.map((machine) => (
-            <button key={`near-${machine.cardId || machine.id}`} type="button" onClick={() => onMachineSelect?.({ ...machine, regionName: machine.regionName })} disabled={machine.canVisit === false}>
-              <span><b dir="ltr">{machine.machineCode || machine.code}</b> · {machine.arabicName || machine.name_ar || 'ماكينة'}</span>
-              <small>{Math.round(machine.straightLineDistanceMeters)}م مستقيمة · {machine.regionName || machine.area}</small>
-            </button>
+            <div key={`near-${machine.cardId || machine.id}`} className="rep-map-nearest-row">
+              <button type="button" className="rep-map-nearest-focus" onClick={() => focusOnMachine(machine)}>
+                <span><b dir="ltr">{machine.machineCode || machine.code}</b> · {machine.arabicName || machine.name_ar || 'ماكينة'}</span>
+                <small>{Math.round(machine.straightLineDistanceMeters)}م · {machine.regionName || machine.area}</small>
+              </button>
+              <button
+                type="button"
+                className="rep-button rep-button-primary rep-map-nearest-start"
+                disabled={machine.canVisit === false}
+                onClick={() => onMachineSelect?.({ ...machine, regionName: machine.regionName })}
+              >
+                {machine.canVisit === false ? 'مغلقة' : 'ابدأ'}
+              </button>
+            </div>
           ))}
         </section>
       )}

@@ -2072,6 +2072,7 @@ export function deleteMaintenanceReasonPermanently(reasonId, { force = false } =
         WHERE CAST(selected.value AS INTEGER) = ?
       )
       OR EXISTS (SELECT 1 FROM rep_visit_lines line WHERE line.visit_id = visit.id AND line.reason_id = ?)
+      OR EXISTS (SELECT 1 FROM rep_visit_inspection_details detail WHERE detail.visit_id = visit.id AND detail.reason_id = ?)
     )
     AND (
       visit.card_id IS NULL
@@ -2081,7 +2082,7 @@ export function deleteMaintenanceReasonPermanently(reasonId, { force = false } =
         WHERE card.id = visit.card_id AND card.deleted_at IS NULL AND ord.deleted_at IS NULL
       )
     )
-  `).get(id, id)?.count ?? 0);
+  `).get(id, id, id)?.count ?? 0);
 
   if ((activeCardCount > 0 || activeVisitCount > 0) && !force) {
     throw new HttpError(
@@ -2125,6 +2126,7 @@ export function deleteMaintenanceReasonPermanently(reasonId, { force = false } =
     database.prepare('DELETE FROM maintenance_card_lines WHERE reason_id = ?').run(id);
     database.prepare('DELETE FROM maintenance_card_inspection_details WHERE reason_id = ?').run(id);
     database.prepare('DELETE FROM rep_visit_lines WHERE reason_id = ?').run(id);
+    database.prepare('DELETE FROM rep_visit_inspection_details WHERE reason_id = ?').run(id);
     database.prepare('DELETE FROM maintenance_reason_versions WHERE reason_id = ?').run(id);
     database.prepare('DELETE FROM maintenance_reasons WHERE id = ?').run(id);
 

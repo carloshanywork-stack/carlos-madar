@@ -689,6 +689,27 @@ export function getPendingVisitReviews(database = defaultDatabase) {
       quantityProvenance: line.quantity_provenance,
     });
   }
+  const inspectionRows = database.prepare(`
+    SELECT visit_id, reason_id, reason_label_snapshot, category_snapshot,
+      category_group_id, action_type_id, action_snapshot, part_snapshot, note
+    FROM rep_visit_inspection_details WHERE visit_id IN (${visits.map(() => '?').join(',') || 'NULL'})
+    ORDER BY visit_id, id
+  `).all(...visits.map((visit) => visit.id));
+  const inspectionItemsByVisit = new Map();
+  for (const item of inspectionRows) {
+    const vid = Number(item.visit_id);
+    if (!inspectionItemsByVisit.has(vid)) inspectionItemsByVisit.set(vid, []);
+    inspectionItemsByVisit.get(vid).push({
+      reasonId: Number(item.reason_id),
+      reasonLabel: item.reason_label_snapshot,
+      category: item.category_snapshot,
+      categoryGroupId: item.category_group_id === null ? null : Number(item.category_group_id),
+      actionTypeId: item.action_type_id === null ? null : Number(item.action_type_id),
+      actionName: item.action_snapshot || 'غير مسجّل',
+      part: item.part_snapshot ?? null,
+      note: item.note ?? null,
+    });
+  }
   const photosByVisit = new Map();
   for (const photo of photoRows) {
     if (!photosByVisit.has(Number(photo.visit_id))) photosByVisit.set(Number(photo.visit_id), { before: [], after: [] });
@@ -709,6 +730,7 @@ export function getPendingVisitReviews(database = defaultDatabase) {
       reasonIds: parseJson(visit.reason_ids_json, []), reasonNames: parseJson(visit.reason_ids_json, []).map((id) => namesById.get(Number(id))).filter(Boolean),
       maintenanceLines: linesByVisit.get(Number(visit.id)) ?? [],
       maintenance_lines: linesByVisit.get(Number(visit.id)) ?? [],
+      inspectionItems: inspectionItemsByVisit.get(Number(visit.id)) ?? [],
       notes: visit.notes ?? '', capturedAt: visit.captured_at,
       beforeCapturedAt: visit.before_captured_at, afterCapturedAt: visit.after_captured_at,
       siteDurationSeconds: Number.isFinite(beforeMs) && Number.isFinite(afterMs) && afterMs >= beforeMs
@@ -916,6 +938,53 @@ export function reviewRepVisit(visitIdInput, input, actorId, database = defaultD
         visit.rep_user_id,
         actorId,
       );
+    }
+
+    const visitDetails = database.prepare('SELECT * FROM rep_visit_inspection_details WHERE visit_id = ?').all(visitId);
+    const visitDetailsByReason = new Map(visitDetails.map((item) => [Number(item.reason_id), item]));
+    const existingCardDetails = database.prepare('SELECT * FROM maintenance_card_inspection_details WHERE card_id = ?').all(visit.card_id);
+    const existingCardDetailsByReason = new Map(existingCardDetails.map((item) => [Number(item.reason_id), item]));
+    if (reasonIds.length) {
+      const cardDetailReasons = database.prepare(`
+        SELECT reason.id, reason.name, reason.category, reason.category_group_id,
+          COALESCE(category.name, reason.category) AS category_label
+        FROM maintenance_reasons reason
+        LEFT JOIN maintenance_reason_categories category ON category.id = reason.category_group_id
+        WHERE reason.id IN (${reasonIds.map(() => '?').join(',')})
+      `).all(...reasonIds);
+      const upsertDetail = database.prepare(`
+        INSERT INTO maintenance_card_inspection_details (
+          card_id, reason_id, reason_label_snapshot, category_snapshot, category_group_id,
+          action_type_id, action_snapshot, part_snapshot, note, created_by, updated_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(card_id, reason_id) DO UPDATE SET
+          action_type_id = excluded.action_type_id,
+          action_snapshot = excluded.action_snapshot,
+          part_snapshot = excluded.part_snapshot,
+          note = excluded.note,
+          updated_by = excluded.updated_by,
+          updated_at = CURRENT_TIMESTAMP
+      `);
+      for (const reason of cardDetailReasons) {
+        const rid = Number(reason.id);
+        const repDetail = visitDetailsByReason.get(rid);
+        const existingDetail = existingCardDetailsByReason.get(rid);
+        // Preserve untouched card inspection details, matching maintenance_card_lines semantics.
+        if (!repDetail && existingDetail) continue;
+        upsertDetail.run(
+          visit.card_id,
+          rid,
+          repDetail?.reason_label_snapshot ?? reason.name,
+          repDetail?.category_snapshot ?? reason.category_label,
+          repDetail?.category_group_id ?? reason.category_group_id ?? null,
+          repDetail ? repDetail.action_type_id : null,
+          repDetail?.action_snapshot ?? 'غير مسجّل',
+          repDetail?.part_snapshot ?? null,
+          repDetail?.note ?? null,
+          visit.rep_user_id,
+          actorId,
+        );
+      }
     }
 
     database.prepare(`

@@ -61,26 +61,58 @@ function distanceMeters(first, second) {
   return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
 }
 
-export default function MachineVisitSheet({ machine, repId, repName = '', reasons, gps, gpsError, captureLocation, onStartWork, onStopWork, onClose, onSave, onConfirmLocation, onReportCorrection, onRequestLocationChange }) {
+export default function MachineVisitSheet({ machine, repId, repName = '', reasons, categories = [], actionTypes = [], gps, gpsError, captureLocation, onStartWork, onStopWork, onClose, onSave, onConfirmLocation, onReportCorrection, onRequestLocationChange }) {
   const [notes, setNotes] = useState('');
   const [photos, setPhotos] = useState({ before: [], after: [] });
   const [pendingCaptures, setPendingCaptures] = useState({ before: [], after: [] });
   const [previewPhoto, setPreviewPhoto] = useState(null);
   const [selectedReasonIds, setSelectedReasonIds] = useState(() => {
-    if (Array.isArray(machine?.reasonIds) && machine.reasonIds.length) return machine.reasonIds.map(Number);
-    if (Array.isArray(machine?.reason_ids) && machine.reason_ids.length) return machine.reason_ids.map(Number);
-    return [];
+    const initialIds = Array.isArray(machine?.reasonIds) && machine.reasonIds.length
+      ? machine.reasonIds.map(Number)
+      : Array.isArray(machine?.reason_ids) && machine.reason_ids.length
+        ? machine.reason_ids.map(Number)
+        : [];
+    const lineIds = Array.isArray(machine?.maintenanceLines ?? machine?.maintenance_lines)
+      ? (machine.maintenanceLines ?? machine.maintenance_lines).map((line) => Number(line.reasonId)).filter(Boolean)
+      : [];
+    return [...new Set([...initialIds, ...lineIds])].filter((id) => Number.isSafeInteger(id) && id > 0);
   });
   const [quantities, setQuantities] = useState(() => {
     const initial = {};
-    if (Array.isArray(machine?.maintenance_lines)) {
-      for (const line of machine.maintenance_lines) {
-        if (line.reasonId && line.quantity) initial[Number(line.reasonId)] = line.quantity;
+    const sourceLines = machine?.maintenanceLines ?? machine?.maintenance_lines;
+    if (Array.isArray(sourceLines)) {
+      for (const line of sourceLines) {
+        if (line.reasonId && line.quantity) initial[Number(line.reasonId)] = Number(line.quantity);
       }
     }
     return initial;
   });
-  const [quantityModal, setQuantityModal] = useState(null);
+  const [inspectionDetails, setInspectionDetails] = useState(() => {
+    const initial = {};
+    if (Array.isArray(machine?.inspectionItems)) {
+      for (const item of machine.inspectionItems) {
+        const rid = Number(item.reasonId);
+        if (!rid) continue;
+        initial[rid] = {
+          actionTypeId: item.actionTypeId ? Number(item.actionTypeId) : null,
+          part: item.part ?? '',
+          note: item.note ?? '',
+        };
+      }
+    }
+    return initial;
+  });
+  const [reasonCategoryFilter, setReasonCategoryFilter] = useState('all');
+  const [reasonSearch, setReasonSearch] = useState('');
+  const [expandedDetailIds, setExpandedDetailIds] = useState(() => {
+    const initial = {};
+    if (Array.isArray(machine?.inspectionItems)) {
+      for (const item of machine.inspectionItems) {
+        if (item.part || item.note) initial[Number(item.reasonId)] = true;
+      }
+    }
+    return initial;
+  });
   const [activePhase, setActivePhase] = useState('before');
   const [processingPhase, setProcessingPhase] = useState('');
   const [saving, setSaving] = useState(false);
@@ -481,29 +513,80 @@ export default function MachineVisitSheet({ machine, repId, repName = '', reason
     }
   };
 
+  const availableCategories = (() => {
+    if (Array.isArray(categories) && categories.length) {
+      return categories.map((cat) => ({ key: String(cat.id), id: Number(cat.id), name: cat.name }));
+    }
+    const derived = new Map();
+    for (const reason of reasons || []) {
+      const catId = reason.categoryGroupId ?? reason.category_group_id;
+      const catName = reason.categoryGroupName || reason.category;
+      const key = catId ? String(catId) : String(catName || '');
+      if (key && catName && !derived.has(key)) derived.set(key, { key, id: catId ? Number(catId) : null, name: catName });
+    }
+    return [...derived.values()];
+  })();
+
+  const filteredReasonCatalog = (() => {
+    const term = reasonSearch.trim().toLocaleLowerCase('ar');
+    return (reasons || []).filter((reason) => {
+      const reasonCatKey = (reason.categoryGroupId ?? reason.category_group_id)
+        ? String(reason.categoryGroupId ?? reason.category_group_id)
+        : String(reason.categoryGroupName || reason.category || '');
+      if (reasonCategoryFilter !== 'all' && reasonCatKey !== reasonCategoryFilter) return false;
+      if (!term) return true;
+      return String(reason.name || '').toLocaleLowerCase('ar').includes(term)
+        || String(reason.categoryGroupName || reason.category || '').toLocaleLowerCase('ar').includes(term);
+    });
+  })();
+
   const addReason = (id) => {
     const numId = Number(id);
     if (!numId || selectedReasonIds.includes(numId)) return;
     const reasonObj = (reasons || []).find((r) => Number(r.id) === numId);
-    if (reasonObj && (reasonObj.countable || reasonObj.is_countable)) {
-      setQuantityModal({ reason: reasonObj, initialValue: '', isNew: true });
-      return;
-    }
     setSelectedReasonIds((current) => [...current, numId]);
+    if (reasonObj && (reasonObj.countable || reasonObj.is_countable)) {
+      setQuantities((current) => ({ ...current, [numId]: current[numId] || 1 }));
+    }
   };
 
-  const confirmReasonQuantity = ({ reasonId, quantity }) => {
-    const reason = quantityModal?.reason;
-    if (!reason) return;
-    if (quantityModal.isNew) setSelectedReasonIds((current) => [...current, Number(reasonId)]);
-    setQuantities((current) => ({ ...current, [reasonId]: quantity }));
-    setQuantityModal(null);
+  const setReasonQuantity = (id, value) => {
+    const numId = Number(id);
+    if (value === '') {
+      setQuantities((current) => ({ ...current, [numId]: '' }));
+      return;
+    }
+    const parsed = Number.parseInt(String(value), 10);
+    if (Number.isFinite(parsed)) {
+      setQuantities((current) => ({ ...current, [numId]: Math.max(1, Math.min(999, parsed)) }));
+    }
+  };
+
+  const stepReasonQuantity = (id, delta) => {
+    const numId = Number(id);
+    setQuantities((current) => {
+      const currentValue = Number(current[numId]) || 1;
+      return { ...current, [numId]: Math.max(1, Math.min(999, currentValue + delta)) };
+    });
+  };
+
+  const updateInspectionField = (id, patch) => {
+    const numId = Number(id);
+    setInspectionDetails((current) => ({
+      ...current,
+      [numId]: { actionTypeId: null, part: '', note: '', ...(current[numId] ?? {}), ...patch },
+    }));
   };
 
   const removeReason = (id) => {
     const numId = Number(id);
     setSelectedReasonIds((current) => current.filter((rId) => rId !== numId));
     setQuantities((current) => {
+      const next = { ...current };
+      delete next[numId];
+      return next;
+    });
+    setInspectionDetails((current) => {
       const next = { ...current };
       delete next[numId];
       return next;
@@ -567,6 +650,17 @@ export default function MachineVisitSheet({ machine, repId, repName = '', reason
         }
         maintenanceLines.push({ reasonId: Number(countable.id), quantity: qNum, unit: countable.default_unit ?? countable.unit });
       }
+      const inspectionItems = selectedReasonIds.map((rid) => {
+        const detail = inspectionDetails[rid] ?? {};
+        const part = String(detail.part ?? '').trim();
+        const note = String(detail.note ?? '').trim();
+        return {
+          reasonId: Number(rid),
+          actionTypeId: detail.actionTypeId ? Number(detail.actionTypeId) : null,
+          part: part || null,
+          note: note || null,
+        };
+      });
 
       draftSaved.current = true;
       await onSave({
@@ -574,6 +668,7 @@ export default function MachineVisitSheet({ machine, repId, repName = '', reason
         machineCondition: 'working',
         reasonIds: selectedReasonIds,
         maintenanceLines,
+        inspectionItems,
         notes: notes.trim(),
         beforePhotos: photos.before.map(({ blob, path, sizeBytes, capturedAt: photoCapturedAt }) => blob ?? ({ path, sizeBytes, capturedAt: photoCapturedAt })),
         afterPhotos: photos.after.map(({ blob, path, sizeBytes, capturedAt: photoCapturedAt }) => blob ?? ({ path, sizeBytes, capturedAt: photoCapturedAt })),
@@ -760,6 +855,181 @@ export default function MachineVisitSheet({ machine, repId, repName = '', reason
                 disabled={locationChangeSaving || !gpsFresh}>{locationChangeSaving ? 'جارٍ إرسال الطلب…' : 'إرسال طلب التغيير للموافقة'}</button>
             </div>}
           </section>}
+
+          <section className="rep-form-section rep-reasons-section" aria-label="أسباب وبنود الصيانة">
+            <div className="rep-section-title">
+              <div>
+                <span className="rep-eyebrow">بنود الفحص والصيانة</span>
+                <h3>أسباب الصيانة والكميات</h3>
+              </div>
+              <small>{selectedReasonIds.length ? `محدد: ${selectedReasonIds.length}` : 'اختر من التصنيفات أو ابحث'}</small>
+            </div>
+
+            {availableCategories.length > 0 && (
+              <div className="rep-category-pills" role="tablist" aria-label="تصفية حسب التصنيف الرئيسي">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={reasonCategoryFilter === 'all'}
+                  className={`rep-category-pill ${reasonCategoryFilter === 'all' ? 'active' : ''}`}
+                  onClick={() => setReasonCategoryFilter('all')}
+                >
+                  الكل ({(reasons || []).length})
+                </button>
+                {availableCategories.map((cat) => (
+                  <button
+                    key={cat.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={reasonCategoryFilter === cat.key}
+                    className={`rep-category-pill ${reasonCategoryFilter === cat.key ? 'active' : ''}`}
+                    onClick={() => setReasonCategoryFilter(cat.key)}
+                  >
+                    {cat.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <label className="rep-reason-search">
+              <span aria-hidden="true">⌕</span>
+              <input
+                type="search"
+                value={reasonSearch}
+                onChange={(event) => setReasonSearch(event.target.value)}
+                placeholder="ابحث عن سبب الصيانة أو القطعة..."
+                aria-label="ابحث عن سبب الصيانة"
+              />
+              {reasonSearch && <button type="button" onClick={() => setReasonSearch('')} aria-label="مسح بحث الأسباب">×</button>}
+            </label>
+
+            {filteredReasonCatalog.length > 0 ? (
+              <div className="rep-reason-catalog-grid">
+                {filteredReasonCatalog.map((reason) => {
+                  const rid = Number(reason.id);
+                  const isSelected = selectedReasonIds.includes(rid);
+                  const isCountable = Boolean(reason.countable || reason.is_countable);
+                  const unitLabel = reason.unit === 'set' ? 'طقم' : 'قطعة';
+                  const catName = reason.categoryGroupName || '';
+                  return (
+                    <button
+                      key={rid}
+                      type="button"
+                      className={`rep-reason-chip ${isSelected ? 'selected' : ''}`}
+                      onClick={() => (isSelected ? removeReason(rid) : addReason(rid))}
+                    >
+                      <span>{isSelected ? '✓' : '+'}</span>
+                      <div>
+                        <strong>{reason.name}</strong>
+                        {(catName || isCountable) && (
+                          <small>
+                            {catName}
+                            {catName && isCountable ? ' · ' : ''}
+                            {isCountable ? `بكمية (${unitLabel})` : ''}
+                          </small>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="rep-muted-box">لا توجد أسباب صيانة مطابقة لهذا البحث أو التصنيف.</p>
+            )}
+
+            {selectedReasonIds.length > 0 && (
+              <div className="rep-selected-reasons-list" aria-label="البنود المختارة في الزيارة">
+                {selectedReasonIds.map((rid) => {
+                  const reasonObj = (reasons || []).find((r) => Number(r.id) === rid);
+                  const label = reasonObj?.name ?? `سبب #${rid}`;
+                  const catLabel = reasonObj?.categoryGroupName || '';
+                  const isCountable = Boolean(reasonObj?.countable || reasonObj?.is_countable || quantities[rid]);
+                  const unit = reasonObj?.unit === 'set' ? 'طقم' : 'قطعة';
+                  const detail = inspectionDetails[rid] ?? { actionTypeId: null, part: '', note: '' };
+                  const extraOpen = Boolean(expandedDetailIds[rid]);
+                  return (
+                    <article key={rid} className="rep-selected-reason-card">
+                      <div className="rep-selected-reason-head">
+                        <div>
+                          <strong>{label}</strong>
+                          {catLabel && <small>{catLabel}</small>}
+                        </div>
+                        <button type="button" className="rep-selected-reason-remove" onClick={() => removeReason(rid)} aria-label={`إزالة ${label}`}>حذف</button>
+                      </div>
+
+                      {isCountable && (
+                        <div className="rep-quantity-stepper">
+                          <span>الكمية ({unit})</span>
+                          <div>
+                            <button type="button" onClick={() => stepReasonQuantity(rid, -1)} aria-label="إنقاص الكمية">−</button>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min="1"
+                              max="999"
+                              value={quantities[rid] ?? ''}
+                              onChange={(event) => setReasonQuantity(rid, event.target.value)}
+                              aria-label={`كمية ${label}`}
+                            />
+                            <button type="button" onClick={() => stepReasonQuantity(rid, 1)} aria-label="زيادة الكمية">+</button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="rep-inspection-row">
+                        {actionTypes.length > 0 && (
+                          <label className="rep-inspection-action">
+                            <span>الإجراء المتخذ</span>
+                            <select
+                              value={detail.actionTypeId ? String(detail.actionTypeId) : ''}
+                              onChange={(event) => updateInspectionField(rid, { actionTypeId: event.target.value ? Number(event.target.value) : null })}
+                            >
+                              <option value="">غير مسجّل</option>
+                              {actionTypes.map((action) => (
+                                <option key={action.id} value={action.id}>{action.name}</option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                        <button
+                          type="button"
+                          className="rep-button rep-button-light rep-inspection-extra-toggle"
+                          onClick={() => setExpandedDetailIds((current) => ({ ...current, [rid]: !current[rid] }))}
+                        >
+                          {extraOpen ? 'إخفاء الجزء والملاحظة ▴' : 'تحديد الجزء / ملاحظة البند ▾'}
+                        </button>
+                      </div>
+
+                      {extraOpen && (
+                        <div className="rep-inspection-extra">
+                          <label>
+                            <span>الجزء أو المكوّن (اختياري)</span>
+                            <input
+                              type="text"
+                              maxLength={200}
+                              value={detail.part}
+                              onChange={(event) => updateInspectionField(rid, { part: event.target.value })}
+                              placeholder="مثال: ترانس / كابل / شريط إضاءة"
+                            />
+                          </label>
+                          <label>
+                            <span>ملاحظة فنية للبند (اختياري)</span>
+                            <input
+                              type="text"
+                              maxLength={3000}
+                              value={detail.note}
+                              onChange={(event) => updateInspectionField(rid, { note: event.target.value })}
+                              placeholder="تظهر في تفاصيل الصيانة"
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
 
           <section className="rep-form-section">
             <div className="rep-section-title">

@@ -1,112 +1,112 @@
 {
-  "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/app/dist/esm/web.js": {
-    "file": "assets/web-DZfoLeTm.js",
-    "name": "web",
-    "src": "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/app/dist/esm/web.js",
-    "isDynamicEntry": true,
-    "imports": [
-      "index.html",
-      "_react-vendor-CVUVhvwA.js",
-      "_react-dom-vendor-DCkIBN99.js",
-      "_scheduler-vendor-ihy_ieJ5.js"
-    ]
-  },
-  "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/filesystem/dist/esm/web.js": {
-    "file": "assets/web-AE4iEDVp.js",
-    "name": "web",
-    "src": "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/filesystem/dist/esm/web.js",
-    "isDynamicEntry": true,
-    "imports": [
-      "index.html",
-      "_react-vendor-CVUVhvwA.js",
-      "_react-dom-vendor-DCkIBN99.js",
-      "_scheduler-vendor-ihy_ieJ5.js"
-    ]
-  },
-  "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/geolocation/dist/esm/web.js": {
-    "file": "assets/web-CU9Fu19m.js",
-    "name": "web",
-    "src": "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/geolocation/dist/esm/web.js",
-    "isDynamicEntry": true,
-    "imports": [
-      "index.html",
-      "_react-vendor-CVUVhvwA.js",
-      "_react-dom-vendor-DCkIBN99.js",
-      "_scheduler-vendor-ihy_ieJ5.js"
-    ]
-  },
-  "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/network/dist/esm/web.js": {
-    "file": "assets/web-Dg2z6Wpa.js",
-    "name": "web",
-    "src": "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/network/dist/esm/web.js",
-    "isDynamicEntry": true,
-    "imports": [
-      "index.html",
-      "_react-vendor-CVUVhvwA.js",
-      "_react-dom-vendor-DCkIBN99.js",
-      "_scheduler-vendor-ihy_ieJ5.js"
-    ]
-  },
-  "_react-dom-vendor-DCkIBN99.js": {
-    "file": "assets/react-dom-vendor-DCkIBN99.js",
+  "_react-dom-vendor-DRlbiy03.js": {
+    "file": "assets/react-dom-vendor-DRlbiy03.js",
     "name": "react-dom-vendor",
     "imports": [
-      "_react-vendor-CVUVhvwA.js",
-      "_scheduler-vendor-ihy_ieJ5.js"
+      "_react-vendor-DGbYTHPG.js",
+      "_scheduler-vendor-vkHo-WjO.js"
     ]
   },
-  "_react-vendor-CVUVhvwA.js": {
-    "file": "assets/react-vendor-CVUVhvwA.js",
+  "_react-vendor-DGbYTHPG.js": {
+    "file": "assets/react-vendor-DGbYTHPG.js",
     "name": "react-vendor"
   },
-  "_scheduler-vendor-ihy_ieJ5.js": {
-    "file": "assets/scheduler-vendor-ihy_ieJ5.js",
+  "_scheduler-vendor-vkHo-WjO.js": {
+    "file": "assets/scheduler-vendor-vkHo-WjO.js",
     "name": "scheduler-vendor"
   },
   "index.html": {
-    "file": "assets/index-De79Bvzl.js",
+    "file": "assets/index-Db22PUg1.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
     "imports": [
-      "_react-vendor-CVUVhvwA.js",
-      "_react-dom-vendor-DCkIBN99.js",
-      "_scheduler-vendor-ihy_ieJ5.js"
+      "_react-vendor-DGbYTHPG.js",
+      "_react-dom-vendor-DRlbiy03.js",
+      "_scheduler-vendor-vkHo-WjO.js"
     ],
     "dynamicImports": [
-      "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/app/dist/esm/web.js",
-      "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/filesystem/dist/esm/web.js",
-      "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/geolocation/dist/esm/web.js",
-      "../../../../../home/carlos/Desktop/MADAR/madar-v2/client/node_modules/@capacitor/network/dist/esm/web.js",
+      "node_modules/@capacitor/app/dist/esm/web.js",
+      "node_modules/@capacitor/filesystem/dist/esm/web.js",
+      "node_modules/@capacitor/geolocation/dist/esm/web.js",
+      "node_modules/@capacitor/network/dist/esm/web.js",
       "src/modules/rep/MachineVisitSheet.jsx",
       "src/modules/rep/OfflineMapPanel.jsx"
     ],
     "css": [
-      "assets/index-m5LSPiBJ.css"
+      "assets/index-BDZQLo0X.css"
+    ]
+  },
+  "node_modules/@capacitor/app/dist/esm/web.js": {
+    "file": "assets/web-CYaLFJRb.js",
+    "name": "web",
+    "src": "node_modules/@capacitor/app/dist/esm/web.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_react-vendor-DGbYTHPG.js",
+      "_react-dom-vendor-DRlbiy03.js",
+      "_scheduler-vendor-vkHo-WjO.js"
+    ]
+  },
+  "node_modules/@capacitor/filesystem/dist/esm/web.js": {
+    "file": "assets/web-CTQ5FCe8.js",
+    "name": "web",
+    "src": "node_modules/@capacitor/filesystem/dist/esm/web.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_react-vendor-DGbYTHPG.js",
+      "_react-dom-vendor-DRlbiy03.js",
+      "_scheduler-vendor-vkHo-WjO.js"
+    ]
+  },
+  "node_modules/@capacitor/geolocation/dist/esm/web.js": {
+    "file": "assets/web-DOqDMVI7.js",
+    "name": "web",
+    "src": "node_modules/@capacitor/geolocation/dist/esm/web.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_react-vendor-DGbYTHPG.js",
+      "_react-dom-vendor-DRlbiy03.js",
+      "_scheduler-vendor-vkHo-WjO.js"
+    ]
+  },
+  "node_modules/@capacitor/network/dist/esm/web.js": {
+    "file": "assets/web-XzrqYiM_.js",
+    "name": "web",
+    "src": "node_modules/@capacitor/network/dist/esm/web.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_react-vendor-DGbYTHPG.js",
+      "_react-dom-vendor-DRlbiy03.js",
+      "_scheduler-vendor-vkHo-WjO.js"
     ]
   },
   "src/modules/rep/MachineVisitSheet.jsx": {
-    "file": "assets/MachineVisitSheet-gD-pcVpg.js",
+    "file": "assets/MachineVisitSheet-BI9zFQlJ.js",
     "name": "MachineVisitSheet",
     "src": "src/modules/rep/MachineVisitSheet.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-CVUVhvwA.js",
+      "_react-vendor-DGbYTHPG.js",
       "index.html",
-      "_react-dom-vendor-DCkIBN99.js",
-      "_scheduler-vendor-ihy_ieJ5.js"
+      "_react-dom-vendor-DRlbiy03.js",
+      "_scheduler-vendor-vkHo-WjO.js"
     ]
   },
   "src/modules/rep/OfflineMapPanel.jsx": {
-    "file": "assets/OfflineMapPanel-bWaUIyC_.js",
+    "file": "assets/OfflineMapPanel-q0mh16rX.js",
     "name": "OfflineMapPanel",
     "src": "src/modules/rep/OfflineMapPanel.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_react-vendor-CVUVhvwA.js",
+      "_react-vendor-DGbYTHPG.js",
       "index.html",
-      "_react-dom-vendor-DCkIBN99.js",
-      "_scheduler-vendor-ihy_ieJ5.js"
+      "_react-dom-vendor-DRlbiy03.js",
+      "_scheduler-vendor-vkHo-WjO.js"
     ]
   }
 }

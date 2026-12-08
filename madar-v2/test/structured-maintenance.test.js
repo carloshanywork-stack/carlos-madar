@@ -787,3 +787,79 @@ test('deleteMaintenanceReasonPermanently removes unused reasons and handles link
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM maintenance_card_inspection_details WHERE reason_id = ?').get(used.id).c, 0);
   assert.ok(db.prepare("SELECT 1 FROM audit_log WHERE action = 'delete_permanent' AND entity_type = 'maintenance_reason' AND entity_id = ?").get(used.id));
 });
+
+test('rep catalog, inspectionItems visit sync, supervisor approval, and route snapshot match structured maintenance', async () => {
+  const catalog = repService.getRepFaultReasons(db);
+  assert.ok(Array.isArray(catalog.categories) && catalog.categories.length > 0);
+  assert.ok(Array.isArray(catalog.actionTypes) && catalog.actionTypes.length > 0);
+  const firstReason = catalog.reasons[0];
+  assert.ok('categoryGroupId' in firstReason && 'categoryGroupName' in firstReason);
+
+  const admin = db.prepare("SELECT id FROM users WHERE username = 'admin'").get();
+  const repUser = db.prepare("INSERT INTO users (username, full_name, role, password_hash) VALUES ('rep_insp_tester', 'Rep Insp', 'rep', 'hash')").run();
+  const rep = { id: Number(repUser.lastInsertRowid), role: 'rep', username: 'rep_insp_tester', assignedRegions: ['المعادي'] };
+  const clientId = Number(db.prepare("INSERT INTO clients (code, name, storage_code) VALUES ('CL-REPINSP', 'Client Rep Insp', 'CL-REPINSP')").run().lastInsertRowid);
+  const machineId = Number(db.prepare("INSERT INTO machines (code, name_ar, area, latitude, longitude, is_location_locked, geofence_radius_meters) VALUES ('MC-REPINSP-1', 'ماكينة فحص تفصيلي', 'المعادي', 30.05, 31.24, 1, 100)").run().lastInsertRowid);
+  const orderId = Number(db.prepare("INSERT INTO maintenance_orders (order_code, client_id, area) VALUES ('ORD-REPINSP-1', ?, 'المعادي')").run(clientId).lastInsertRowid);
+  db.prepare('INSERT INTO maintenance_order_reps (order_id, user_id) VALUES (?, ?)').run(orderId, rep.id);
+  const cardId = Number(db.prepare("INSERT INTO maintenance_cards (order_id, machine_id, status) VALUES (?, ?, 'pending')").run(orderId, machineId).lastInsertRowid);
+
+  const actionType = catalog.actionTypes.find((item) => item.code === 'repair') ?? catalog.actionTypes[0];
+  const photoBuffer = await sharp({ create: { width: 40, height: 40, channels: 3, background: '#507080' } }).jpeg().toBuffer();
+  const files = {
+    beforePhotos: [{ buffer: photoBuffer, size: photoBuffer.length, originalname: 'before.jpg' }],
+    afterPhotos: [{ buffer: photoBuffer, size: photoBuffer.length, originalname: 'after.jpg' }],
+  };
+  const now = new Date().toISOString();
+  const visitUuid = randomUUID();
+  const synced = await repService.syncRepVisit(rep, {
+    visitUuid,
+    photoPolicyVersion: 2,
+    cardId,
+    machineCode: 'MC-REPINSP-1',
+    regionName: 'المعادي',
+    machineCondition: 'working',
+    reasonIds: [2, 4],
+    maintenanceLines: [{ reasonId: 4, quantity: 2 }],
+    inspectionItems: [
+      { reasonId: 2, actionTypeId: actionType.id, part: 'مشترك ثلاثي', note: 'ملاحظة المندوب للبند' },
+      { reasonId: 4, actionTypeId: actionType.id, part: 'سبوت ليد', note: 'تم التبديل بنجاح' },
+    ],
+    notes: 'تم العمل',
+    capturedAt: now,
+    beforeCapturedAt: [now],
+    afterCapturedAt: [now],
+    location: { latitude: 30.05, longitude: 31.24, accuracy: 5, updatedAt: now },
+  }, files, db);
+  assert.equal(synced.success, true);
+  assert.equal(synced.inspectionItems.length, 2);
+
+  const pending = supervisorService.getPendingVisitReviews(db);
+  const pendingVisit = pending.find((item) => item.visitUuid === visitUuid);
+  assert.ok(pendingVisit, 'Pending supervisor visit should be listed');
+  assert.equal(pendingVisit.inspectionItems.length, 2);
+  assert.equal(pendingVisit.inspectionItems.find((item) => item.reasonId === 2).part, 'مشترك ثلاثي');
+
+  const approved = supervisorService.reviewRepVisit(pendingVisit.id, { action: 'approve' }, admin.id, db);
+  assert.equal(approved.status, 'approved');
+
+  const cardDetails = db.prepare('SELECT reason_id, action_type_id, action_snapshot, part_snapshot, note FROM maintenance_card_inspection_details WHERE card_id = ? ORDER BY reason_id').all(cardId);
+  assert.deepEqual(cardDetails, [
+    { reason_id: 2, action_type_id: actionType.id, action_snapshot: actionType.name, part_snapshot: 'مشترك ثلاثي', note: 'ملاحظة المندوب للبند' },
+    { reason_id: 4, action_type_id: actionType.id, action_snapshot: actionType.name, part_snapshot: 'سبوت ليد', note: 'تم التبديل بنجاح' },
+  ]);
+
+  // Verify route exposes reasonIds & inspectionItems when card has pre-set data (new second card)
+  const machine2Id = Number(db.prepare("INSERT INTO machines (code, name_ar, area) VALUES ('MC-REPINSP-2', 'ماكينة فحص مسبق', 'المعادي')").run().lastInsertRowid);
+  const card2Id = Number(db.prepare("INSERT INTO maintenance_cards (order_id, machine_id, status) VALUES (?, ?, 'pending')").run(orderId, machine2Id).lastInsertRowid);
+  await maintenance.updateMaintenanceCard(orderId, card2Id, {
+    reasonIds: [2],
+    inspectionItems: [{ reasonId: 2, actionTypeId: actionType.id, part: 'كابل رئيسي', note: 'فحص أولي' }],
+  }, admin.id, db);
+  const route = repService.getRepTodayRoute(rep, db);
+  const routeMachine2 = route.regions.flatMap((r) => r.machines).find((m) => m.cardId === card2Id);
+  assert.ok(routeMachine2);
+  assert.deepEqual(routeMachine2.reasonIds, [2]);
+  assert.equal(routeMachine2.inspectionItems.length, 1);
+  assert.equal(routeMachine2.inspectionItems[0].part, 'كابل رئيسي');
+});

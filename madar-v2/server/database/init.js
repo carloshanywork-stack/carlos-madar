@@ -3726,6 +3726,7 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateRepCustodyOperations(database);
     migrateMaintenanceCardArchiving(database);
     migrateCibPublicSites(database);
+    migrateRepVisitInspectionDetails(database);
 
     const hasUsers = database.prepare('SELECT 1 FROM users LIMIT 1').get();
 
@@ -4304,6 +4305,38 @@ export function migrateWorkshopInventoryModes(database) {
     }
 
     database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(workshopInventoryModesMigration);
+  })();
+}
+
+export const repVisitInspectionDetailsMigration = '20261208-rep-visit-inspection-details';
+
+/** Persist structured action, part, and item notes submitted by field reps per visit reason. */
+export function migrateRepVisitInspectionDetails(database) {
+  database.transaction(() => {
+    if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+      .get(repVisitInspectionDetailsMigration)) return;
+
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS rep_visit_inspection_details (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        visit_id INTEGER NOT NULL REFERENCES rep_visits(id) ON DELETE CASCADE,
+        reason_id INTEGER NOT NULL REFERENCES maintenance_reasons(id),
+        reason_label_snapshot TEXT NOT NULL,
+        category_snapshot TEXT NOT NULL,
+        category_group_id INTEGER REFERENCES maintenance_reason_categories(id),
+        action_type_id INTEGER REFERENCES maintenance_action_types(id),
+        action_snapshot TEXT NOT NULL DEFAULT 'غير مسجّل',
+        part_snapshot TEXT,
+        note TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (visit_id, reason_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_rep_visit_inspection_details_reason
+        ON rep_visit_inspection_details(reason_id, visit_id);
+    `);
+
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(repVisitInspectionDetailsMigration);
   })();
 }
 
