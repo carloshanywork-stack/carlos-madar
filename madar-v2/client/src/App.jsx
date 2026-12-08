@@ -4,6 +4,7 @@ import AppShell from './components/layout/AppShell.jsx';
 import LoadingState from './components/ui/LoadingState.jsx';
 import SignInPage from './modules/auth/SignInPage.jsx';
 import { api } from './lib/api.js';
+import { hardReloadWithCacheReset, isChunkLoadError, recoverFromChunkError } from './lib/chunk-recovery.js';
 import { mediaCache } from './lib/cache/media-cache.js';
 import { clearNativeSession, isNativeRepApp } from './modules/rep/native-session.js';
 import NativePermissionGate from './NativePermissionGate.jsx';
@@ -67,7 +68,7 @@ function BusinessRoutes({ user }) {
   const staffHubAccountingTabs = new Set(['staff', 'employees', 'employee', 'directory', 'attendance', 'live', 'overtime', 'monthly', 'payroll']);
   const legacyAccountingTab = staffHubAccountingTabs.has(accountingTab);
   return (
-    <RoutePageErrorBoundary key={location.pathname}>
+    <RoutePageErrorBoundary key={`${location.pathname}${location.search}`}>
       <Suspense fallback={<LoadingState label="جارٍ تحميل الصفحة" />}>
         <Routes>
           <Route path="/" element={<DashboardPage canViewFinance={canViewFinance} />} />
@@ -98,14 +99,20 @@ function BusinessRoutes({ user }) {
 }
 
 class RoutePageErrorBoundary extends React.Component {
-  state = { failed: false };
+  state = { failed: false, errorMessage: '' };
 
-  static getDerivedStateFromError() {
-    return { failed: true };
+  static getDerivedStateFromError(error) {
+    return {
+      failed: true,
+      errorMessage: error?.message ? String(error.message) : '',
+    };
   }
 
   componentDidCatch(error, info) {
     console.error(`MADAR route failed to render: ${window.location.pathname}`, error, info.componentStack);
+    if (isChunkLoadError(error)) {
+      recoverFromChunkError(window);
+    }
   }
 
   render() {
@@ -114,9 +121,27 @@ class RoutePageErrorBoundary extends React.Component {
       <section className="madar-panel madar-panel-pad madar-section" role="alert">
         <h1 className="madar-section-title">تعذر فتح هذا القسم</h1>
         <p className="madar-muted">حدث خطأ أثناء تحميل الصفحة. لم يتم تغيير أي بيانات.</p>
-        <button className="madar-button madar-button-secondary" type="button" onClick={() => window.location.reload()}>
-          إعادة تحميل الصفحة
-        </button>
+        {this.state.errorMessage && (
+          <p className="madar-small madar-muted" dir="ltr" style={{ unicodeBidi: 'plaintext', marginBottom: '0.75rem' }}>
+            {this.state.errorMessage}
+          </p>
+        )}
+        <div className="madar-inline-wrap">
+          <button
+            className="madar-button madar-button-secondary"
+            type="button"
+            onClick={() => { void hardReloadWithCacheReset(window); }}
+          >
+            إعادة تحميل الصفحة
+          </button>
+          <button
+            className="madar-button madar-button-ghost"
+            type="button"
+            onClick={() => window.location.assign('/')}
+          >
+            العودة للرئيسية
+          </button>
+        </div>
       </section>
     );
   }

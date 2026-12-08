@@ -67,12 +67,20 @@ test('maintenance triggers queue in the same transaction and rollback safely',()
 });
 
 test('chunk recovery reloads once, preserves offline operation and never loops without storage',async()=>{
- globalThis.__MADAR_BUILD_VERSION__='fixture';const {installChunkRecovery}=await import('../client/src/lib/chunk-recovery.js');
+ globalThis.__MADAR_BUILD_VERSION__='fixture';const {installChunkRecovery,isChunkLoadError,recoverFromChunkError}=await import('../client/src/lib/chunk-recovery.js');
  let handler;let reloads=0;let prevented=0;const values=new Map();
  const target={addEventListener:(n,h)=>{assert.equal(n,'vite:preloadError');handler=h;},navigator:{onLine:true},sessionStorage:{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)},location:{reload:()=>reloads++}};
  installChunkRecovery(target);handler({preventDefault:()=>prevented++});handler({preventDefault:()=>prevented++});assert.equal(reloads,1);assert.equal(prevented,1);
  values.clear();target.navigator.onLine=false;handler({preventDefault:()=>prevented++});assert.equal(reloads,1);
  target.navigator.onLine=true;target.sessionStorage.getItem=()=>{throw Error('blocked');};handler({});assert.equal(reloads,1);
+ assert.equal(isChunkLoadError(new TypeError('Failed to fetch dynamically imported module: https://host/assets/MaintenancePage.js')),true);
+ assert.equal(isChunkLoadError(new Error('Importing a module script failed.')),true);
+ assert.equal(isChunkLoadError(new Error('Validation error')),false);
+ values.clear();
+ const directTarget={navigator:{onLine:true},sessionStorage:{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)},location:{reload:()=>reloads++}};
+ assert.equal(recoverFromChunkError(directTarget),true);
+ assert.equal(recoverFromChunkError(directTarget),false);
+ assert.equal(reloads,2);
 });
 
 test('actual HTTP missing assets return 404 while SPA navigation remains usable',async()=>{
