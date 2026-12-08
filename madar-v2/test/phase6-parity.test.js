@@ -416,7 +416,7 @@ test('V2 parity operations cover imports, area maintenance, HR, exports, users, 
   assert.ok(multipleReasonsSlide.includes(`1. ${reasonList.body[0].name}`));
   assert.ok(multipleReasonsSlide.includes(`2. ${reasonList.body[1].name}`));
   assert.match(multipleReasonsSlide, /<a:pPr[^>]*rtl="1"/);
-  assert.match(multipleReasonsSlide, /sz="1250"/);
+  assert.match(multipleReasonsSlide, /sz="950"/);
   const restoreSingleReason = await request(`/api/maintenance/orders/${order.body.id}/cards/${arabicNameCard.id}`, json('PATCH', {
     reasonId: reasonList.body[0].id,
   }));
@@ -638,10 +638,9 @@ test('V2 parity operations cover imports, area maintenance, HR, exports, users, 
   const latestOrder = await request(`/api/maintenance/orders/${order.body.id}`);
   const completedCards = latestOrder.body.cards.filter((item) => item.status === 'completed');
   const completedCardCount = completedCards.length;
-  const inspectionDetailCount = completedCards.filter((item) => item.maintenance_lines?.length).length;
   assert.equal(singlePptxEntries.filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).length,
-    completedCardCount + inspectionDetailCount + 3,
-    'the per-order deck should include a cover, index, area divider, completed-card slides, and reportable inspection details');
+    completedCardCount + 3,
+    'the per-order deck should include a cover, index, area divider, and one slide per completed machine');
   const coverSlide = (await readZipEntry(pptx.body, 'ppt/slides/slide1.xml')).toString('utf8');
   assert.match(coverSlide, new RegExp(`إجمالي الماكينات المشمولة: ${completedCardCount} ماكينة ATM`));
   assert.doesNotMatch(coverSlide, /PARITY-PENDING|ماكينة معلقة بدون صور/);
@@ -675,8 +674,9 @@ test('V2 parity operations cover imports, area maintenance, HR, exports, users, 
   const inspectionSlides = await Promise.all(singlePptxEntries
     .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
     .map((name) => readZipEntry(pptx.body, name).then((xml) => xml.toString('utf8'))));
-  const firstInspectionSlide = inspectionSlides.find((slide) => slide.includes('بنود الفحص الفني المسجلة'));
-  assert.ok(firstInspectionSlide, 'reportable inspection details should be included in the per-order deck');
+  const firstInspectionSlide = inspectionSlides.find((slide) => slide.includes('بنود الفحص الفني'));
+  assert.ok(firstInspectionSlide, 'reportable inspection details should be included on a machine slide');
+  assert.doesNotMatch(inspectionSlides.join('\n'), /بنود الفحص الفني المسجلة/, 'inspection details should not create a standalone slide');
   assert.doesNotMatch(firstInspectionSlide, /ملاحظة تُحفظ قبل إعادة التحميل/);
   const bulkPptx = await request('/api/maintenance/export/pptx', {
     ...json('POST', {
@@ -691,13 +691,12 @@ test('V2 parity operations cover imports, area maintenance, HR, exports, users, 
   assert.match(bulkPptx.response.headers.get('content-disposition'), /filename\*=UTF-8''Madar_Report_/);
   assert.equal(bulkPptx.body.subarray(0, 2).toString(), 'PK');
   const bulkPptxEntries = zipEntryNames(bulkPptx.body);
-  assert.equal(bulkPptxEntries.filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).length, 5,
-    'a filtered, area-grouped deck should include the matching machine slide and its reportable inspection details');
+  assert.equal(bulkPptxEntries.filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).length, 4,
+    'a filtered, area-grouped deck should include reportable inspection details on the matching machine slide');
   const machineSlide = (await readZipEntry(bulkPptx.body, 'ppt/slides/slide4.xml')).toString('utf8');
   assert.match(machineSlide, /1\./);
   assert.ok(machineSlide.includes(reasonList.body[0].name), 'the filtered machine slide should show its maintenance reason under the machine name');
-  const bulkInspectionSlide = (await readZipEntry(bulkPptx.body, 'ppt/slides/slide5.xml')).toString('utf8');
-  assert.match(bulkInspectionSlide, /بنود الفحص الفني المسجلة/);
+  assert.match(machineSlide, /بنود الفحص الفني/);
   const coverSlideXml = (await readZipEntry(bulkPptx.body, 'ppt/slides/slide1.xml')).toString('utf8');
   assert.match(coverSlideXml, /hlinkClick/, 'area page number on the cover should be clickable');
   const indexSlideXml = (await readZipEntry(bulkPptx.body, 'ppt/slides/slide3.xml')).toString('utf8');
@@ -1031,8 +1030,8 @@ test('maintenance reasons support audited soft deactivation and area analysis ex
 
   const queryPptx = await request(`/api/maintenance/export/pptx?orderIds=${order.body.id}&reasonId=${reasonId}&groupBy=reason&showReasonFooter=true`);
   assert.equal(queryPptx.response.status, 200, JSON.stringify(queryPptx.body));
-  assert.equal(zipEntryNames(queryPptx.body).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).length, 6,
-    'GET query parameters should support an explicit order and optional reason filter with mandatory area divider and inspection details');
+  assert.equal(zipEntryNames(queryPptx.body).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).length, 5,
+    'GET query parameters should support an explicit order and optional reason filter while keeping inspection details on the machine slide');
   const coverSlide = (await readZipEntry(queryPptx.body, 'ppt/slides/slide1.xml')).toString('utf8');
   assert.match(coverSlide, /تقرير صيانة الشهر/);
   assert.match(coverSlide, /ماكينات الصراف الآلي \(ATM Maintenance\)/);
@@ -1048,7 +1047,7 @@ test('maintenance reasons support audited soft deactivation and area analysis ex
   assert.doesNotMatch(coverSlide, /MADAR|FIELD MAINTENANCE|رقم الأمر|عدد أوامر الصيانة|عدد الماكينات في التقرير|شهر التقرير/);
   const areaDividerSlide = (await readZipEntry(queryPptx.body, 'ppt/slides/slide2.xml')).toString('utf8');
   assert.match(areaDividerSlide, /مدينة التحليل/);
-  assert.match(areaDividerSlide, /صفحة 2 من 6/);
+  assert.match(areaDividerSlide, /صفحة 2 من 5/);
   const indexSlide = (await readZipEntry(queryPptx.body, 'ppt/slides/slide3.xml')).toString('utf8');
   assert.match(indexSlide, /فهرس الماكينات/);
   assert.match(indexSlide, /ANALYSIS-01/);
@@ -1056,24 +1055,19 @@ test('maintenance reasons support audited soft deactivation and area analysis ex
   assert.doesNotMatch(indexSlide, /سبب الصيانة/);
   const reasonDividerSlide = (await readZipEntry(queryPptx.body, 'ppt/slides/slide4.xml')).toString('utf8');
   assert.match(reasonDividerSlide, /الأسباب/);
-  assert.match(reasonDividerSlide, /صفحة 4 من 6/);
+  assert.match(reasonDividerSlide, /صفحة 4 من 5/);
   const indexedMachineSlide = (await readZipEntry(queryPptx.body, 'ppt/slides/slide5.xml')).toString('utf8');
   assert.ok(indexedMachineSlide.includes('1. سبب تحليل معدّل'));
-  assert.match(indexedMachineSlide, /sz="1550"/);
+  assert.match(indexedMachineSlide, /sz="1700"/);
   assert.match(indexedMachineSlide, /<a:pPr[^>]*rtl="1"/);
-  assert.match(indexedMachineSlide, /<a:off x="1645920" y="146304"\/><a:ext cx="6035040" cy="777240"\/>/);
-  assert.match(indexedMachineSlide, /<a:off x="7863840" y="164592"\/><a:ext cx="3931920" cy="685800"\/>/);
-  assert.match(indexedMachineSlide, /<a:off x="6071616" y="1234440"\/><a:ext cx="36576" cy="5166360"\/>/);
   assert.match(indexedMachineSlide, /algn="ctr"/);
-  assert.doesNotMatch(indexedMachineSlide, /سبب الصيانة/);
   assert.match(indexedMachineSlide, /After/);
   assert.match(indexedMachineSlide, /Before/);
-  assert.doesNotMatch(indexedMachineSlide, /MADAR|رقم الأمر|ماكينة التحليل|الفنيون|ملاحظات فنية|ملاحظات الزيارة/);
-  assert.match(indexedMachineSlide, /صفحة 5 من 6/);
-  const inspectionSlide = (await readZipEntry(queryPptx.body, 'ppt/slides/slide6.xml')).toString('utf8');
-  assert.match(inspectionSlide, /بنود الفحص الفني المسجلة/);
-  assert.match(inspectionSlide, /ملاحظة فنية للاختبار/);
-  assert.doesNotMatch(inspectionSlide, /ملاحظة داخلية لا تظهر في التقرير/);
+  assert.doesNotMatch(indexedMachineSlide, /MADAR|رقم الأمر|ماكينة التحليل|الفنيون|ملاحظات الزيارة/);
+  assert.match(indexedMachineSlide, /بنود الفحص الفني/);
+  assert.match(indexedMachineSlide, /ملاحظة فنية للاختبار/);
+  assert.doesNotMatch(indexedMachineSlide, /ملاحظة داخلية لا تظهر في التقرير/);
+  assert.match(indexedMachineSlide, /صفحة 5 من 5/);
 
   const filteredAnalysis = await request(`/api/maintenance/analysis/areas?from=2026-02-01&to=2026-02-28&reasonId=${reasonId}`);
   assert.equal(filteredAnalysis.response.status, 200, JSON.stringify(filteredAnalysis.body));

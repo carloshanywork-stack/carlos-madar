@@ -532,8 +532,9 @@ function addReasonDividerSlide(pptx, groupName, entries, pageNumber, pageCount, 
 
 function maintenanceInspectionEntries(card) {
   return (card.maintenance_lines ?? []).map((line) => {
-    const label = String(line.category ?? '').trim() || 'بند فحص';
+    const label = String(line.label ?? '').trim() || String(line.category ?? '').trim() || 'بند فحص';
     const details = [
+      line.category && line.category !== label ? `التصنيف: ${line.category}` : '',
       maintenanceLineText(line.label, line),
       line.action ? `الإجراء: ${line.action}` : 'الإجراء: غير مسجّل',
       line.part ? `الجزء: ${line.part}` : '',
@@ -577,7 +578,7 @@ async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo,
     if (line) unusedInspectionLines.delete(line);
     const inspection = line ? maintenanceInspectionEntries({ maintenance_lines: [line] })[0] : null;
     return {
-      label: `${index + 1}. ${inspection?.label || reason.name}`,
+      label: `${index + 1}. ${reason.name}`,
       note: inspection?.note || '',
     };
   });
