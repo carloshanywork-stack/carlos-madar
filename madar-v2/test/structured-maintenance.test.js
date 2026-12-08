@@ -218,7 +218,8 @@ test('categorized inspection details preserve snapshots while reports include on
   assert.equal(await countPowerPointSlides(annotatedPptx.buffer), 4, 'Inspection details share the machine slide instead of adding a fifth slide.');
   assert.equal(pptxTexts.some((text) => text.includes('بنود الفحص الفني المسجلة')), false, 'The separate inspection slide is removed.');
   assert.equal(pptxTexts.some((text) => text.includes('فحص شريط الإضاءة')), true, 'Deactivated catalog entries remain visible in historical exports.');
-  assert.equal(pptxTexts.some((text) => text.includes('ملاحظة بند سرية')), true);
+  assert.equal(pptxTexts.some((text) => text.includes('ملاحظة بند سرية')), false);
+  assert.equal(pptxTexts.some((text) => /التصنيف:|الإجراء:|الجزء:|بنود الفحص الفني/.test(text)), false);
   assert.equal(pptxTexts.some((text) => text.includes('ملاحظة زيارة سرية') || text.includes('ملاحظة بطاقة محدثة')), false);
   assert.equal(pptxTexts.some((text) => text.includes('متابعة داخلية الشهر القادم')), false);
 
@@ -229,8 +230,10 @@ test('categorized inspection details preserve snapshots while reports include on
   const longNotePptx = await exportModule.buildMaintenancePptxExport({ orderIds: [orderId] }, db);
   const longNoteSlideTexts = await readAllSlideTexts(longNotePptx.buffer);
   const longNoteSpeakerNotes = await readAllPowerPointNotes(longNotePptx.buffer);
-  assert.equal(longNoteSlideTexts.some((text) => text.includes('التفاصيل الكاملة في ملاحظات هذه الشريحة.')), true);
-  assert.equal(longNoteSpeakerNotes.join(' ').includes(longTechnicalNote), true, 'The complete long inspection note remains in the same slide speaker notes.');
+  assert.equal(longNoteSlideTexts.some((text) => text.includes(longTechnicalNote)), false,
+    'PowerPoint machine slides do not expose technical inspection notes.');
+  assert.equal(longNoteSpeakerNotes.join(' ').includes(longTechnicalNote), false,
+    'Technical inspection notes are not duplicated into PowerPoint speaker notes.');
 });
 
 test('legacy card backfill uses explicit defaults once, preserves explicit lines and snapshots, and reruns safely', () => {
