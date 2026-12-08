@@ -49,6 +49,7 @@ import {
   purgeTestMockMaintenanceMachine,
   deactivateMachine,
   deactivateMaintenanceReason,
+  deleteMaintenanceReasonPermanently,
   deleteMaintenanceCard,
   deleteCardPhoto,
   restoreCardPhotoDeletion,
@@ -506,8 +507,23 @@ router.patch('/reasons/:id', requireRole('admin'), (req, res, next) => {
   catch (error) { next(error); }
 });
 router.delete('/reasons/:id', requireRole('admin'), (req, res, next) => {
-  try { res.json(deactivateMaintenanceReason(req.params.id, requestActorId(req))); }
-  catch (error) { next(error); }
+  try {
+    const permanentFlag = req.query.permanent;
+    const forceFlag = req.query.force;
+    if (permanentFlag !== undefined && !['true', 'false', '1', '0'].includes(String(permanentFlag))) {
+      throw new HttpError(400, 'permanent must be true or false.');
+    }
+    if (forceFlag !== undefined && !['true', 'false', '1', '0'].includes(String(forceFlag))) {
+      throw new HttpError(400, 'force must be true or false.');
+    }
+    const permanent = permanentFlag === 'true' || permanentFlag === '1';
+    const force = forceFlag === 'true' || forceFlag === '1';
+    if (permanent) {
+      res.json(deleteMaintenanceReasonPermanently(req.params.id, { force }, requestActorId(req)));
+      return;
+    }
+    res.json(deactivateMaintenanceReason(req.params.id, requestActorId(req)));
+  } catch (error) { next(error); }
 });
 
 router.get('/analysis/areas', (req, res, next) => {

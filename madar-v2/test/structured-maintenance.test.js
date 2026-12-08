@@ -745,3 +745,45 @@ test('secondary reasons remain searchable while replaced totals exclude pending 
   assert.ok(completed.some(r=>r['بند الصيانة / القطعة']==='Regression spot' && r['إجمالي الكمية المستبدلة']===3));
   assert.ok(!completed.some(r=>r['بند الصيانة / القطعة']==='Regression required transformer'));
 });
+
+test('deleteMaintenanceReasonPermanently removes unused reasons and handles linked cards safely', async () => {
+  const admin = db.prepare("SELECT id FROM users WHERE username = 'admin'").get();
+  const unused = maintenance.createMaintenanceReason({ name: 'سبب مؤقت للحذف النهائي' }, admin.id, db);
+  maintenance.updateMaintenanceReason(unused.id, { name: 'سبب مؤقت للحذف النهائي المعدل' }, admin.id, db);
+  const removedUnused = maintenance.deleteMaintenanceReasonPermanently(unused.id, {}, admin.id, db);
+  assert.equal(removedUnused.deleted, true);
+  assert.equal(removedUnused.permanent, true);
+  assert.equal(db.prepare('SELECT 1 FROM maintenance_reasons WHERE id = ?').get(unused.id), undefined);
+  assert.equal(db.prepare('SELECT COUNT(*) AS c FROM maintenance_reason_versions WHERE reason_id = ?').get(unused.id).c, 0);
+
+  const used = maintenance.createMaintenanceReason({ name: 'سبب مرتبط للحذف النهائي' }, admin.id, db);
+  const other = maintenance.createMaintenanceReason({ name: 'سبب آخر متبقي' }, admin.id, db);
+  const clientId = Number(db.prepare("INSERT INTO clients (code, name, storage_code) VALUES ('CL-DELR', 'Client Delete Reason', 'CL-DELR')").run().lastInsertRowid);
+  const machineId = Number(db.prepare("INSERT INTO machines (code, name_ar, area) VALUES ('MC-DELR', 'ماكينة حذف سبب', 'القاهرة')").run().lastInsertRowid);
+  const orderId = Number(db.prepare("INSERT INTO maintenance_orders (order_code, client_id, area) VALUES ('ORD-DELR', ?, 'القاهرة')").run(clientId).lastInsertRowid);
+  const cardId = Number(db.prepare("INSERT INTO maintenance_cards (order_id, machine_id, status) VALUES (?, ?, 'pending')").run(orderId, machineId).lastInsertRowid);
+  await maintenance.updateMaintenanceCard(orderId, cardId, {
+    reasonIds: [used.id, other.id],
+    inspectionItems: [
+      { reasonId: used.id, part: 'جزء تجريبي' },
+      { reasonId: other.id, part: 'جزء آخر' },
+    ],
+  }, admin.id, db);
+
+  assert.throws(
+    () => maintenance.deleteMaintenanceReasonPermanently(used.id, { force: false }, admin.id, db),
+    (err) => err.status === 409 && err.apiCode === 'REASON_IN_USE' && err.details.activeCardCount === 1,
+  );
+  assert.ok(db.prepare('SELECT 1 FROM maintenance_reasons WHERE id = ?').get(used.id));
+
+  const forced = maintenance.deleteMaintenanceReasonPermanently(used.id, { force: true }, admin.id, db);
+  assert.equal(forced.deleted, true);
+  assert.equal(forced.removedFromCards, 1);
+  assert.equal(db.prepare('SELECT 1 FROM maintenance_reasons WHERE id = ?').get(used.id), undefined);
+  const updatedCard = db.prepare('SELECT reason_id, reason_ids_json FROM maintenance_cards WHERE id = ?').get(cardId);
+  assert.equal(updatedCard.reason_id, other.id);
+  assert.deepEqual(JSON.parse(updatedCard.reason_ids_json), [other.id]);
+  assert.equal(db.prepare('SELECT COUNT(*) AS c FROM maintenance_card_lines WHERE reason_id = ?').get(used.id).c, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS c FROM maintenance_card_inspection_details WHERE reason_id = ?').get(used.id).c, 0);
+  assert.ok(db.prepare("SELECT 1 FROM audit_log WHERE action = 'delete_permanent' AND entity_type = 'maintenance_reason' AND entity_id = ?").get(used.id));
+});

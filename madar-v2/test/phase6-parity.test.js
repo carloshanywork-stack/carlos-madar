@@ -1124,6 +1124,18 @@ test('maintenance reasons support audited soft deactivation and area analysis ex
   assert.equal(db.prepare('SELECT reason_id FROM maintenance_cards WHERE id = ?').get(completedCard.id).reason_id, reasonId);
   assert.deepEqual(db.prepare(`SELECT action FROM audit_log WHERE entity_type = 'maintenance_reason' AND entity_id = ? ORDER BY id`)
     .all(reasonId).map((entry) => entry.action), ['create', 'update', 'deactivate', 'update']);
+
+  const blockedDelete = await request(`/api/maintenance/reasons/${reasonId}?permanent=true`, { method: 'DELETE' });
+  assert.equal(blockedDelete.response.status, 409);
+  assert.equal(blockedDelete.body.code, 'REASON_IN_USE');
+  assert.equal(blockedDelete.body.details.activeCardCount, 1);
+
+  const forcedDelete = await request(`/api/maintenance/reasons/${reasonId}?permanent=true&force=true`, { method: 'DELETE' });
+  assert.equal(forcedDelete.response.status, 200, JSON.stringify(forcedDelete.body));
+  assert.equal(forcedDelete.body.deleted, true);
+  assert.equal(forcedDelete.body.permanent, true);
+  assert.equal(db.prepare('SELECT 1 FROM maintenance_reasons WHERE id = ?').get(reasonId), undefined);
+  assert.equal(db.prepare('SELECT reason_id FROM maintenance_cards WHERE id = ?').get(completedCard.id).reason_id, null);
 });
 
 test('area maintenance notes show the latest eligible note, export styled area groups, and clear notes with audit', async () => {

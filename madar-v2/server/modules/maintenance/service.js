@@ -2018,6 +2018,137 @@ export function deactivateMaintenanceReason(reasonId, actorId = null, database =
   return { ...reason, active: 0 };
 }
 
+function stripReasonIdFromJson(rawJson, reasonIdToRemove) {
+  let parsed = [];
+  try {
+    const candidate = JSON.parse(rawJson || '[]');
+    if (Array.isArray(candidate)) parsed = candidate;
+  } catch {
+    parsed = [];
+  }
+  const filtered = [];
+  const seen = new Set();
+  for (const item of parsed) {
+    const numeric = Number(item);
+    if (!Number.isSafeInteger(numeric) || numeric < 1 || numeric === reasonIdToRemove || seen.has(numeric)) continue;
+    seen.add(numeric);
+    filtered.push(numeric);
+  }
+  return filtered;
+}
+
+export function deleteMaintenanceReasonPermanently(reasonId, { force = false } = {}, actorId = null, database = db) {
+  const id = positiveId(reasonId, 'reasonId');
+  const reason = database.prepare(`
+    SELECT id, name, active, category, category_group_id AS categoryGroupId,
+      action_meaning AS actionMeaning, is_countable AS countable, unit, created_at
+    FROM maintenance_reasons WHERE id = ?
+  `).get(id);
+  if (!reason) throw new HttpError(404, 'Maintenance reason was not found.');
+
+  const activeCardCount = Number(database.prepare(`
+    SELECT COUNT(DISTINCT card.id) AS count
+    FROM maintenance_cards card
+    JOIN maintenance_orders ord ON ord.id = card.order_id
+    WHERE card.deleted_at IS NULL
+      AND ord.deleted_at IS NULL
+      AND (
+        card.reason_id = ?
+        OR EXISTS (
+          SELECT 1 FROM json_each(COALESCE(card.reason_ids_json, '[]')) selected
+          WHERE CAST(selected.value AS INTEGER) = ?
+        )
+        OR EXISTS (SELECT 1 FROM maintenance_card_lines line WHERE line.card_id = card.id AND line.reason_id = ?)
+        OR EXISTS (SELECT 1 FROM maintenance_card_inspection_details detail WHERE detail.card_id = card.id AND detail.reason_id = ?)
+      )
+  `).get(id, id, id, id)?.count ?? 0);
+
+  const activeVisitCount = Number(database.prepare(`
+    SELECT COUNT(DISTINCT visit.id) AS count
+    FROM rep_visits visit
+    WHERE (
+      EXISTS (
+        SELECT 1 FROM json_each(COALESCE(visit.reason_ids_json, '[]')) selected
+        WHERE CAST(selected.value AS INTEGER) = ?
+      )
+      OR EXISTS (SELECT 1 FROM rep_visit_lines line WHERE line.visit_id = visit.id AND line.reason_id = ?)
+    )
+    AND (
+      visit.card_id IS NULL
+      OR EXISTS (
+        SELECT 1 FROM maintenance_cards card
+        JOIN maintenance_orders ord ON ord.id = card.order_id
+        WHERE card.id = visit.card_id AND card.deleted_at IS NULL AND ord.deleted_at IS NULL
+      )
+    )
+  `).get(id, id)?.count ?? 0);
+
+  if ((activeCardCount > 0 || activeVisitCount > 0) && !force) {
+    throw new HttpError(
+      409,
+      `سبب الصيانة «${reason.name}» مرتبط حالياً بـ ${activeCardCount} بطاقة صيانة و${activeVisitCount} زيارة ميدانية. يمكنك تعطيله للحفاظ على السجلات أو تأكيد الحذف النهائي لإزالته منها.`,
+      { apiCode: 'REASON_IN_USE', details: { activeCardCount, activeVisitCount } },
+    );
+  }
+
+  database.transaction(() => {
+    const affectedCards = database.prepare(`
+      SELECT id, reason_id, reason_ids_json
+      FROM maintenance_cards
+      WHERE reason_id = ?
+        OR EXISTS (
+          SELECT 1 FROM json_each(COALESCE(reason_ids_json, '[]')) selected
+          WHERE CAST(selected.value AS INTEGER) = ?
+        )
+    `).all(id, id);
+    const updateCard = database.prepare('UPDATE maintenance_cards SET reason_id = ?, reason_ids_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?');
+    for (const card of affectedCards) {
+      const nextIds = stripReasonIdFromJson(card.reason_ids_json, id);
+      const nextPrimaryId = Number(card.reason_id) === id ? (nextIds[0] ?? null) : card.reason_id;
+      updateCard.run(nextPrimaryId, JSON.stringify(nextIds), card.id);
+    }
+
+    const affectedVisits = database.prepare(`
+      SELECT id, reason_ids_json
+      FROM rep_visits
+      WHERE EXISTS (
+        SELECT 1 FROM json_each(COALESCE(reason_ids_json, '[]')) selected
+        WHERE CAST(selected.value AS INTEGER) = ?
+      )
+    `).all(id);
+    const updateVisit = database.prepare('UPDATE rep_visits SET reason_ids_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?');
+    for (const visit of affectedVisits) {
+      const nextIds = stripReasonIdFromJson(visit.reason_ids_json, id);
+      updateVisit.run(JSON.stringify(nextIds), visit.id);
+    }
+
+    database.prepare('DELETE FROM maintenance_card_lines WHERE reason_id = ?').run(id);
+    database.prepare('DELETE FROM maintenance_card_inspection_details WHERE reason_id = ?').run(id);
+    database.prepare('DELETE FROM rep_visit_lines WHERE reason_id = ?').run(id);
+    database.prepare('DELETE FROM maintenance_reason_versions WHERE reason_id = ?').run(id);
+    database.prepare('DELETE FROM maintenance_reasons WHERE id = ?').run(id);
+
+    recordAudit({
+      database,
+      actorId,
+      action: 'delete_permanent',
+      entityType: 'maintenance_reason',
+      entityId: id,
+      oldValues: { ...reason, activeCardCount, activeVisitCount },
+      newValues: null,
+    });
+  }).immediate();
+
+  return {
+    deleted: true,
+    permanent: true,
+    id,
+    name: reason.name,
+    removedFromCards: activeCardCount,
+    removedFromVisits: activeVisitCount,
+  };
+}
+
 export function listMaintenanceOrders(status, database = db, filters = {}) {
   if (!MAINTENANCE_STATUSES.includes(status)) {
     throw new HttpError(400, `status is required and must be one of: ${MAINTENANCE_STATUSES.join(', ')}.`);

@@ -24,6 +24,7 @@ export default function MaintenanceReasonsDirectory() {
   const [editing, setEditing] = useState(null);
   const [reasonCountable, setReasonCountable] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
   const [formError, setFormError] = useState('');
   const [catalogEditor, setCatalogEditor] = useState(null);
   const { notice, showToast, clearToast } = useToast();
@@ -141,6 +142,36 @@ export default function MaintenanceReasonsDirectory() {
     }
   }
 
+  async function deletePermanently(reason) {
+    if (deletingId) return;
+    if (!window.confirm(`هل تريد حذف سبب «${reason.name}» نهائياً من النظام؟ لا يمكن التراجع عن هذا الإجراء.`)) return;
+    setDeletingId(reason.id);
+    try {
+      await api.delete(`/api/maintenance/reasons/${reason.id}?permanent=true`);
+      await reload();
+      showToast('تم حذف سبب العطل نهائياً من النظام.');
+    } catch (caught) {
+      if (caught?.status === 409 && caught?.payload?.code === 'REASON_IN_USE') {
+        const confirmForce = window.confirm(
+          `${caught.message}\n\nهل تريد المتابعة وحذفه نهائياً من قاعدة البيانات ومن جميع البطاقات والزيارات المرتبطة به؟`,
+        );
+        if (confirmForce) {
+          try {
+            await api.delete(`/api/maintenance/reasons/${reason.id}?permanent=true&force=true`);
+            await reload();
+            showToast('تم حذف سبب العطل نهائياً وإزالته من البطاقات المرتبطة.');
+          } catch (forceError) {
+            showToast(errorMessage(forceError), 'error');
+          }
+        }
+      } else {
+        showToast(errorMessage(caught), 'error');
+      }
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   return (
     <>
       <div className="madar-list-toolbar madar-section madar-reasons-toolbar">
@@ -235,6 +266,16 @@ export default function MaintenanceReasonsDirectory() {
                         ) : (
                           <Button variant="ghost" size="small" icon="check" onClick={() => reactivate(reason)}>إعادة التفعيل</Button>
                         )}
+                        <Button
+                          variant="ghost"
+                          size="small"
+                          icon="trash"
+                          disabled={deletingId === reason.id}
+                          style={{ color: 'var(--madar-danger)' }}
+                          onClick={() => deletePermanently(reason)}
+                        >
+                          حذف نهائي
+                        </Button>
                       </div>
                     </td>
                   </tr>
