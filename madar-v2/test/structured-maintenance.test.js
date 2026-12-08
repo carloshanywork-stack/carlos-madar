@@ -66,6 +66,21 @@ function readAllSlideTexts(buffer) {
   });
 }
 
+function countPowerPointSlides(buffer) {
+  return new Promise((resolve, reject) => {
+    yauzl.fromBuffer(buffer, { lazyEntries: true }, (err, zipfile) => {
+      if (err) return reject(err);
+      let count = 0;
+      zipfile.on('entry', (entry) => {
+        if (/^ppt\/slides\/slide\d+\.xml$/.test(entry.fileName)) count += 1;
+        zipfile.readEntry();
+      });
+      zipfile.on('end', () => resolve(count));
+      zipfile.readEntry();
+    });
+  });
+}
+
 function pptxTextValues(xml) {
   if (!xml) return [];
   return [...xml.matchAll(/<a:t>([\s\S]*?)<\/a:t>/gu)].map((match) => match[1]
@@ -439,6 +454,8 @@ test('PowerPoint export includes explicit and historical quantities with action 
 
   // Inspect all slide XMLs in the PPTX
   const allTexts = await readAllSlideTexts(pptxResult.buffer);
+  assert.equal(await countPowerPointSlides(pptxResult.buffer), 5, 'Inspection details are included on each machine slide.');
+  assert.equal(allTexts.some((text) => text.includes('بنود الفحص الفني المسجلة')), false);
 
   const reason4Name = db.prepare('SELECT name FROM maintenance_reasons WHERE id = 4').get().name;
   const reason1Name = db.prepare('SELECT name FROM maintenance_reasons WHERE id = 1').get().name;

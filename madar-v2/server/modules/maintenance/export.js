@@ -532,41 +532,15 @@ function addReasonDividerSlide(pptx, groupName, entries, pageNumber, pageCount, 
 
 function maintenanceInspectionEntries(card) {
   return (card.maintenance_lines ?? []).map((line) => {
-    const label = [line.category, line.label].filter(Boolean).join(' · ') || 'بند فحص';
+    const label = String(line.category ?? '').trim() || 'بند فحص';
     const details = [
+      maintenanceLineText(line.label, line),
       line.action ? `الإجراء: ${line.action}` : 'الإجراء: غير مسجّل',
       line.part ? `الجزء: ${line.part}` : '',
-      line.quantity === null || line.quantity === undefined ? '' : `الكمية: ${line.quantity} ${line.unit ?? ''}`.trim(),
       String(line.note ?? '').trim() ? `ملاحظة البند: ${String(line.note).trim()}` : '',
     ].filter(Boolean);
     return { label, note: details.join(' · ') };
   });
-}
-
-function addTechnicalNotesSlide(pptx, order, card, notes, pageNumber, pageCount, primary, secondary) {
-  const slide = pptx.addSlide();
-  slide.background = { color: 'F7F9FC' };
-  slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 13.333, h: 0.92, line: { color: primary }, fill: { color: primary } });
-  slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0.92, w: 13.333, h: 0.05, line: { color: secondary }, fill: { color: secondary } });
-  slide.addText('بنود الفحص الفني المسجلة', {
-    x: 0.7, y: 0.2, w: 8.1, h: 0.42, fontFace: 'Arial', fontSize: 20, bold: true,
-    color: 'FFFFFF', align: 'right', rtlMode: true,
-  });
-  slide.addText(`${card.machine_name_ar || card.machine_code} · ${card.machine_code} · ${order.order_code}`, {
-    x: 0.8, y: 1.22, w: 11.75, h: 0.42, fontFace: 'Arial', fontSize: 15, bold: true,
-    color: primary, align: 'right', fit: 'shrink', rtlMode: true,
-  });
-  const content = notes.map(({ label, note }) => `${label}: ${note}`).join('\n\n');
-  slide.addShape(pptx.ShapeType.roundRect, {
-    x: 0.8, y: 1.85, w: 11.75, h: 4.8, rectRadius: 0.08,
-    line: { color: 'D8E1EB' }, fill: { color: 'FFFFFF' },
-  });
-  slide.addText(content, {
-    x: 1.05, y: 2.08, w: 11.25, h: 4.35, fontFace: 'Arial', fontSize: 13,
-    color: '1F2937', align: 'right', valign: 'top', fit: 'shrink', breakLine: false,
-    margin: 0.08, paraSpaceAfterPt: 8, rtlMode: true,
-  });
-  addSlideFooter(slide, pageNumber, pageCount, primary, secondary);
 }
 
 async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo, primary, secondary, pageNumber, pageCount) {
@@ -595,48 +569,33 @@ async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo,
       ? card.reason_names.map((name, index) => ({ id: Array.isArray(card.reason_ids) ? Number(card.reason_ids[index]) : null, name: String(name ?? '').trim() }))
       : (card.reason_name ? card.reason_name.split(/ • |، /).map((name) => ({ id: null, name: String(name ?? '').trim() })) : []));
   const reasons = reasonEntries.filter((entry) => entry.name && entry.name !== 'غير محدد');
-  const linesByReasonId = new Map(
-    (card.maintenance_lines ?? []).map((line) => [Number(line.reasonId), line])
-  );
-  const linesByLabel = new Map(
-    (card.maintenance_lines ?? []).map((line) => [String(line.label).trim(), line])
-  );
-  if (reasons.length) {
-    const fontSize = reasons.length === 1 ? 15.5 : (reasons.length === 2 ? 12.5 : 11);
-    const reasonRuns = reasons.map((entry, index) => {
-      const reasonText = entry.name;
-      const line = (entry.id !== null && linesByReasonId.get(entry.id))
-        || linesByLabel.get(reasonText);
-      const formattedText = maintenanceLineText(line?.label || reasonText, line);
-      return {
-        text: `${index + 1}. ${formattedText}`,
-        options: {
-          rtlMode: true,
-          fontSize,
-          bold: true,
-          color: primary,
-          lang: 'ar-EG',
-          breakLine: index < reasons.length - 1,
-        },
-      };
-    });
-    slide.addText(reasonRuns, {
-      x: 1.8,
-      y: 0.16,
-      w: 6.6,
-      h: 0.85,
-      fontFace: 'Arial',
-      align: 'center',
-      valign: 'mid',
-      fit: 'shrink',
-      rtlMode: true,
-    });
+  const inspectionLines = card.maintenance_lines ?? [];
+  const unusedInspectionLines = new Set(inspectionLines);
+  const reportEntries = reasons.map((reason, index) => {
+    const line = inspectionLines.find((candidate) => Number(candidate.reasonId) === reason.id)
+      ?? inspectionLines.find((candidate) => String(candidate.label ?? '').trim() === reason.name);
+    if (line) unusedInspectionLines.delete(line);
+    const inspection = line ? maintenanceInspectionEntries({ maintenance_lines: [line] })[0] : null;
+    return {
+      label: `${index + 1}. ${inspection?.label || reason.name}`,
+      note: inspection?.note || '',
+    };
+  });
+  for (const line of unusedInspectionLines) {
+    const inspection = maintenanceInspectionEntries({ maintenance_lines: [line] })[0];
+    reportEntries.push({ ...inspection, label: `${reportEntries.length + 1}. ${inspection.label}` });
+  }
+  if (!reportEntries.length) {
+    reportEntries.push(...maintenanceInspectionEntries(card).map((entry, index) => ({
+      ...entry,
+      label: `${index + 1}. ${entry.label}`,
+    })));
   }
   const [before, after] = await Promise.all([
     loadCardImages(card.before_photos, card.before_photo_rotations),
     loadCardImages(card.after_photos, card.after_photo_rotations),
   ]);
-  const photoGridHeight = 5.1;
+  const photoGridHeight = reportEntries.length ? 3.55 : 5.1;
   slide.addShape(pptx.ShapeType.roundRect, { x: 0.48, y: 1.35, w: 6.05, h: 0.43, rectRadius: 0.1, line: { color: 'DDE6EF' }, fill: { color: 'EAF4F4' } });
   slide.addText('After', { x: 0.6, y: 1.45, w: 5.8, h: 0.2, fontFace: 'Arial', fontSize: 13, bold: true, color: primary, align: 'center' });
   slide.addShape(pptx.ShapeType.roundRect, { x: 6.8, y: 1.35, w: 6.05, h: 0.43, rectRadius: 0.1, line: { color: 'DDE6EF' }, fill: { color: 'EEF3FA' } });
@@ -647,10 +606,43 @@ async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo,
     x: 6.64,
     y: 1.35,
     w: 0.04,
-    h: 5.65,
+    h: photoGridHeight + 0.55,
     line: { color: secondary },
     fill: { color: secondary },
   });
+  if (reportEntries.length) {
+    const fullInspectionText = reportEntries
+      .map(({ label, note }) => `${label}${note ? ` · ${note}` : ''}`)
+      .join('\n');
+    const visibleTextLimit = 480;
+    const fullInspectionCharacters = Array.from(fullInspectionText);
+    let visibleInspectionText = fullInspectionCharacters.slice(0, visibleTextLimit).join('');
+    const hasOverflow = fullInspectionCharacters.length > visibleTextLimit;
+    if (hasOverflow) {
+      const wordBoundary = visibleInspectionText.lastIndexOf(' ');
+      if (wordBoundary > 0) visibleInspectionText = visibleInspectionText.slice(0, wordBoundary);
+    }
+    const displayedText = hasOverflow
+      ? `${visibleInspectionText.trimEnd()}…\nتنبيه: التفاصيل الكاملة في ملاحظات هذه الشريحة.`
+      : fullInspectionText;
+    const sectionTop = 5.62;
+    slide.addShape(pptx.ShapeType.roundRect, {
+      x: 0.48, y: sectionTop, w: 12.37, h: 1.22, rectRadius: 0.08,
+      line: { color: 'D4DEE8', width: 0.8 }, fill: { color: 'F7F9FC' },
+    });
+    slide.addText('بنود الفحص الفني', {
+      x: 0.72, y: sectionTop + 0.1, w: 11.88, h: 0.22,
+      fontFace: 'Arial', fontSize: 12, bold: true, color: primary, align: 'right', rtlMode: true,
+    });
+    slide.addText(displayedText, {
+      x: 0.72, y: sectionTop + 0.37, w: 11.88, h: 0.73,
+      fontFace: 'Arial', fontSize: 9.5, color: '263B50', align: 'right', valign: 'top',
+      fit: 'shrink', breakLine: false, margin: 0.02, rtlMode: true,
+    });
+    if (hasOverflow) {
+      slide.addNotes(`بنود الفحص الفني كاملة للماكينة ${card.machine_code}\n${fullInspectionText}`);
+    }
+  }
   if (pageNumber && pageCount) addSlideFooter(slide, pageNumber, pageCount, primary, secondary);
 }
 
@@ -878,14 +870,6 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
           const row = { ...entry, index: ++machineIndex, pageNumber: ++slideCursor };
           presentedRowsByKey.set(`${row.order.id}:${row.card.id}`, row);
           presentationPlan.push({ type: 'machine', ...row });
-          const items = maintenanceInspectionEntries(row.card);
-          if (items.length) presentationPlan.push({
-            type: 'technical-notes',
-            order: row.order,
-            card: row.card,
-            notes: items,
-            pageNumber: ++slideCursor,
-          });
         }
       }
     }
@@ -937,10 +921,6 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
       }
       if (plannedSlide.type === 'reason-divider') {
         addReasonDividerSlide(pptx, plannedSlide.groupName, plannedSlide.entries, plannedSlide.pageNumber, pageCount, primary, secondary);
-        continue;
-      }
-      if (plannedSlide.type === 'technical-notes') {
-        addTechnicalNotesSlide(pptx, plannedSlide.order, plannedSlide.card, plannedSlide.notes, plannedSlide.pageNumber, pageCount, primary, secondary);
         continue;
       }
       if (plannedSlide.type === 'machine') {
