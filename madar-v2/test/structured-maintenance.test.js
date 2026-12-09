@@ -147,7 +147,7 @@ test('catalog API stores typed configuration, validates units, versions changes,
   assert.ok(db.prepare("SELECT 1 FROM audit_log WHERE entity_type = 'maintenance_reason' AND entity_id = ?").get(created.id));
 });
 
-test('categorized inspection details preserve snapshots while reports include only reportable line notes', async () => {
+test('categorized catalog updates propagate to recorded card and rep inspection items while reports include only reportable line notes', async () => {
   const admin = db.prepare("SELECT id FROM users WHERE username = 'admin'").get();
   const category = maintenance.createMaintenanceReasonCategory({ name: 'اختبار الإضاءة' }, admin.id, db);
   const reason = maintenance.createMaintenanceReason({
@@ -183,9 +183,14 @@ test('categorized inspection details preserve snapshots while reports include on
   await maintenance.updateMaintenanceCard(orderId, cardId, { notes: 'ملاحظة بطاقة محدثة' }, admin.id, db);
   order = maintenance.getMaintenanceOrder(orderId, db);
   assert.equal(order.cards[0].maintenance_lines[0].note, 'ملاحظة بند سرية', 'Older clients that omit inspectionItems preserve saved details.');
-  assert.equal(order.cards[0].maintenance_lines[0].reasonLabel, 'فحص شريط الإضاءة', 'Catalog renames do not rewrite recorded reason labels.');
-  assert.equal(order.cards[0].maintenance_lines[0].category, 'اختبار الإضاءة', 'Catalog renames do not rewrite recorded categories.');
-  assert.equal(order.cards[0].maintenance_lines[0].action, 'إصلاح', 'Catalog renames do not rewrite recorded actions.');
+  assert.equal(order.cards[0].maintenance_lines[0].reasonLabel, 'سبب الإضاءة بعد التعديل', 'Catalog renames propagate to recorded card reason labels.');
+  assert.equal(order.cards[0].reason_names[0], 'سبب الإضاءة بعد التعديل');
+  assert.equal(order.cards[0].maintenance_lines[0].category, 'تصنيف الإضاءة بعد التعديل', 'Category renames propagate to recorded card categories.');
+  assert.equal(order.cards[0].maintenance_lines[0].action, 'إجراء الإصلاح بعد التعديل', 'Action renames propagate to recorded card actions.');
+  const updatedDetailRow = db.prepare('SELECT reason_label_snapshot, category_snapshot, action_snapshot FROM maintenance_card_inspection_details WHERE card_id = ? AND reason_id = ?').get(cardId, reason.id);
+  assert.equal(updatedDetailRow.reason_label_snapshot, 'سبب الإضاءة بعد التعديل');
+  assert.equal(updatedDetailRow.category_snapshot, 'تصنيف الإضاءة بعد التعديل');
+  assert.equal(updatedDetailRow.action_snapshot, 'إجراء الإصلاح بعد التعديل');
   assert.equal(analysisModule.getMaintenanceAnalysisRecords({ categoryGroupId: category.id, actionTypeId: action.id }, db)
     .some((record) => record.card_id === cardId), true);
 
@@ -217,7 +222,7 @@ test('categorized inspection details preserve snapshots while reports include on
   const pptxTexts = await readAllSlideTexts(annotatedPptx.buffer);
   assert.equal(await countPowerPointSlides(annotatedPptx.buffer), 4, 'Inspection details share the machine slide instead of adding a fifth slide.');
   assert.equal(pptxTexts.some((text) => text.includes('بنود الفحص الفني المسجلة')), false, 'The separate inspection slide is removed.');
-  assert.equal(pptxTexts.some((text) => text.includes('فحص شريط الإضاءة')), true, 'Deactivated catalog entries remain visible in historical exports.');
+  assert.equal(pptxTexts.some((text) => text.includes('سبب الإضاءة بعد التعديل')), true, 'Deactivated catalog entries remain visible in historical exports.');
   assert.equal(pptxTexts.some((text) => text.includes('ملاحظة بند سرية')), false);
   assert.equal(pptxTexts.some((text) => /التصنيف:|الإجراء:|الجزء:|بنود الفحص الفني/.test(text)), false);
   assert.equal(pptxTexts.some((text) => text.includes('ملاحظة زيارة سرية') || text.includes('ملاحظة بطاقة محدثة')), false);

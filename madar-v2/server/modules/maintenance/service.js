@@ -1827,6 +1827,68 @@ export function createMaintenanceReasonCategory(input, actorId = null, database 
   }
 }
 
+function syncCatalogReasonSnapshots(reasonId, database) {
+  const reason = database.prepare(`
+    SELECT reason.id, reason.name, reason.category, reason.category_group_id,
+      category.name AS category_group_name, reason.action_meaning, reason.unit
+    FROM maintenance_reasons reason
+    LEFT JOIN maintenance_reason_categories category ON category.id = reason.category_group_id
+    WHERE reason.id = ?
+  `).get(reasonId);
+  if (!reason) return;
+  const detailCategoryLabel = reason.category_group_name ?? reason.category;
+  database.prepare(`
+    UPDATE maintenance_card_lines
+    SET reason_label_snapshot = ?, category_snapshot = ?, action_meaning_snapshot = ?,
+      unit_snapshot = COALESCE(?, unit_snapshot), updated_at = CURRENT_TIMESTAMP
+    WHERE reason_id = ?
+  `).run(reason.name, reason.category, reason.action_meaning, reason.unit, reason.id);
+  database.prepare(`
+    UPDATE maintenance_card_inspection_details
+    SET reason_label_snapshot = ?, category_snapshot = ?, category_group_id = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE reason_id = ?
+  `).run(reason.name, detailCategoryLabel, reason.category_group_id ?? null, reason.id);
+  database.prepare(`
+    UPDATE rep_visit_lines
+    SET reason_label_snapshot = ?, category_snapshot = ?, action_meaning_snapshot = ?,
+      unit_snapshot = COALESCE(?, unit_snapshot), updated_at = CURRENT_TIMESTAMP
+    WHERE reason_id = ?
+  `).run(reason.name, reason.category, reason.action_meaning, reason.unit, reason.id);
+  database.prepare(`
+    UPDATE rep_visit_inspection_details
+    SET reason_label_snapshot = ?, category_snapshot = ?, category_group_id = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE reason_id = ?
+  `).run(reason.name, detailCategoryLabel, reason.category_group_id ?? null, reason.id);
+}
+
+function syncCatalogCategorySnapshots(categoryId, categoryName, database) {
+  database.prepare(`
+    UPDATE maintenance_card_inspection_details
+    SET category_snapshot = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE category_group_id = ?
+      OR reason_id IN (SELECT id FROM maintenance_reasons WHERE category_group_id = ?)
+  `).run(categoryName, categoryId, categoryId);
+  database.prepare(`
+    UPDATE rep_visit_inspection_details
+    SET category_snapshot = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE category_group_id = ?
+      OR reason_id IN (SELECT id FROM maintenance_reasons WHERE category_group_id = ?)
+  `).run(categoryName, categoryId, categoryId);
+}
+
+function syncCatalogActionSnapshots(actionId, actionName, database) {
+  database.prepare(`
+    UPDATE maintenance_card_inspection_details
+    SET action_snapshot = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE action_type_id = ?
+  `).run(actionName, actionId);
+  database.prepare(`
+    UPDATE rep_visit_inspection_details
+    SET action_snapshot = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE action_type_id = ?
+  `).run(actionName, actionId);
+}
+
 export function updateMaintenanceReasonCategory(categoryId, input, actorId = null, database = db) {
   const id = positiveId(categoryId, 'categoryId');
   const body = requireObject(input);
@@ -1839,13 +1901,16 @@ export function updateMaintenanceReasonCategory(categoryId, input, actorId = nul
     throw new HttpError(400, 'active must be a boolean or 0/1.');
   }
   try {
-    database.prepare('UPDATE maintenance_reason_categories SET name = ?, active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(name, active, id);
+    database.transaction(() => {
+      database.prepare('UPDATE maintenance_reason_categories SET name = ?, active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(name, active, id);
+      if (name !== current.name) syncCatalogCategorySnapshots(id, name, database);
+      recordAudit({ database, actorId, action: 'update', entityType: 'maintenance_reason_category', entityId: id,
+        oldValues: current, newValues: { name, active } });
+    }).immediate();
   } catch (error) {
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw new HttpError(409, 'That maintenance category already exists.');
     throw error;
   }
-  recordAudit({ database, actorId, action: 'update', entityType: 'maintenance_reason_category', entityId: id,
-    oldValues: current, newValues: { name, active } });
   return database.prepare('SELECT id, name, active, created_at FROM maintenance_reason_categories WHERE id = ?').get(id);
 }
 
@@ -1874,12 +1939,15 @@ export function updateMaintenanceActionType(actionId, input, actorId = null, dat
   const active = body.active === undefined ? current.active : Number(body.active);
   if (![0, 1].includes(active) || (body.active !== undefined && ![true, false, 0, 1].includes(body.active))) throw new HttpError(400, 'active must be a boolean or 0/1.');
   try {
-    database.prepare('UPDATE maintenance_action_types SET name = ?, active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(name, active, id);
+    database.transaction(() => {
+      database.prepare('UPDATE maintenance_action_types SET name = ?, active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(name, active, id);
+      if (name !== current.name) syncCatalogActionSnapshots(id, name, database);
+      recordAudit({ database, actorId, action: 'update', entityType: 'maintenance_action_type', entityId: id, oldValues: current, newValues: { name, active } });
+    }).immediate();
   } catch (error) {
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw new HttpError(409, 'That maintenance action already exists.');
     throw error;
   }
-  recordAudit({ database, actorId, action: 'update', entityType: 'maintenance_action_type', entityId: id, oldValues: current, newValues: { name, active } });
   return database.prepare('SELECT id, code, name, active FROM maintenance_action_types WHERE id = ?').get(id);
 }
 
@@ -1977,6 +2045,7 @@ export function updateMaintenanceReason(reasonId, input, actorId = null, databas
       database.prepare(`UPDATE maintenance_reasons SET name = ?, active = ?, category = ?, category_group_id = ?,
         action_meaning = ?, is_countable = ?, unit = ? WHERE id = ?`)
         .run(name, active, config.category, categoryGroupId, config.actionMeaning, config.countable, config.unit, id);
+      if (changedInterpretation) syncCatalogReasonSnapshots(id, database);
       recordAudit({
         database,
         actorId,
@@ -5547,6 +5616,10 @@ async function updateMaintenanceCardUnlocked(orderId, cardId, input, actorId = n
          quantity, unit_snapshot, quantity_provenance, created_by, updated_by)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(card_id, reason_id) DO UPDATE SET
+          reason_label_snapshot = excluded.reason_label_snapshot,
+          category_snapshot = excluded.category_snapshot,
+          action_meaning_snapshot = excluded.action_meaning_snapshot,
+          unit_snapshot = excluded.unit_snapshot,
           quantity = excluded.quantity,
           quantity_provenance = excluded.quantity_provenance,
           updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`)
@@ -5582,6 +5655,9 @@ async function updateMaintenanceCardUnlocked(orderId, cardId, input, actorId = n
          action_snapshot, part_snapshot, note, created_by, updated_by)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(card_id, reason_id) DO UPDATE SET
+          reason_label_snapshot = excluded.reason_label_snapshot,
+          category_snapshot = excluded.category_snapshot,
+          category_group_id = excluded.category_group_id,
           action_type_id = excluded.action_type_id,
           action_snapshot = excluded.action_snapshot,
           part_snapshot = excluded.part_snapshot,

@@ -3727,6 +3727,7 @@ export function initializeDatabase({ database = db, initialAdminPassword = env.i
     migrateMaintenanceCardArchiving(database);
     migrateCibPublicSites(database);
     migrateRepVisitInspectionDetails(database);
+    migrateSyncReasonCatalogSnapshots(database);
 
     const hasUsers = database.prepare('SELECT 1 FROM users LIMIT 1').get();
 
@@ -4337,6 +4338,68 @@ export function migrateRepVisitInspectionDetails(database) {
     `);
 
     database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(repVisitInspectionDetailsMigration);
+  })();
+}
+
+export const syncReasonCatalogSnapshotsMigration = '20261209-sync-reason-catalog-snapshots';
+
+/** Align recorded card/visit reason, category, and action labels with current catalog definitions. */
+export function migrateSyncReasonCatalogSnapshots(database) {
+  database.transaction(() => {
+    if (database.prepare('SELECT 1 FROM schema_migrations WHERE version = ?')
+      .get(syncReasonCatalogSnapshotsMigration)) return;
+
+    database.exec(`
+      UPDATE maintenance_card_lines
+      SET reason_label_snapshot = (SELECT r.name FROM maintenance_reasons r WHERE r.id = maintenance_card_lines.reason_id),
+          category_snapshot = (SELECT r.category FROM maintenance_reasons r WHERE r.id = maintenance_card_lines.reason_id),
+          action_meaning_snapshot = (SELECT r.action_meaning FROM maintenance_reasons r WHERE r.id = maintenance_card_lines.reason_id),
+          unit_snapshot = COALESCE((SELECT r.unit FROM maintenance_reasons r WHERE r.id = maintenance_card_lines.reason_id), unit_snapshot),
+          updated_at = CURRENT_TIMESTAMP
+      WHERE EXISTS (SELECT 1 FROM maintenance_reasons r WHERE r.id = maintenance_card_lines.reason_id);
+
+      UPDATE maintenance_card_inspection_details
+      SET reason_label_snapshot = (SELECT r.name FROM maintenance_reasons r WHERE r.id = maintenance_card_inspection_details.reason_id),
+          category_group_id = (SELECT r.category_group_id FROM maintenance_reasons r WHERE r.id = maintenance_card_inspection_details.reason_id),
+          category_snapshot = (
+            SELECT COALESCE(c.name, r.category)
+            FROM maintenance_reasons r
+            LEFT JOIN maintenance_reason_categories c ON c.id = r.category_group_id
+            WHERE r.id = maintenance_card_inspection_details.reason_id
+          ),
+          action_snapshot = COALESCE(
+            (SELECT a.name FROM maintenance_action_types a WHERE a.id = maintenance_card_inspection_details.action_type_id),
+            action_snapshot
+          ),
+          updated_at = CURRENT_TIMESTAMP
+      WHERE EXISTS (SELECT 1 FROM maintenance_reasons r WHERE r.id = maintenance_card_inspection_details.reason_id);
+
+      UPDATE rep_visit_lines
+      SET reason_label_snapshot = (SELECT r.name FROM maintenance_reasons r WHERE r.id = rep_visit_lines.reason_id),
+          category_snapshot = (SELECT r.category FROM maintenance_reasons r WHERE r.id = rep_visit_lines.reason_id),
+          action_meaning_snapshot = (SELECT r.action_meaning FROM maintenance_reasons r WHERE r.id = rep_visit_lines.reason_id),
+          unit_snapshot = COALESCE((SELECT r.unit FROM maintenance_reasons r WHERE r.id = rep_visit_lines.reason_id), unit_snapshot),
+          updated_at = CURRENT_TIMESTAMP
+      WHERE EXISTS (SELECT 1 FROM maintenance_reasons r WHERE r.id = rep_visit_lines.reason_id);
+
+      UPDATE rep_visit_inspection_details
+      SET reason_label_snapshot = (SELECT r.name FROM maintenance_reasons r WHERE r.id = rep_visit_inspection_details.reason_id),
+          category_group_id = (SELECT r.category_group_id FROM maintenance_reasons r WHERE r.id = rep_visit_inspection_details.reason_id),
+          category_snapshot = (
+            SELECT COALESCE(c.name, r.category)
+            FROM maintenance_reasons r
+            LEFT JOIN maintenance_reason_categories c ON c.id = r.category_group_id
+            WHERE r.id = rep_visit_inspection_details.reason_id
+          ),
+          action_snapshot = COALESCE(
+            (SELECT a.name FROM maintenance_action_types a WHERE a.id = rep_visit_inspection_details.action_type_id),
+            action_snapshot
+          ),
+          updated_at = CURRENT_TIMESTAMP
+      WHERE EXISTS (SELECT 1 FROM maintenance_reasons r WHERE r.id = rep_visit_inspection_details.reason_id);
+    `);
+
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(syncReasonCatalogSnapshotsMigration);
   })();
 }
 

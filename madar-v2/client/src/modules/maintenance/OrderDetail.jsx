@@ -1239,9 +1239,9 @@ export default function MaintenanceOrderDetail() {
                     const catalogReason = (reasons ?? []).find((item) => Number(item.id) === Number(reasonId));
                     const savedLine = (card.maintenance_lines ?? []).find((item) => Number(item.reasonId) === Number(reasonId));
                     const draftItem = (cardDraft.inspectionItems ?? []).find((item) => Number(item.reasonId) === Number(reasonId)) ?? savedLine ?? {};
-                    const label = savedLine?.reasonLabel ?? savedLine?.label ?? catalogReason?.name ?? `سبب #${reasonId}`;
+                    const label = catalogReason?.name ?? savedLine?.reasonLabel ?? savedLine?.label ?? `سبب #${reasonId}`;
                     const isCountable = Boolean(catalogReason?.countable || catalogReason?.is_countable || savedLine?.quantity !== null && savedLine?.quantity !== undefined);
-                    const unit = savedLine?.unit === 'set' ? 'طقم' : 'قطعة';
+                    const unit = (catalogReason?.unit ?? savedLine?.unit) === 'set' ? 'طقم' : 'قطعة';
                     return (
                       <section key={reasonId} className="madar-panel" style={{ padding: '12px', display: 'grid', gap: '10px' }}>
                         <div className="madar-inline-wrap" style={{ justifyContent: 'space-between' }}>
