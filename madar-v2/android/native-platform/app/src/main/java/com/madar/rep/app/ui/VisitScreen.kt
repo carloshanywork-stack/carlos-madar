@@ -30,9 +30,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -80,6 +82,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.madar.rep.app.core.GeoPolicy
 import com.madar.rep.app.core.MadarTime
 import com.madar.rep.app.core.PhotoPolicy
+import com.madar.rep.app.data.api.InspectionItemPayload
 import com.madar.rep.app.data.api.MaintenanceLine
 import com.madar.rep.app.data.db.PhotoEntity
 import com.madar.rep.app.data.db.VisitEntity
@@ -105,6 +108,8 @@ fun VisitScreen(
     val detail by remember(visitUuid) { vm.visitDetail(visitUuid) }
         .collectAsStateWithLifecycle(initialValue = null)
     val reasons by vm.reasons.collectAsStateWithLifecycle()
+    val categories by vm.reasonCategories.collectAsStateWithLifecycle()
+    val actionTypes by vm.actionTypes.collectAsStateWithLifecycle()
     val location by vm.location.collectAsStateWithLifecycle()
     val busy by vm.visitBusy.collectAsStateWithLifecycle()
     val blockedCardId by vm.claimBlockedCardId.collectAsStateWithLifecycle()
@@ -124,6 +129,10 @@ fun VisitScreen(
     var condition by remember(visitUuid) { mutableStateOf("") }
     var selectedReasons by remember(visitUuid) { mutableStateOf<Set<Long>>(emptySet()) }
     var quantities by remember(visitUuid) { mutableStateOf<Map<Long, Int>>(emptyMap()) }
+    var inspectionDetails by remember(visitUuid) { mutableStateOf<Map<Long, InspectionItemPayload>>(emptyMap()) }
+    var selectedCategoryKey by rememberSaveable(visitUuid) { mutableStateOf("all") }
+    var reasonSearch by rememberSaveable(visitUuid) { mutableStateOf("") }
+    var expandedDetailReasons by remember(visitUuid) { mutableStateOf<Set<Long>>(emptySet()) }
     var notes by remember(visitUuid) { mutableStateOf("") }
     var previewPhoto by remember(visitUuid) { mutableStateOf<PhotoEntity?>(null) }
     var showLocationChange by rememberSaveable(visitUuid) { mutableStateOf(false) }
@@ -139,6 +148,12 @@ fun VisitScreen(
             condition = loaded.machineCondition
             selectedReasons = vm.decodeReasonIds(loaded).toSet()
             quantities = vm.decodeLines(loaded).associate { it.reasonId to it.quantity }
+            val decodedDetails = vm.decodeInspectionItems(loaded)
+            inspectionDetails = decodedDetails.associateBy { it.reasonId }
+            expandedDetailReasons = decodedDetails
+                .filter { !it.part.isNullOrBlank() || !it.note.isNullOrBlank() }
+                .map { it.reasonId }
+                .toSet()
             notes = loaded.notes
             initialized = true
         }
@@ -203,6 +218,18 @@ fun VisitScreen(
         }
     }
 
+    fun currentInspectionItems(): List<InspectionItemPayload> = selectedReasons
+        .sorted()
+        .map { reasonId ->
+            val raw = inspectionDetails[reasonId]
+            InspectionItemPayload(
+                reasonId = reasonId,
+                actionTypeId = raw?.actionTypeId,
+                part = raw?.part?.trim()?.takeIf { it.isNotEmpty() },
+                note = raw?.note?.trim()?.takeIf { it.isNotEmpty() },
+            )
+        }
+
     fun currentForm(): VisitForm {
         val lines = selectedReasons
             .mapNotNull { id ->
@@ -215,6 +242,7 @@ fun VisitScreen(
             condition = condition,
             reasons = selectedReasons.toList().sorted(),
             lines = lines,
+            inspectionItems = currentInspectionItems(),
             notes = notes.take(10_000),
         )
     }
@@ -268,9 +296,11 @@ fun VisitScreen(
         val progress = VisitFsm.evaluate(current.visit, current.before + current.after)
         val maintenanceEditable = editable && initialized && progress.isArrivalConfirmed && current.before.isNotEmpty() && !claimBlocked && !busy
         val missingQuantity = reasons.any { it.id in selectedReasons && it.countable != 0 && (quantities[it.id] ?: 0) == 0 }
+        val savedInspectionItems = vm.decodeInspectionItems(current.visit).sortedBy { it.reasonId }
         val maintenanceSaved = !missingQuantity && VisitFsm.maintenanceComplete(current.visit) &&
             condition == current.visit.machineCondition && selectedReasons == vm.decodeReasonIds(current.visit).toSet() &&
-            quantities == vm.decodeLines(current.visit).associate { it.reasonId to it.quantity }
+            quantities == vm.decodeLines(current.visit).associate { it.reasonId to it.quantity } &&
+            currentInspectionItems() == savedInspectionItems
         val canSaveMaintenance = maintenanceEditable && !missingQuantity &&
             (condition == "working" || condition in listOf("faulty", "preventive_maintenance") && selectedReasons.isNotEmpty())
         val beforeBlockedReason = when {
@@ -374,7 +404,32 @@ fun VisitScreen(
                 )
             }
             item {
-                SectionCard(title = "حالة الماكينة") {
+                val categoryOptions: List<Pair<String, String>> = remember(categories, reasons) {
+                    if (categories.isNotEmpty()) {
+                        categories.map { it.id.toString() to it.name }
+                    } else {
+                        reasons.mapNotNull { reason ->
+                            val key = reason.categoryGroupId?.toString() ?: reason.categoryGroupName ?: reason.category
+                            val label = reason.categoryGroupName?.takeIf { it.isNotBlank() } ?: reason.category?.takeIf { it.isNotBlank() }
+                            if (!key.isNullOrBlank() && !label.isNullOrBlank()) key to label else null
+                        }.distinctBy { it.first }
+                    }
+                }
+                val filteredReasons = remember(reasons, selectedCategoryKey, reasonSearch) {
+                    val term = reasonSearch.trim()
+                    reasons.filter { reason ->
+                        val catKey = reason.categoryGroupId?.toString()
+                            ?: reason.categoryGroupName?.takeIf { it.isNotBlank() }
+                            ?: reason.category.orEmpty()
+                        val matchesCat = selectedCategoryKey == "all" || catKey == selectedCategoryKey
+                        val matchesQuery = term.isEmpty() ||
+                            reason.name.contains(term, ignoreCase = true) ||
+                            (reason.categoryGroupName ?: reason.category).orEmpty().contains(term, ignoreCase = true)
+                        matchesCat && matchesQuery
+                    }
+                }
+
+                SectionCard(title = "حالة الماكينة وبنود الصيانة") {
                     Row(
                         Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -389,10 +444,6 @@ fun VisitScreen(
                                 onClick = {
                                     if (maintenanceEditable) {
                                         condition = value
-                                        if (value == "working") {
-                                            selectedReasons = emptySet()
-                                            quantities = emptyMap()
-                                        }
                                     }
                                 },
                                 enabled = maintenanceEditable,
@@ -401,63 +452,270 @@ fun VisitScreen(
                         }
                     }
 
-                    if (condition in listOf("faulty", "preventive_maintenance")) {
-                        Text(
-                            "اختر أسباب الصيانة المنفذة. الأسباب القابلة للعدّ تحتاج كمية صريحة.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MadarMuted,
+                    Text(
+                        if (condition == "working")
+                            "يمكنك اختيار بنود صيانة إضافية أو إكمال الزيارة مباشرة."
+                        else
+                            "اختر أسباب الصيانة من التصنيفات أو ابحث بالاسم (الكمية مطلوبة للبنود المعدودة).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MadarMuted,
+                    )
+
+                    if (reasons.isEmpty()) {
+                        InlineMessage(
+                            "لم تُحمّل أسباب الصيانة بعد. حدّث المسار عند توفر الشبكة.",
+                            MessageTone.Warning,
                         )
-                        if (reasons.isEmpty()) {
-                            InlineMessage(
-                                "لم تُحمّل أسباب الصيانة بعد. حدّث المسار عند توفر الشبكة.",
-                                MessageTone.Warning,
-                            )
+                    } else {
+                        if (selectedReasons.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    "البنود المختارة (${selectedReasons.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MadarTeal,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                selectedReasons.sorted().forEach { reasonId ->
+                                    val reason = reasons.firstOrNull { it.id == reasonId }
+                                    val countable = (reason?.countable ?: 0) != 0 || (quantities[reasonId] ?: 0) > 0
+                                    val detailItem = inspectionDetails[reasonId] ?: InspectionItemPayload(reasonId = reasonId)
+                                    val extraOpen = reasonId in expandedDetailReasons
+                                    val unitLabel = if (reason?.unit == "set") "طقم" else "قطعة"
+
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MadarTeal.copy(alpha = 0.08f),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, MadarTeal.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(
+                                            Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(
+                                                        reason?.name ?: "سبب #$reasonId",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                    )
+                                                    val catLabel = reason?.categoryGroupName?.takeIf { it.isNotBlank() }
+                                                        ?: reason?.category?.takeIf { it.isNotBlank() }
+                                                    if (!catLabel.isNullOrBlank()) {
+                                                        Text(catLabel, style = MaterialTheme.typography.bodySmall, color = MadarMuted)
+                                                    }
+                                                }
+                                                if (maintenanceEditable) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            selectedReasons = selectedReasons - reasonId
+                                                            quantities = quantities - reasonId
+                                                            inspectionDetails = inspectionDetails - reasonId
+                                                            expandedDetailReasons = expandedDetailReasons - reasonId
+                                                        },
+                                                    ) {
+                                                        Icon(Icons.Default.DeleteOutline, contentDescription = "إزالة البند", tint = MadarDanger)
+                                                    }
+                                                }
+                                            }
+
+                                            if (countable) {
+                                                Row(
+                                                    Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                ) {
+                                                    Text("الكمية ($unitLabel)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                                    QuantityStepper(
+                                                        value = quantities[reasonId] ?: 0,
+                                                        enabled = maintenanceEditable,
+                                                        onChange = { quantities = quantities + (reasonId to it) },
+                                                    )
+                                                }
+                                            }
+
+                                            if (actionTypes.isNotEmpty()) {
+                                                Text("الإجراء المتخذ", style = MaterialTheme.typography.labelSmall, color = MadarMuted)
+                                                Row(
+                                                    Modifier.horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    FilterChip(
+                                                        selected = detailItem.actionTypeId == null,
+                                                        onClick = {
+                                                            if (maintenanceEditable) {
+                                                                inspectionDetails = inspectionDetails + (reasonId to detailItem.copy(actionTypeId = null))
+                                                            }
+                                                        },
+                                                        enabled = maintenanceEditable,
+                                                        label = { Text("غير مسجّل", fontSize = 11.sp) },
+                                                    )
+                                                    actionTypes.forEach { action ->
+                                                        FilterChip(
+                                                            selected = detailItem.actionTypeId == action.id,
+                                                            onClick = {
+                                                                if (maintenanceEditable) {
+                                                                    inspectionDetails = inspectionDetails + (reasonId to detailItem.copy(actionTypeId = action.id))
+                                                                }
+                                                            },
+                                                            enabled = maintenanceEditable,
+                                                            label = { Text(action.name, fontSize = 11.sp) },
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            TextButton(
+                                                onClick = {
+                                                    expandedDetailReasons = if (extraOpen) expandedDetailReasons - reasonId
+                                                    else expandedDetailReasons + reasonId
+                                                },
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                                            ) {
+                                                Text(
+                                                    if (extraOpen) "إخفاء الجزء والملاحظة ▴" else "تحديد الجزء أو ملاحظة البند (اختياري) ▾",
+                                                    fontSize = 12.sp,
+                                                    color = MadarTeal,
+                                                )
+                                            }
+
+                                            if (extraOpen) {
+                                                OutlinedTextField(
+                                                    value = detailItem.part.orEmpty(),
+                                                    onValueChange = { value ->
+                                                        if (maintenanceEditable) {
+                                                            inspectionDetails = inspectionDetails + (reasonId to detailItem.copy(part = value.take(200)))
+                                                        }
+                                                    },
+                                                    label = { Text("الجزء أو المكوّن (اختياري)") },
+                                                    singleLine = true,
+                                                    enabled = maintenanceEditable,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                )
+                                                OutlinedTextField(
+                                                    value = detailItem.note.orEmpty(),
+                                                    onValueChange = { value ->
+                                                        if (maintenanceEditable) {
+                                                            inspectionDetails = inspectionDetails + (reasonId to detailItem.copy(note = value.take(3000)))
+                                                        }
+                                                    },
+                                                    label = { Text("ملاحظة فنية للبند (اختياري)") },
+                                                    minLines = 1,
+                                                    maxLines = 3,
+                                                    enabled = maintenanceEditable,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        reasons.forEach { reason ->
-                            val selected = reason.id in selectedReasons
-                            val countable = reason.countable != 0
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (selected) MadarTeal.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                                modifier = Modifier.fillMaxWidth(),
+
+                        if (categoryOptions.isNotEmpty()) {
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                FilterChip(
+                                    selected = selectedCategoryKey == "all",
+                                    onClick = { selectedCategoryKey = "all" },
+                                    label = { Text("الكل (${reasons.size})") },
+                                )
+                                categoryOptions.forEach { (key, label) ->
+                                    FilterChip(
+                                        selected = selectedCategoryKey == key,
+                                        onClick = { selectedCategoryKey = key },
+                                        label = { Text(label) },
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = reasonSearch,
+                            onValueChange = { reasonSearch = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text("ابحث عن سبب الصيانة أو القطعة...") },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (reasonSearch.isNotEmpty()) {
+                                    IconButton(onClick = { reasonSearch = "" }) {
+                                        Icon(Icons.Default.Close, contentDescription = "مسح البحث")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+
+                        if (filteredReasons.isEmpty()) {
+                            Text(
+                                "لا توجد أسباب مطابقة للبحث أو التصنيف.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MadarMuted,
+                            )
+                        } else {
+                            filteredReasons.forEach { reason ->
+                                val selected = reason.id in selectedReasons
+                                val countable = reason.countable != 0
+                                val unitLabel = if (reason.unit == "set") "طقم" else "قطعة"
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) MadarTeal.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = maintenanceEditable) {
+                                            if (maintenanceEditable) {
+                                                if (selected) {
+                                                    selectedReasons = selectedReasons - reason.id
+                                                    quantities = quantities - reason.id
+                                                    inspectionDetails = inspectionDetails - reason.id
+                                                } else if (selectedReasons.size < 50) {
+                                                    selectedReasons = selectedReasons + reason.id
+                                                    if (countable && (quantities[reason.id] ?: 0) <= 0) {
+                                                        quantities = quantities + (reason.id to 1)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         androidx.compose.material3.Checkbox(
                                             checked = selected,
                                             enabled = maintenanceEditable,
                                             onCheckedChange = { checked ->
                                                 if (maintenanceEditable && (!checked || selectedReasons.size < 50)) {
-                                                    selectedReasons = if (checked) {
-                                                        selectedReasons + reason.id
+                                                    selectedReasons = if (checked) selectedReasons + reason.id else selectedReasons - reason.id
+                                                    if (checked) {
+                                                        if (countable && (quantities[reason.id] ?: 0) <= 0) {
+                                                            quantities = quantities + (reason.id to 1)
+                                                        }
                                                     } else {
-                                                        selectedReasons - reason.id
+                                                        quantities = quantities - reason.id
+                                                        inspectionDetails = inspectionDetails - reason.id
                                                     }
-                                                    if (!checked) quantities = quantities - reason.id
                                                 }
                                             },
                                         )
                                         Column(Modifier.weight(1f)) {
                                             Text(reason.name, style = MaterialTheme.typography.bodyMedium)
                                             val meta = listOfNotNull(
-                                                reason.category?.takeIf { it.isNotBlank() },
-                                                if (countable) "قابل للعدّ${reason.unit?.let { " · $it" } ?: ""}" else null,
+                                                (reason.categoryGroupName ?: reason.category)?.takeIf { it.isNotBlank() },
+                                                if (countable) "بكمية ($unitLabel)" else null,
                                             ).joinToString(" · ")
                                             if (meta.isNotBlank()) {
                                                 Text(meta, style = MaterialTheme.typography.bodySmall, color = MadarMuted)
                                             }
                                         }
-                                        if (selected && countable) {
-                                            QuantityStepper(
-                                                value = quantities[reason.id] ?: 0,
-                                                enabled = maintenanceEditable,
-                                                onChange = { quantities = quantities + (reason.id to it) },
-                                            )
-                                        }
                                     }
                                 }
                             }
                         }
+
                         if (missingQuantity) {
                             InlineMessage("أدخل كمية صحيحة لكل سبب قابل للعدّ.", MessageTone.Error)
                         }
@@ -466,8 +724,8 @@ fun VisitScreen(
                     OutlinedTextField(
                         value = notes,
                         onValueChange = { if (maintenanceEditable) notes = it.take(10_000) },
-                        label = { Text("ملاحظات المندوب") },
-                        minLines = 3,
+                        label = { Text("ملاحظات عامة للمشرف (اختياري)") },
+                        minLines = 2,
                         enabled = maintenanceEditable,
                         modifier = Modifier.fillMaxWidth(),
                     )

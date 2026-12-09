@@ -1,6 +1,7 @@
 package com.madar.rep.app.data.repo
 
 import com.madar.rep.app.data.api.FaultReason
+import com.madar.rep.app.data.api.FaultReasonsResponse
 import com.madar.rep.app.data.api.MadarApi
 import com.madar.rep.app.data.api.RouteResponse
 import com.madar.rep.app.data.db.FaultReasonSnapshotEntity
@@ -43,31 +44,49 @@ class RouteRepository(private val database: MadarDatabase) {
         return route
     }
 
-    suspend fun refreshFaultReasons(session: Session, api: MadarApi): List<FaultReason> {
-        val reasons = api.getFaultReasons(session.token)
-        cacheFaultReasons(session.ownerScopeId, reasons)
-        return reasons
+    suspend fun refreshFaultCatalog(session: Session, api: MadarApi): FaultReasonsResponse {
+        val catalog = api.getFaultCatalog(session.token)
+        cacheFaultCatalog(session.ownerScopeId, catalog)
+        return catalog
     }
+
+    suspend fun refreshFaultReasons(session: Session, api: MadarApi): List<FaultReason> =
+        refreshFaultCatalog(session, api).reasons
 
     suspend fun cached(repId: Long): RouteResponse? {
         val snapshot = database.routes().get(repId) ?: return null
         return runCatching { json.decodeFromString(RouteResponse.serializer(), snapshot.routeJson) }.getOrNull()
     }
 
-    suspend fun cacheFaultReasons(repId: Long, reasons: List<FaultReason>) {
+    suspend fun cacheFaultCatalog(repId: Long, catalog: FaultReasonsResponse) {
         database.faultReasons().put(
             FaultReasonSnapshotEntity(
                 ownerRepId = repId,
-                reasonsJson = json.encodeToString(ListSerializer(FaultReason.serializer()), reasons),
+                reasonsJson = json.encodeToString(FaultReasonsResponse.serializer(), catalog),
                 fetchedAt = System.currentTimeMillis(),
             )
         )
     }
 
-    suspend fun cachedFaultReasons(repId: Long): List<FaultReason> {
-        val snapshot = database.faultReasons().get(repId) ?: return emptyList()
-        return runCatching {
-            json.decodeFromString(ListSerializer(FaultReason.serializer()), snapshot.reasonsJson)
-        }.getOrDefault(emptyList())
+    suspend fun cacheFaultReasons(repId: Long, reasons: List<FaultReason>) {
+        cacheFaultCatalog(repId, FaultReasonsResponse(success = true, reasons = reasons))
     }
+
+    suspend fun cachedFaultCatalog(repId: Long): FaultReasonsResponse {
+        val snapshot = database.faultReasons().get(repId) ?: return FaultReasonsResponse()
+        val raw = snapshot.reasonsJson.trim()
+        return if (raw.startsWith("[")) {
+            val reasons = runCatching {
+                json.decodeFromString(ListSerializer(FaultReason.serializer()), raw)
+            }.getOrDefault(emptyList())
+            FaultReasonsResponse(success = true, reasons = reasons)
+        } else {
+            runCatching {
+                json.decodeFromString(FaultReasonsResponse.serializer(), raw)
+            }.getOrDefault(FaultReasonsResponse())
+        }
+    }
+
+    suspend fun cachedFaultReasons(repId: Long): List<FaultReason> =
+        cachedFaultCatalog(repId).reasons
 }

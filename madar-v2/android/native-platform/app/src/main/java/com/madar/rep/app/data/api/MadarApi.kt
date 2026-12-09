@@ -213,11 +213,13 @@ class MadarApi(
         if (result.status !in 200..299) throw mapReadError(result)
     }
 
-    fun getFaultReasons(token: String): List<FaultReason> {
+    fun getFaultCatalog(token: String): FaultReasonsResponse {
         val result = authorizedGet("/api/rep/fault-reasons", token)
         if (result.status !in 200..299) throw mapReadError(result)
-        return parse(result.body, FaultReasonsResponse.serializer()).reasons
+        return parse(result.body, FaultReasonsResponse.serializer())
     }
+
+    fun getFaultReasons(token: String): List<FaultReason> = getFaultCatalog(token).reasons
 
     fun submitSupportReport(token: String, payloadJson: String, attachment: File? = null): RepSupportReport {
         val builder = MultipartBody.Builder().setType(MultipartBody.FORM)

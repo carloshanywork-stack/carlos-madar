@@ -1,7 +1,10 @@
 package com.madar.rep.app.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,26 +19,31 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AssignmentTurnedIn
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,10 +57,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.madar.rep.app.core.GeoPoint
+import com.madar.rep.app.core.GeoPolicy
 import com.madar.rep.app.core.MadarTime
 import com.madar.rep.app.data.api.RouteMachine
 import com.madar.rep.app.data.api.RouteResponse
@@ -76,12 +87,16 @@ fun RouteScreen(
     loading: Boolean,
     error: String?,
     openVisits: List<VisitEntity>,
+    locationPoint: GeoPoint? = null,
     onRefresh: () -> Unit,
     onOpenMachine: (RouteMachine) -> Unit,
     onOpenVisit: (VisitEntity) -> Unit,
     onOpenMap: (() -> Unit)? = null,
+    onShowOnMap: ((RouteMachine) -> Unit)? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var statusFilter by rememberSaveable { mutableStateOf("remaining") }
+    var sortNearest by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
     val route = routeView?.route
     val regions = route?.regions.orEmpty()
@@ -148,6 +163,47 @@ fun RouteScreen(
                     shape = RoundedCornerShape(14.dp),
                 )
             }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val filterOptions = listOf(
+                        "remaining" to "المتبقية",
+                        "review" to "بانتظار المشرف",
+                        "completed" to "مكتملة",
+                        "all" to "الكل",
+                    )
+                    filterOptions.forEach { (key, label) ->
+                        FilterChip(
+                            selected = statusFilter == key,
+                            onClick = { statusFilter = key },
+                            label = { Text(label) },
+                        )
+                    }
+                    if (locationPoint != null) {
+                        FilterChip(
+                            selected = sortNearest,
+                            onClick = { sortNearest = !sortNearest },
+                            label = { Text("الأقرب لموقعي") },
+                            leadingIcon = {
+                                Icon(Icons.Default.NearMe, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                        )
+                    }
+                    if (onOpenMap != null) {
+                        FilterChip(
+                            selected = false,
+                            onClick = onOpenMap,
+                            label = { Text("الخريطة") },
+                            leadingIcon = {
+                                Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                        )
+                    }
+                }
+            }
         }
 
         if (route != null && regions.isEmpty()) {
@@ -161,19 +217,41 @@ fun RouteScreen(
 
         var globalStopIndex = 0
         regions.forEach { region ->
-            val filtered = region.machines.filter { machine ->
-                (machine.workOrderStatus == null || machine.workOrderStatus == "in_progress") && (
-                    query.isBlank() || listOf(
-                        machine.machineCode,
-                        machine.arabicName.orEmpty(),
-                        machine.clientName.orEmpty(),
-                        machine.areaName,
-                        machine.address,
-                    ).any { it.contains(query, ignoreCase = true) }
-                )
+            val rawFiltered = region.machines.filter { machine ->
+                val matchesWorkOrder = machine.workOrderStatus == null || machine.workOrderStatus == "in_progress"
+                val matchesStatus = when (statusFilter) {
+                    "remaining" -> !machine.isCompleted
+                    "review" -> machine.isSubmitted && !machine.isCompleted
+                    "completed" -> machine.isCompleted
+                    else -> true
+                }
+                val matchesQuery = query.isBlank() || listOf(
+                    machine.machineCode,
+                    machine.arabicName.orEmpty(),
+                    machine.clientName.orEmpty(),
+                    machine.areaName,
+                    machine.address,
+                ).any { it.contains(query, ignoreCase = true) }
+                matchesWorkOrder && matchesStatus && matchesQuery
+            }
+            val filtered = if (sortNearest && locationPoint != null) {
+                rawFiltered.sortedBy { machine ->
+                    if (machine.latitude != null && machine.longitude != null) {
+                        GeoPolicy.distanceMeters(
+                            locationPoint.latitude,
+                            locationPoint.longitude,
+                            machine.latitude,
+                            machine.longitude,
+                        )
+                    } else {
+                        Double.MAX_VALUE
+                    }
+                }
+            } else {
+                rawFiltered
             }
             if (filtered.isEmpty()) return@forEach
-            val isExpanded = query.isNotBlank() || region.regionName in expanded
+            val isExpanded = query.isNotBlank() || statusFilter != "remaining" || region.regionName in expanded
             item(key = "region-${region.regionName}") {
                 RegionHeader(
                     name = region.regionName,
@@ -193,6 +271,8 @@ fun RouteScreen(
                         stopIndex = currentStop,
                         machine = machine,
                         localVisit = localVisit,
+                        locationPoint = locationPoint,
+                        onShowOnMap = onShowOnMap,
                         onClick = {
                             val waiting = localVisit
                             if (waiting != null) onOpenVisit(waiting) else onOpenMachine(machine)
@@ -370,7 +450,29 @@ private fun RegionHeader(name: String, count: Int, expanded: Boolean, onToggle: 
 }
 
 @Composable
-private fun MachineCard(stopIndex: Int, machine: RouteMachine, localVisit: VisitEntity?, onClick: () -> Unit) {
+private fun MachineCard(
+    stopIndex: Int,
+    machine: RouteMachine,
+    localVisit: VisitEntity?,
+    locationPoint: GeoPoint? = null,
+    onShowOnMap: ((RouteMachine) -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val distanceLabel = remember(locationPoint, machine.latitude, machine.longitude) {
+        if (locationPoint != null && machine.latitude != null && machine.longitude != null) {
+            val meters = GeoPolicy.distanceMeters(
+                locationPoint.latitude,
+                locationPoint.longitude,
+                machine.latitude,
+                machine.longitude,
+            )
+            if (meters < 1000) "${meters.toInt()} م"
+            else String.format("%.1f كم", meters / 1000.0)
+        } else {
+            null
+        }
+    }
     val isDraft = localVisit != null && localVisit.state == VisitState.DRAFT
     val (status, tone) = when {
         isDraft -> "draft" to PillStyle(
@@ -445,7 +547,59 @@ private fun MachineCard(stopIndex: Int, machine: RouteMachine, localVisit: Visit
                     color = MadarMuted,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                if (distanceLabel != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MadarTeal.copy(alpha = 0.12f),
+                    ) {
+                        Text(
+                            distanceLabel,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MadarTeal,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+
+            if (machine.latitude != null && machine.longitude != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (onShowOnMap != null) {
+                        OutlinedButton(
+                            onClick = { onShowOnMap(machine) },
+                            modifier = Modifier.weight(1f).height(36.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("على الخريطة", fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val label = Uri.encode(machine.machineCode)
+                            val uri = Uri.parse("geo:${machine.latitude},${machine.longitude}?q=${machine.latitude},${machine.longitude}($label)")
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                            }
+                        },
+                        modifier = Modifier.weight(1f).height(36.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Icon(Icons.Default.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("توجيه GPS", fontSize = 12.sp, maxLines = 1)
+                    }
+                }
             }
 
             if (machine.reviewNote != null && machine.reviewStatus == "reshoot") {

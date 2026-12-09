@@ -109,6 +109,9 @@ data class RouteMachine(
     val geofenceRadiusMeters: Double = 50.0,
     val approvedLocation: ApprovedLocation? = null,
     val visitRegionName: String? = null,
+    val reasonIds: List<Long> = emptyList(),
+    val maintenanceLines: List<MaintenanceLine> = emptyList(),
+    val inspectionItems: List<InspectionItemPayload> = emptyList(),
 )
 
 @Serializable
@@ -158,13 +161,33 @@ data class FaultReason(
     val id: Long,
     val name: String,
     val category: String? = null,
+    val categoryGroupId: Long? = null,
+    val categoryGroupName: String? = null,
     val actionMeaning: String? = null,
     val countable: Int = 0,
     val unit: String? = null,
 )
 
 @Serializable
-data class FaultReasonsResponse(val success: Boolean = false, val reasons: List<FaultReason> = emptyList())
+data class FaultReasonCategory(
+    val id: Long,
+    val name: String,
+)
+
+@Serializable
+data class MaintenanceActionType(
+    val id: Long,
+    val code: String = "",
+    val name: String,
+)
+
+@Serializable
+data class FaultReasonsResponse(
+    val success: Boolean = false,
+    val reasons: List<FaultReason> = emptyList(),
+    val categories: List<FaultReasonCategory> = emptyList(),
+    val actionTypes: List<MaintenanceActionType> = emptyList(),
+)
 
 @Serializable
 data class RepSupportReport(
@@ -285,6 +308,14 @@ data class LocationChangeSubmitResponse(
 data class MaintenanceLine(val reasonId: Long, val quantity: Int)
 
 @Serializable
+data class InspectionItemPayload(
+    val reasonId: Long,
+    val actionTypeId: Long? = null,
+    val part: String? = null,
+    val note: String? = null,
+)
+
+@Serializable
 data class VisitUpload(
     val visitUuid: String,
     val cardId: Long,
@@ -293,6 +324,7 @@ data class VisitUpload(
     val machineCondition: String,
     val reasonIds: List<Long> = emptyList(),
     val maintenanceLines: List<MaintenanceLine> = emptyList(),
+    val inspectionItems: List<InspectionItemPayload>? = null,
     val notes: String = "",
     val capturedAt: String,
     val beforeCapturedAt: List<String> = emptyList(),

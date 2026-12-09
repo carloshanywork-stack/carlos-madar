@@ -25,7 +25,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SupportReportEntity::class,
         ActionQueueEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class MadarDatabase : RoomDatabase() {
@@ -117,6 +117,12 @@ abstract class MadarDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE visits ADD COLUMN inspectionItemsJson TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
+
         fun get(context: Context): MadarDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
@@ -128,6 +134,7 @@ abstract class MadarDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_2_3)
                 .addMigrations(MIGRATION_3_4)
                 .addMigrations(MIGRATION_4_5)
+                .addMigrations(MIGRATION_5_6)
                 .build()
                 .also { instance = it }
         }

@@ -1,10 +1,14 @@
 package com.madar.rep.app.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,20 +23,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.FilterCenterFocus
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,9 +67,12 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -69,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.madar.rep.app.core.GeoBounds
+import com.madar.rep.app.core.GeoPolicy
 import com.madar.rep.app.core.GovernorateIndex
 import com.madar.rep.app.core.TileMath
 import com.madar.rep.app.core.TileViewport
@@ -113,17 +126,24 @@ fun MapScreen(
     governorates: GovernorateIndex,
     routeView: RouteView?,
     openVisits: List<VisitEntity>,
+    focusedCardId: Long? = null,
+    onConsumeFocus: () -> Unit = {},
     onOpenMachine: (RouteMachine) -> Unit,
 ) {
     val packs by vm.mapPacks.collectAsStateWithLifecycle()
     val download by vm.mapDownload.collectAsStateWithLifecycle()
     val catalogState by vm.mapCatalogState.collectAsStateWithLifecycle()
     val serverPoints by vm.mapPoints.collectAsStateWithLifecycle()
+    val locationState by vm.location.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val density = LocalDensity.current
 
     LaunchedEffect(Unit) { vm.refreshMapPoints() }
 
     var selectedPackId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<MapPackEntity?>(null) }
+    var packsExpanded by rememberSaveable { mutableStateOf(false) }
+    var markerFilter by rememberSaveable { mutableStateOf("remaining") }
     var mapSize by remember { mutableStateOf(IntSize.Zero) }
     var centerLat by rememberSaveable { mutableStateOf(26.82) }
     var centerLon by rememberSaveable { mutableStateOf(30.80) }
@@ -143,7 +163,7 @@ fun MapScreen(
         zoom = zoom.coerceIn(minZoom, maxZoom)
     }
 
-    val markers = remember(routeView, openVisits, serverPoints) {
+    val allMarkers = remember(routeView, openVisits, serverPoints) {
         val openCards = openVisits.map { it.cardId }.toSet()
         val remoteByCardId = serverPoints.associateBy { it.cardId }
         routeView?.route?.regions.orEmpty().flatMap { region ->
@@ -154,6 +174,33 @@ fun MapScreen(
                 if (latitude == null || longitude == null) null
                 else MapMarker(machine, latitude, longitude, machine.cardId in openCards)
             }
+        }
+    }
+
+    val markers = remember(allMarkers, markerFilter, locationState.point) {
+        val filtered = when (markerFilter) {
+            "remaining" -> allMarkers.filter { (!it.machine.isCompleted && !it.machine.isSubmitted) || it.hasLocalVisit }
+            "completed" -> allMarkers.filter { it.machine.isCompleted }
+            else -> allMarkers
+        }
+        val gps = locationState.point
+        if (gps != null) {
+            filtered.sortedBy { GeoPolicy.distanceMeters(gps.latitude, gps.longitude, it.latitude, it.longitude) }
+        } else {
+            filtered
+        }
+    }
+
+    LaunchedEffect(focusedCardId, allMarkers) {
+        val targetId = focusedCardId ?: return@LaunchedEffect
+        val target = allMarkers.firstOrNull { it.machine.cardId == targetId }
+        if (target != null) {
+            if (target !in markers) markerFilter = "all"
+            selectedMarker = target
+            centerLat = target.latitude
+            centerLon = target.longitude
+            zoom = maxOf(zoom, minOf(maxZoom, 14))
+            onConsumeFocus()
         }
     }
 
@@ -243,7 +290,108 @@ fun MapScreen(
     val minZoomState = rememberUpdatedState(minZoom)
     val maxZoomState = rememberUpdatedState(maxZoom)
 
+    val labelStrokePaint = remember(density) {
+        android.graphics.Paint().apply {
+            isAntiAlias = true
+            textAlign = android.graphics.Paint.Align.CENTER
+            textSize = with(density) { 11.sp.toPx() }
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = with(density) { 3.dp.toPx() }
+            color = android.graphics.Color.WHITE
+        }
+    }
+    val labelFillPaint = remember(density) {
+        android.graphics.Paint().apply {
+            isAntiAlias = true
+            textAlign = android.graphics.Paint.Align.CENTER
+            textSize = with(density) { 11.sp.toPx() }
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            color = android.graphics.Color.rgb(20, 42, 62)
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        // Quick Filter & Nearest Machine Chips Header
+        Surface(tonalElevation = 2.dp, color = MaterialTheme.colorScheme.surface) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val remainingCount = allMarkers.count { (!it.machine.isCompleted && !it.machine.isSubmitted) || it.hasLocalVisit }
+                        val completedCount = allMarkers.count { it.machine.isCompleted }
+                        listOf(
+                            "remaining" to "المتبقية ($remainingCount)",
+                            "all" to "الكل (${allMarkers.size})",
+                            "completed" to "مكتملة ($completedCount)",
+                        ).forEach { (key, label) ->
+                            FilterChip(
+                                selected = markerFilter == key,
+                                onClick = { markerFilter = key },
+                                label = { Text(label, fontSize = 11.sp) },
+                            )
+                        }
+                    }
+                    TextButton(onClick = { packsExpanded = !packsExpanded }) {
+                        Text(
+                            if (packsExpanded) "إخفاء الحزم ▴" else "حزم الخرائط (${verified.size}) ▾",
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+                if (markers.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(markers, key = { it.machine.cardId }) { marker ->
+                            val isSelected = selectedMarker?.machine?.cardId == marker.machine.cardId
+                            val distText = locationState.point?.let { pt ->
+                                val d = GeoPolicy.distanceMeters(pt.latitude, pt.longitude, marker.latitude, marker.longitude).roundToInt()
+                                if (d >= 1000) "${"%.1f".format(d / 1000.0)} كم" else "$d م"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSelected) MadarTeal else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.clickable {
+                                    selectedMarker = marker
+                                    centerLat = marker.latitude
+                                    centerLon = marker.longitude
+                                    zoom = maxOf(zoom, minOf(maxZoom, 14))
+                                },
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(
+                                        marker.machine.machineCode,
+                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                    )
+                                    if (distText != null) {
+                                        Text(
+                                            distText,
+                                            color = if (isSelected) Color.White.copy(alpha = 0.85f) else MadarMuted,
+                                            fontSize = 10.sp,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Box(
             Modifier
                 .fillMaxWidth()
@@ -369,12 +517,34 @@ fun MapScreen(
                 for (marker in markers) {
                     val (x, y) = TileMath.worldToScreen(marker.latitude, marker.longitude, viewport)
                     if (x !in -40.0..(mapSize.width + 40.0) || y !in -40.0..(mapSize.height + 40.0)) continue
-                    drawCircle(Color.White, radius = 10.dp.toPx(), center = Offset(x.toFloat(), y.toFloat()))
+                    val isSelected = selectedMarker?.machine?.cardId == marker.machine.cardId
+                    if (isSelected) {
+                        drawCircle(
+                            markerColor(marker).copy(alpha = 0.25f),
+                            radius = 18.dp.toPx(),
+                            center = Offset(x.toFloat(), y.toFloat()),
+                        )
+                    }
+                    drawCircle(Color.White, radius = if (isSelected) 12.dp.toPx() else 10.dp.toPx(), center = Offset(x.toFloat(), y.toFloat()))
                     drawCircle(
                         markerColor(marker),
-                        radius = 6.5.dp.toPx(),
+                        radius = if (isSelected) 8.dp.toPx() else 6.5.dp.toPx(),
                         center = Offset(x.toFloat(), y.toFloat()),
                     )
+                    if (isSelected || zoom >= 12) {
+                        val labelY = y.toFloat() - 14.dp.toPx()
+                        drawContext.canvas.nativeCanvas.drawText(marker.machine.machineCode, x.toFloat(), labelY, labelStrokePaint)
+                        drawContext.canvas.nativeCanvas.drawText(marker.machine.machineCode, x.toFloat(), labelY, labelFillPaint)
+                    }
+                }
+
+                locationState.point?.let { gps ->
+                    val (gx, gy) = TileMath.worldToScreen(gps.latitude, gps.longitude, viewport)
+                    if (gx in -40.0..(mapSize.width + 40.0) && gy in -40.0..(mapSize.height + 40.0)) {
+                        drawCircle(Color(0xFF0875D1).copy(alpha = 0.18f), radius = 16.dp.toPx(), center = Offset(gx.toFloat(), gy.toFloat()))
+                        drawCircle(Color.White, radius = 8.dp.toPx(), center = Offset(gx.toFloat(), gy.toFloat()))
+                        drawCircle(Color(0xFF0875D1), radius = 5.5.dp.toPx(), center = Offset(gx.toFloat(), gy.toFloat()))
+                    }
                 }
             }
 
@@ -436,6 +606,22 @@ fun MapScreen(
                 ) {
                     Icon(Icons.Default.FilterCenterFocus, contentDescription = "ملاءمة المسار")
                 }
+                SmallFloatingActionButton(
+                    onClick = {
+                        vm.refreshLocation()
+                        val pt = locationState.point
+                        if (pt != null) {
+                            centerLat = pt.latitude
+                            centerLon = pt.longitude
+                            zoom = maxOf(zoom, minOf(maxZoom, 14))
+                        } else {
+                            vm.showMessage("جارٍ تحديد موقع GPS الحالي...")
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ) {
+                    Icon(Icons.Default.MyLocation, contentDescription = "موقعي الحالي", tint = MadarTeal)
+                }
             }
 
             activePack?.attribution?.takeIf { it.isNotBlank() }?.let { attribution ->
@@ -452,63 +638,93 @@ fun MapScreen(
             }
 
             selectedMarker?.let { marker ->
+                val distText = locationState.point?.let { pt ->
+                    val d = GeoPolicy.distanceMeters(pt.latitude, pt.longitude, marker.latitude, marker.longitude).roundToInt()
+                    if (d >= 1000) "يبعد ${"%.1f".format(d / 1000.0)} كم" else "يبعد $d متر"
+                }
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 4.dp,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth(),
                 ) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                marker.machine.machineCode,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                marker.machine.arabicName?.takeIf { it.isNotBlank() }
-                                    ?: marker.machine.clientName.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MadarMuted,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                when {
-                                    marker.hasLocalVisit -> "لديك زيارة محلية غير مغلقة"
-                                    marker.machine.isCompleted -> "مكتملة"
-                                    marker.machine.isSubmitted -> "بانتظار المشرف"
-                                    marker.machine.canVisit -> "متاحة للزيارة"
-                                    else -> "غير متاحة الآن"
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    marker.machine.machineCode,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    marker.machine.arabicName?.takeIf { it.isNotBlank() }
+                                        ?: marker.machine.clientName.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MadarMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    listOfNotNull(
+                                        when {
+                                            marker.hasLocalVisit -> "لديك زيارة محلية غير مغلقة"
+                                            marker.machine.isCompleted -> "مكتملة"
+                                            marker.machine.isSubmitted -> "بانتظار المشرف"
+                                            marker.machine.canVisit -> "متاحة للزيارة"
+                                            else -> "غير متاحة الآن"
+                                        },
+                                        distText,
+                                    ).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = markerColor(marker),
+                                )
+                            }
+                            IconButton(onClick = { selectedMarker = null }) {
+                                Icon(Icons.Default.Close, contentDescription = "إغلاق")
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onOpenMachine(marker.machine) },
+                                enabled = marker.hasLocalVisit || marker.machine.canVisit,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Text(if (marker.hasLocalVisit) "استكمال الزيارة" else "ابدأ الزيارة")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val label = Uri.encode("${marker.machine.machineCode} ${marker.machine.arabicName.orEmpty()}".trim())
+                                    val geoUri = Uri.parse("geo:${marker.latitude},${marker.longitude}?q=${marker.latitude},${marker.longitude}($label)")
+                                    val intent = Intent(Intent.ACTION_VIEW, geoUri)
+                                    runCatching { context.startActivity(intent) }.onFailure {
+                                        vm.showMessage("لا يوجد تطبيق خرائط متاح لفتح التوجيه.")
+                                    }
                                 },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = markerColor(marker),
-                            )
-                        }
-                        Button(
-                            onClick = { onOpenMachine(marker.machine) },
-                            enabled = marker.hasLocalVisit || marker.machine.canVisit,
-                        ) {
-                            Text("فتح")
-                        }
-                        IconButton(onClick = { selectedMarker = null }) {
-                            Icon(Icons.Default.Close, contentDescription = "إغلاق")
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Icon(Icons.Default.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("توجيه GPS")
+                            }
                         }
                     }
                 }
             }
         }
 
-        MapPackPanel(
-            packs = packs,
-            activePack = activePack,
-            download = download,
-            catalogState = catalogState,
-            onRefresh = { vm.refreshMapCatalog() },
-            onDownload = { vm.downloadMapPack(it) },
-            onSelect = { selectedPackId = it },
-            onDelete = { pendingDelete = it },
-        )
+        if (packsExpanded || verified.isEmpty()) {
+            MapPackPanel(
+                packs = packs,
+                activePack = activePack,
+                download = download,
+                catalogState = catalogState,
+                onRefresh = { vm.refreshMapCatalog() },
+                onDownload = { vm.downloadMapPack(it) },
+                onSelect = { selectedPackId = it },
+                onDelete = { pendingDelete = it },
+            )
+        }
     }
 
     pendingDelete?.let { pack ->

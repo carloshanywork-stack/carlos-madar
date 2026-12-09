@@ -18,8 +18,11 @@ import com.madar.rep.app.data.api.ApkUpdateManager
 import com.madar.rep.app.data.api.DownloadedApk
 import com.madar.rep.app.data.api.DiagnosticOperation
 import com.madar.rep.app.data.api.FaultReason
+import com.madar.rep.app.data.api.FaultReasonCategory
+import com.madar.rep.app.data.api.InspectionItemPayload
 import com.madar.rep.app.data.api.LocationChangeRequestView
 import com.madar.rep.app.data.api.MadarApi
+import com.madar.rep.app.data.api.MaintenanceActionType
 import com.madar.rep.app.data.api.ServerMapPoint
 import com.madar.rep.app.data.api.VersionGate
 import com.madar.rep.app.data.api.MaintenanceLine
@@ -165,6 +168,12 @@ class MadarViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _reasons = MutableStateFlow<List<FaultReason>>(emptyList())
     val reasons: StateFlow<List<FaultReason>> = _reasons.asStateFlow()
+
+    private val _reasonCategories = MutableStateFlow<List<FaultReasonCategory>>(emptyList())
+    val reasonCategories: StateFlow<List<FaultReasonCategory>> = _reasonCategories.asStateFlow()
+
+    private val _actionTypes = MutableStateFlow<List<MaintenanceActionType>>(emptyList())
+    val actionTypes: StateFlow<List<MaintenanceActionType>> = _actionTypes.asStateFlow()
 
     private val _location = MutableStateFlow(LocationUiState())
     val location: StateFlow<LocationUiState> = _location.asStateFlow()
@@ -1049,7 +1058,10 @@ class MadarViewModel(private val container: AppContainer) : ViewModel() {
     private fun loadCachedPreview(current: Session) {
         viewModelScope.launch {
             if (_reasons.value.isEmpty()) {
-                _reasons.value = container.routeRepository.cachedFaultReasons(current.ownerScopeId)
+                val catalog = container.routeRepository.cachedFaultCatalog(current.ownerScopeId)
+                _reasons.value = catalog.reasons
+                _reasonCategories.value = catalog.categories
+                _actionTypes.value = catalog.actionTypes
             }
         }
     }
@@ -1088,13 +1100,18 @@ class MadarViewModel(private val container: AppContainer) : ViewModel() {
 
     private suspend fun refreshReasonsInternal(current: Session) {
         try {
-            val reasons = withContext(Dispatchers.IO) {
-                container.routeRepository.refreshFaultReasons(current, container.apiFactory(current.serverUrl))
+            val catalog = withContext(Dispatchers.IO) {
+                container.routeRepository.refreshFaultCatalog(current, container.apiFactory(current.serverUrl))
             }
-            _reasons.value = reasons
+            _reasons.value = catalog.reasons
+            _reasonCategories.value = catalog.categories
+            _actionTypes.value = catalog.actionTypes
         } catch (error: Exception) {
             if (_reasons.value.isEmpty()) {
-                _reasons.value = container.routeRepository.cachedFaultReasons(current.ownerScopeId)
+                val cached = container.routeRepository.cachedFaultCatalog(current.ownerScopeId)
+                _reasons.value = cached.reasons
+                _reasonCategories.value = cached.categories
+                _actionTypes.value = cached.actionTypes
             }
             if (error is MadarError.SessionExpired) container.sessions.expire()
         }
@@ -1285,6 +1302,9 @@ class MadarViewModel(private val container: AppContainer) : ViewModel() {
 
     fun decodeLines(visit: VisitEntity): List<MaintenanceLine> =
         container.visitRepository.decodeLines(visit.maintenanceLinesJson)
+
+    fun decodeInspectionItems(visit: VisitEntity): List<InspectionItemPayload> =
+        container.visitRepository.decodeInspectionItems(visit.inspectionItemsJson)
 
     fun decodeReasonIds(visit: VisitEntity): List<Long> =
         container.visitRepository.decodeReasonIds(visit.reasonIdsCsv)

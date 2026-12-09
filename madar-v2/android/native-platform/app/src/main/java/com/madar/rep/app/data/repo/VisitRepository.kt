@@ -7,6 +7,7 @@ import com.madar.rep.app.core.LocationDecision
 import com.madar.rep.app.core.MadarError
 import com.madar.rep.app.core.PhotoFingerprint
 import com.madar.rep.app.core.PhotoPolicy
+import com.madar.rep.app.data.api.InspectionItemPayload
 import com.madar.rep.app.data.api.MaintenanceLine
 import com.madar.rep.app.data.api.RouteMachine
 import com.madar.rep.app.data.db.ActionQueueEntity
@@ -25,6 +26,7 @@ data class VisitForm(
     val condition: String = "working",
     val reasons: List<Long> = emptyList(),
     val lines: List<MaintenanceLine> = emptyList(),
+    val inspectionItems: List<InspectionItemPayload> = emptyList(),
     val notes: String = "",
 )
 
@@ -40,6 +42,7 @@ class VisitRepository(
 ) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
     private val lineSerializer = ListSerializer(MaintenanceLine.serializer())
+    private val inspectionSerializer = ListSerializer(InspectionItemPayload.serializer())
 
     fun observeVisits(repId: Long): Flow<List<VisitEntity>> = database.visits().observeForOwner(repId)
 
@@ -127,6 +130,9 @@ class VisitRepository(
             database.visits().upsert(updated)
             return@withTransaction updated
         }
+        val initialReasonIds = (machine.reasonIds + machine.maintenanceLines.map { it.reasonId } + machine.inspectionItems.map { it.reasonId })
+            .distinct()
+            .sorted()
         val now = System.currentTimeMillis()
         val entity = VisitEntity(
             visitUuid = UUID.randomUUID().toString(),
@@ -143,6 +149,9 @@ class VisitRepository(
             geofenceRadiusMeters = machine.geofenceRadiusMeters,
             locationLocked = machine.isLocationLocked,
             machineCondition = "",
+            reasonIdsCsv = initialReasonIds.joinToString(","),
+            maintenanceLinesJson = json.encodeToString(lineSerializer, machine.maintenanceLines.sortedBy { it.reasonId }),
+            inspectionItemsJson = json.encodeToString(inspectionSerializer, machine.inspectionItems.sortedBy { it.reasonId }),
             capturedAt = now,
             state = VisitState.DRAFT,
             createdAt = now,
@@ -159,6 +168,7 @@ class VisitRepository(
             machineCondition = form.condition,
             reasonIdsCsv = form.reasons.distinct().sorted().joinToString(","),
             maintenanceLinesJson = json.encodeToString(lineSerializer, form.lines.sortedBy { it.reasonId }),
+            inspectionItemsJson = json.encodeToString(inspectionSerializer, form.inspectionItems.sortedBy { it.reasonId }),
             notes = form.notes.take(10_000),
             updatedAt = System.currentTimeMillis(),
         )
@@ -281,11 +291,21 @@ class VisitRepository(
         val locationPart = location?.let {
             "|${it.latitude}|${it.longitude}|${it.accuracyMeters}|${it.capturedAtMillis}|mock=${it.isMock}"
         }.orEmpty()
-        return Hashing.sha256Hex((base + locationPart).toByteArray(Charsets.UTF_8))
+        val inspectionItems = decodeInspectionItems(visit.inspectionItemsJson)
+        val inspectionPart = if (inspectionItems.isEmpty()) "" else {
+            "|insp=" + inspectionItems.sortedBy { it.reasonId }.joinToString(",") {
+                "${it.reasonId}:${it.actionTypeId ?: ""}:${it.part.orEmpty()}:${it.note.orEmpty()}"
+            }
+        }
+        return Hashing.sha256Hex((base + locationPart + inspectionPart).toByteArray(Charsets.UTF_8))
     }
 
     fun decodeLines(value: String): List<MaintenanceLine> = runCatching {
         json.decodeFromString(lineSerializer, value)
+    }.getOrDefault(emptyList())
+
+    fun decodeInspectionItems(value: String): List<InspectionItemPayload> = runCatching {
+        json.decodeFromString(inspectionSerializer, value)
     }.getOrDefault(emptyList())
 
     fun decodeReasonIds(value: String): List<Long> =

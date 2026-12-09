@@ -789,6 +789,12 @@ class SyncEngine(
                 maintenanceLinesJson
             )
         }.getOrDefault(emptyList())
+        val inspectionItems = runCatching {
+            json.decodeFromString(
+                kotlinx.serialization.builtins.ListSerializer(com.madar.rep.app.data.api.InspectionItemPayload.serializer()),
+                inspectionItemsJson
+            )
+        }.getOrDefault(emptyList())
         return VisitUpload(
             visitUuid = visitUuid,
             cardId = cardId,
@@ -797,6 +803,7 @@ class SyncEngine(
             machineCondition = machineCondition,
             reasonIds = reasonIdsCsv.split(',').mapNotNull { it.trim().toLongOrNull() }.distinct(),
             maintenanceLines = lines,
+            inspectionItems = inspectionItems.takeIf { it.isNotEmpty() },
             notes = notes,
             capturedAt = MadarTime.isoUtc(capturedAt),
             beforeCapturedAt = before.map { MadarTime.isoUtc(it.capturedAt) },

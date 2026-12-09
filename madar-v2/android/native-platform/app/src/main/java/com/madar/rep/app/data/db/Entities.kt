@@ -115,6 +115,7 @@ data class VisitEntity(
     val machineCondition: String = "working",
     val reasonIdsCsv: String = "",
     val maintenanceLinesJson: String = "[]",
+    val inspectionItemsJson: String = "[]",
     val notes: String = "",
     val capturedAt: Long,
     val beforeCapturedAtCsv: String = "",

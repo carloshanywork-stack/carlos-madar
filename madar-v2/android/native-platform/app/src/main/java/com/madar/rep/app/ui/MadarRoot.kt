@@ -140,6 +140,7 @@ private fun SignedInShell(
     }
 
     var tab by rememberSaveable { mutableStateOf(Tabs.ROUTE) }
+    var focusedMapCardId by rememberSaveable { mutableStateOf<Long?>(null) }
     var visitUuid by rememberSaveable { mutableStateOf<String?>(null) }
     var profilePage by rememberSaveable { mutableStateOf<String?>(null) }
     var autoClockInTriggered by rememberSaveable { mutableStateOf(false) }
@@ -335,6 +336,8 @@ private fun SignedInShell(
                     governorates = container.governorates,
                     routeView = route,
                     openVisits = openVisits,
+                    focusedCardId = focusedMapCardId,
+                    onConsumeFocus = { focusedMapCardId = null },
                     onOpenMachine = { machine ->
                         val local = openVisits.firstOrNull { it.cardId == machine.cardId }
                         if (local != null) {
@@ -349,6 +352,7 @@ private fun SignedInShell(
                     loading = vm.routeLoading.collectAsStateWithLifecycle().value,
                     error = vm.routeError.collectAsStateWithLifecycle().value,
                     openVisits = openVisits,
+                    locationPoint = location.point,
                     onRefresh = { vm.refreshRoute() },
                     onOpenMachine = { machine ->
                         val local = openVisits.firstOrNull { it.cardId == machine.cardId }
@@ -360,6 +364,10 @@ private fun SignedInShell(
                     },
                     onOpenVisit = { visit -> visitUuid = visit.visitUuid },
                     onOpenMap = { tab = Tabs.MAP },
+                    onShowOnMap = { machine ->
+                        focusedMapCardId = machine.cardId
+                        tab = Tabs.MAP
+                    },
                 )
             }
         }
