@@ -14,7 +14,7 @@ const failureCodes = new Set([
 ]);
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-function normalizeDiagnostic(input) {
+export function normalizeAutomaticDiagnostic(input) {
   const body = requireObject(input, 'diagnostic');
   allowOnlyKeys(body, ['reportUuid', 'operation', 'failureCode', 'httpStatus', 'occurredAt', 'appVersion', 'versionCode', 'androidVersion']);
   if (typeof body.reportUuid !== 'string' || !uuidPattern.test(body.reportUuid)) throw new HttpError(400, 'Invalid diagnostic UUID.');
@@ -87,7 +87,7 @@ async function archiveDiagnostic(row) {
 
 export async function recordAutomaticDiagnostic(rep, input, database = db) {
   if (rep?.role !== 'rep') throw new HttpError(403, 'Field representative access is required.');
-  const payload = normalizeDiagnostic(input);
+  const payload = normalizeAutomaticDiagnostic(input);
   const payloadJson = JSON.stringify(payload);
   const { row, idempotent } = database.transaction(() => {
     const find = database.prepare('SELECT * FROM rep_automatic_diagnostics WHERE report_uuid = ?');

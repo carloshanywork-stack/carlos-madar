@@ -6,8 +6,11 @@ import { env } from '../../config/env.js';
 import { repApkPath, managerApkPath } from '../../config/paths.js';
 import { db } from '../../database/connection.js';
 import { recordAudit } from '../audit.js';
+import { isNeonEnabled } from '../../database/neon-init.js';
 import { requireAdmin } from '../auth/authorization.js';
 import { HttpError, asyncHandler, optionalText } from '../http.js';
+import { listReleaseHistoryNeon, recordVerifiedReleaseNeon, withdrawReleaseNeon } from './neon-releases.js';
+import { uploadNeonReleaseArtifact } from './neon-release-artifacts.js';
 
 const router = Router();
 router.use(requireAdmin);
@@ -62,10 +65,14 @@ function readVerifiedRelease(target = 'rep') {
   if (manifest.signerCertificateSha256.toLowerCase() !== env.repSignerCertificateSha256) {
     throw new HttpError(409, 'This APK was not signed by the configured approved release key.');
   }
-  return { manifest, apkSha256, artifactPath: configuredApkPath };
+  return { manifest, apkSha256, artifactPath: configuredApkPath, apkBytes };
 }
 
-router.get('/rep-releases', (_req, res) => {
+router.get('/rep-releases', asyncHandler(async (_req, res) => {
+  if (isNeonEnabled()) {
+    const releases = await listReleaseHistoryNeon();
+    return res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' }).json({ success: true, releases });
+  }
   const releases = db.prepare(`SELECT id, version_code AS versionCode, version_name AS versionName,
       source_revision AS sourceRevision, source_tree_dirty AS sourceTreeDirty, apk_sha256 AS apkSha256,
       signer_certificate_sha256 AS signerCertificateSha256, status, published_at AS publishedAt,
@@ -75,7 +82,7 @@ router.get('/rep-releases', (_req, res) => {
     sourceTreeDirty: Boolean(release.sourceTreeDirty),
   }));
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' }).json({ success: true, releases });
-});
+}));
 
 export function recordVerifiedRelease({ actorId, notes = null, target = 'rep' } = {}) {
   const { manifest, apkSha256, artifactPath } = readVerifiedRelease(target);
@@ -101,10 +108,19 @@ export function recordVerifiedRelease({ actorId, notes = null, target = 'rep' } 
   }).immediate();
 }
 
+export async function recordVerifiedReleaseNeonRoute({ actorId, notes = null, target = 'rep' } = {}) {
+  const { manifest, apkSha256, artifactPath, apkBytes } = readVerifiedRelease(target);
+  const cloudArtifact = await uploadNeonReleaseArtifact({ target, apkBytes, manifest });
+  return recordVerifiedReleaseNeon({ actorId, notes, target, manifest, apkSha256,
+    artifactName: basename(artifactPath), artifactPath: cloudArtifact.artifactPath });
+}
+
 router.post('/rep-releases/publish', asyncHandler(async (req, res) => {
   const target = req.query.target === 'system' ? 'system' : (req.body?.target === 'system' ? 'system' : 'rep');
   const notes = optionalText(req.body?.notes, 'notes', { maxLength: 2000 });
-  const release = recordVerifiedRelease({ actorId: req.user.id, notes, target });
+  const release = isNeonEnabled()
+    ? await recordVerifiedReleaseNeonRoute({ actorId: req.user.id, notes, target })
+    : recordVerifiedRelease({ actorId: req.user.id, notes, target });
   res.status(201).set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' }).json({
     success: true,
     release,
@@ -113,14 +129,20 @@ router.post('/rep-releases/publish', asyncHandler(async (req, res) => {
 
 router.post('/manager-releases/publish', asyncHandler(async (req, res) => {
   const notes = optionalText(req.body?.notes, 'notes', { maxLength: 2000 });
-  const release = recordVerifiedRelease({ actorId: req.user.id, notes, target: 'system' });
+  const release = isNeonEnabled()
+    ? await recordVerifiedReleaseNeonRoute({ actorId: req.user.id, notes, target: 'system' })
+    : recordVerifiedRelease({ actorId: req.user.id, notes, target: 'system' });
   res.status(201).set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' }).json({
     success: true,
     release,
   });
 }));
 
-router.post('/rep-releases/:releaseId/withdraw', (req, res) => {
+router.post('/rep-releases/:releaseId/withdraw', asyncHandler(async (req, res) => {
+  if (isNeonEnabled()) {
+    const release = await withdrawReleaseNeon(req.params.releaseId, req.user.id);
+    return res.json({ success: true, release });
+  }
   const releaseId = Number(req.params.releaseId);
   if (!Number.isSafeInteger(releaseId) || releaseId < 1) throw new HttpError(400, 'releaseId must be a positive integer.');
   const result = db.transaction(() => {
@@ -133,6 +155,6 @@ router.post('/rep-releases/:releaseId/withdraw', (req, res) => {
     return { ...current, status: 'withdrawn' };
   }).immediate();
   res.json({ success: true, release: result });
-});
+}));
 
 export default router;

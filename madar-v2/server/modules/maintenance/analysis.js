@@ -17,7 +17,7 @@ const EXPORT_HEADERS = [
   'الحالة',
 ];
 
-function normalizeFilters(filters = {}) {
+export function normalizeFilters(filters = {}) {
   const from = isoDate(filters.from, 'from');
   const to = isoDate(filters.to, 'to');
   if (from && to && from > to) throw new HttpError(400, 'from must be on or before to.');
@@ -210,9 +210,9 @@ export function getMaintenanceAnalysisRecords(input = {}, database = defaultDb) 
   });
 }
 
-export function buildMaintenanceAnalysisWorkbook(input = {}, database = defaultDb) {
+export function buildMaintenanceAnalysisWorkbook(input = {}, database = defaultDb, options = {}) {
   const filters = normalizeFilters(input);
-  const records = getMaintenanceAnalysisRecords(input, database)
+  const records = (options.records ?? getMaintenanceAnalysisRecords(input, database))
     .sort((left, right) => compareMaintenanceAreas(left.area, right.area)
       || compareMachineCodes(left.machine_code, right.machine_code));
   const headers = [

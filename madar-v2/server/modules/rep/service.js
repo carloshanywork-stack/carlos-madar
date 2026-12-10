@@ -1,3 +1,5 @@
+import { deviceHeartbeatResult, latestHeartbeatReleaseSql, normalizeDeviceHeartbeat, writeHeartbeatSql } from './device-heartbeat.js';
+import { buildRepRoute, hasUniversalAccess, parsePhotoList, regionKey, repRouteQueries } from './route-projection.js';
 import { validVisitPhotoCounts } from '../../../shared/visit-photo-policy.js';
 import { previousTrackingReceipt, persistTrackingPoint, trackingSessionForPoint } from './tracking-ledger.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -29,34 +31,12 @@ const MAX_FIELD_CONFIRMATION_ACCURACY_METERS = 100;
 // Policy cap for unattended self-approval. Visits beyond the cap stay pending
 // for supervisor review; the limit can be tuned per installation.
 const DEFAULT_SELF_APPROVAL_DAILY_LIMIT = 20;
-const MAX_SELF_APPROVED_VISITS_PER_DAY = (() => {
+export const MAX_SELF_APPROVED_VISITS_PER_DAY = (() => {
   const configured = Number(process.env.MADAR_REP_SELF_APPROVAL_DAILY_LIMIT);
   return Number.isSafeInteger(configured) && configured > 0 ? configured : DEFAULT_SELF_APPROVAL_DAILY_LIMIT;
 })();
 
-function regionKey(value) {
-  return String(value ?? '').normalize('NFKC').trim().toLocaleLowerCase('ar');
-}
-
-function hasUniversalAccess(assignedRegions) {
-  if (!Array.isArray(assignedRegions) || assignedRegions.length === 0) return true;
-  return assignedRegions.some((region) => ['*', 'all', 'الكل'].includes(regionKey(region)));
-}
-
-function parsePhotoList(value) {
-  try {
-    const parsed = JSON.parse(value ?? '[]');
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function compareArabic(left, right) {
-  return left.localeCompare(right, 'ar', { numeric: true, sensitivity: 'base' });
-}
-
-function actionUuid(value, label = 'actionUuid') {
+export function actionUuid(value, label = 'actionUuid') {
   const uuid = requireText(value, label, { maxLength: 36 }).toLowerCase();
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(uuid)) {
     throw new HttpError(400, `${label} must be a valid UUID.`);
@@ -64,7 +44,7 @@ function actionUuid(value, label = 'actionUuid') {
   return uuid;
 }
 
-function normalizeRepLocation(value, label = 'location') {
+export function normalizeRepLocation(value, label = 'location') {
   const point = requireObject(value, label);
   allowOnlyKeys(point, ['latitude', 'longitude', 'accuracy', 'updatedAt', 'speed', 'isMock', 'is_mock', 'mocked', 'mock_flag']);
   const { latitude, longitude, accuracy } = point;
@@ -92,7 +72,7 @@ function normalizeRepLocation(value, label = 'location') {
   };
 }
 
-function safeStorageSegment(value, fallback = 'unknown') {
+export function safeStorageSegment(value, fallback = 'unknown') {
   const cleaned = String(value ?? '').normalize('NFKC').trim()
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
     .replace(/[. ]+$/g, '')
@@ -109,7 +89,7 @@ export function calculateDistanceMeters(latitude1, longitude1, latitude2, longit
   return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
 }
 
-function validateMachineGeofence(machine, location) {
+export function validateMachineGeofence(machine, location) {
   if (!location) throw new HttpError(400, 'يلزم تفعيل GPS وإرسال الموقع الحالي قبل رفع صور الزيارة.');
   const radius = Math.max(1, Number(machine.geofence_radius_meters) || 50);
   if (Number(machine.is_location_locked) !== 1
@@ -137,7 +117,7 @@ function getTimeZone(database) {
   return DEFAULT_TIME_ZONE;
 }
 
-function getLocalDateParts(date, timeZone) {
+export function getLocalDateParts(date, timeZone) {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
@@ -176,6 +156,10 @@ function zonedMidnightUtc({ year, month, day }, timeZone) {
 
 function getBusinessDayRange(database, now = new Date()) {
   const timeZone = getTimeZone(database);
+  return repBusinessDayRange(timeZone, now);
+}
+
+export function repBusinessDayRange(timeZone, now = new Date()) {
   const today = getLocalDateParts(now, timeZone);
   const tomorrowDate = new Date(Date.UTC(today.year, today.month - 1, today.day + 1));
   const tomorrow = {
@@ -194,189 +178,22 @@ export function getRepTodayRoute(rep, database = db) {
   const isUniversal = hasUniversalAccess(rep?.assignedRegions);
   const assignedByKey = new Map(assignedRegions.map((name) => [regionKey(name), name]));
 
-  const cards = database.prepare(`
-    SELECT order_record.id AS order_id, order_record.order_code, order_record.status AS order_status,
-      order_record.archived_at,
-      card.id AS card_id, card.status AS card_status, card.before_photos_json, card.after_photos_json,
-      machine.id AS machine_id, machine.code AS machine_code,
-      machine.name_ar AS machine_name_ar, machine.area AS region_name,
-      machine.area_name, machine.latitude, machine.longitude, machine.is_location_locked,
-      machine.geofence_radius_meters,
-      client.name AS client_name, client.address AS client_address
-    FROM maintenance_orders order_record
-    JOIN maintenance_order_reps assignment
-      ON assignment.order_id = order_record.id AND assignment.user_id = ?
-    JOIN clients client ON client.id = order_record.client_id
-    JOIN maintenance_cards card ON card.order_id = order_record.id
-    JOIN machines machine ON machine.id = card.machine_id
-    WHERE order_record.deleted_at IS NULL
-      AND client.deleted_at IS NULL
-      AND card.deleted_at IS NULL
-      AND card.status != 'excluded'
-      AND machine.active = 1 AND machine.deleted_at IS NULL
-      AND order_record.status = 'in_progress'
-    ORDER BY machine.area COLLATE NOCASE, machine.code COLLATE NOCASE,
-      order_record.created_at DESC, order_record.id DESC, card.id DESC
-  `).all(rep.id).filter((row) => isUniversal || assignedByKey.has(regionKey(row.region_name)));
+  const cards = database.prepare(repRouteQueries.cards).all(rep.id).filter((row) => isUniversal || assignedByKey.has(regionKey(row.region_name)));
   if (!cards.length) {
     return { success: true, summary: { totalMachines: 0, completed: 0, pending: 0, pendingReview: 0, progress: 0 }, regions: [] };
   }
   const routeCardIds = JSON.stringify(cards.map((row) => row.card_id));
   const routeMachineIds = JSON.stringify([...new Set(cards.map((row) => row.machine_id))]);
   const locationRequests = listLocationConfirmations({ repId: rep.id, status: 'all', routeCardIds }, database);
-  const latestLocationByCard = new Map();
-  for (const request of locationRequests) {
-    if (!latestLocationByCard.has(request.cardId)) latestLocationByCard.set(request.cardId, request);
-  }
-
-  const visitReviews = database.prepare(`
-    SELECT visit.card_id, visit.rep_user_id, review.status AS review_status, review.review_note, visit.visit_uuid
-    FROM rep_visits visit
-    JOIN rep_visit_reviews review ON review.visit_id = visit.id
-    WHERE visit.card_id IN (SELECT value FROM json_each(?)) AND visit.status = 'completed'
-    ORDER BY datetime(visit.created_at) DESC, visit.id DESC
-  `).all(routeCardIds);
-  // Preserve distinguishable historical/default quantities for reshoots.
-  // Prefer the most recent representative visit snapshot, then existing card
-  // lines; do not create a client-side quantity when neither exists.
-  const latestVisitLines = database.prepare(`
-    SELECT visit.card_id, line.reason_id AS reasonId, line.reason_label_snapshot AS label,
-      line.quantity, line.unit_snapshot AS unit, line.quantity_provenance AS quantityProvenance
-    FROM rep_visits visit JOIN rep_visit_lines line ON line.visit_id = visit.id
-    WHERE visit.card_id IN (SELECT value FROM json_each(?)) AND visit.status = 'completed' AND visit.id = (
-      SELECT MAX(previous.id) FROM rep_visits previous
-      WHERE previous.card_id = visit.card_id AND previous.status = 'completed'
-    )
-    ORDER BY visit.card_id, line.id
-  `).all(routeCardIds);
-  const latestVisitLinesByCard = new Map();
-  for (const line of latestVisitLines) {
-    const cardId = Number(line.card_id);
-    if (!latestVisitLinesByCard.has(cardId)) latestVisitLinesByCard.set(cardId, []);
-    latestVisitLinesByCard.get(cardId).push({
-      reasonId: Number(line.reasonId), label: line.label, quantity: Number(line.quantity),
-      unit: line.unit, quantityProvenance: line.quantityProvenance,
-    });
-  }
-  const legacyCardLines = database.prepare(`
-    SELECT card_id, reason_id AS reasonId, reason_label_snapshot AS label,
-      quantity, unit_snapshot AS unit, quantity_provenance AS quantityProvenance
-    FROM maintenance_card_lines WHERE card_id IN (SELECT value FROM json_each(?)) ORDER BY card_id, id
-  `).all(routeCardIds);
-  const legacyLinesByCard = new Map();
-  for (const line of legacyCardLines) {
-    const cardId = Number(line.card_id);
-    if (!legacyLinesByCard.has(cardId)) legacyLinesByCard.set(cardId, []);
-    legacyLinesByCard.get(cardId).push({
-      reasonId: Number(line.reasonId), label: line.label, quantity: Number(line.quantity),
-      unit: line.unit, quantityProvenance: line.quantityProvenance,
-    });
-  }
-  const reviewByCard = new Map();
-  for (const visit of visitReviews) {
-    if (!reviewByCard.has(Number(visit.card_id))) reviewByCard.set(Number(visit.card_id), visit);
-  }
-  const manualReviews = new Map(database.prepare(`SELECT card_id, status, review_note FROM maintenance_card_photo_reviews
-    WHERE card_id IN (SELECT value FROM json_each(?)) AND status IN ('pending', 'approved', 'reshoot', 'empty')`)
-    .all(routeCardIds).map((row) => [Number(row.card_id), row]));
-  const correctionPendingMachineIds = new Set(database.prepare(`
-    SELECT DISTINCT machine_id FROM machine_correction_requests
-    WHERE status = 'pending' AND request_type = 'machine_identity'
-      AND machine_id IN (SELECT value FROM json_each(?))
-  `).all(routeMachineIds).map((row) => Number(row.machine_id)));
-  const activeWorkByCard = new Map(database.prepare(`
-    SELECT card_id, rep_user_id, visit_uuid, expires_at_ms FROM rep_machine_work_leases
-    WHERE card_id IN (SELECT value FROM json_each(?)) AND expires_at_ms > ?
-  `).all(routeCardIds, Date.now()).map((row) => [Number(row.card_id), row]));
-
-  const regionsByKey = new Map();
-  let totalMachines = 0;
-  let completed = 0;
-  let pendingReview = 0;
-  for (const row of cards) {
-    const regionName = isUniversal
-      ? (row.area_name || row.region_name || 'المنطقة العامة')
-      : assignedByKey.get(regionKey(row.region_name));
-    const groupKey = regionKey(regionName) || regionKey('المنطقة العامة');
-    const beforePhotos = parsePhotoList(row.before_photos_json);
-    const afterPhotos = parsePhotoList(row.after_photos_json);
-    const manualReview = manualReviews.get(Number(row.card_id));
-    const latestVisit = manualReview ? null : reviewByCard.get(Number(row.card_id));
-    const correctionPending = correctionPendingMachineIds.has(Number(row.machine_id));
-    const activeWork = activeWorkByCard.get(Number(row.card_id));
-    // Only the representative who owns the work can see it while it is claimed
-    // or after submission. The server still checks the lease on every write.
-    if (activeWork && Number(activeWork.rep_user_id) !== Number(rep.id)) continue;
-    if (latestVisit && Number(latestVisit.rep_user_id) !== Number(rep.id)) continue;
-    const isCompleted = row.order_status === 'archived' || (manualReview
-      ? manualReview.status === 'approved' : latestVisit ? latestVisit.review_status === 'approved' : row.card_status === 'completed');
-    const reviewStatus = manualReview?.status === 'empty' ? null : manualReview?.status ?? latestVisit?.review_status ?? null;
-    const needsReshoot = reviewStatus === 'reshoot';
-    const isSubmitted = isCompleted || reviewStatus === 'pending'
-      || (!needsReshoot && (row.order_status === 'review' || (!latestVisit && !manualReview && (beforePhotos.length > 0 || afterPhotos.length > 0))));
-    const workStatus = isCompleted ? 'done' : isSubmitted ? 'pending_review' : activeWork ? 'in_progress' : 'available';
-    if (!regionsByKey.has(groupKey)) regionsByKey.set(groupKey, { regionName, machines: [] });
-    regionsByKey.get(groupKey).machines.push({
-      machineCode: row.machine_code,
-      machineId: Number(row.machine_id),
-      arabicName: row.machine_name_ar,
-      workOrderId: Number(row.order_id),
-      workOrderCode: row.order_code,
-      workOrderStatus: row.order_status,
-      archivedAt: row.archived_at ?? null,
-      clientName: row.client_name,
-      address: row.client_address ?? '',
-      areaName: row.area_name || row.region_name || 'المنطقة العامة',
-      visitRegionName: row.region_name,
-      maintenanceLines: latestVisitLinesByCard.get(Number(row.card_id))
-        ?? legacyLinesByCard.get(Number(row.card_id)) ?? [],
-      isCompleted,
-      isSubmitted,
-      workStatus,
-      workOwnerId: workStatus === 'in_progress' ? Number(activeWork.rep_user_id) : null,
-      workVisitUuid: workStatus === 'in_progress' && Number(activeWork.rep_user_id) === Number(rep.id)
-        ? activeWork.visit_uuid : null,
-      workClaimExpiresAt: workStatus === 'in_progress' && Number(activeWork.rep_user_id) === Number(rep.id)
-        ? new Date(Number(activeWork.expires_at_ms)).toISOString() : null,
-      reviewStatus: reviewStatus ?? (isSubmitted && !isCompleted ? 'pending' : null),
-      reviewNote: needsReshoot ? (manualReview?.review_note ?? latestVisit?.review_note) : null,
-      correctionPending,
-      locationConfirmation: latestLocationByCard.get(Number(row.card_id)) ?? null,
-      approvedLocation: row.is_location_locked === 1 && row.latitude !== null && row.longitude !== null
-        ? { latitude: Number(row.latitude), longitude: Number(row.longitude) } : null,
-      cardId: Number(row.card_id),
-      canVisit: row.order_status !== 'archived' && !isCompleted && !isSubmitted && !correctionPending
-        && (!activeWork || Number(activeWork.rep_user_id) === Number(rep.id)),
-      latitude: row.latitude === null ? null : Number(row.latitude),
-      longitude: row.longitude === null ? null : Number(row.longitude),
-      isLocationLocked: Number(row.is_location_locked) === 1,
-      geofenceRadiusMeters: Number(row.geofence_radius_meters) || 50,
-    });
-    totalMachines += 1;
-    if (isCompleted) completed += 1;
-    if (isSubmitted && !isCompleted) pendingReview += 1;
-  }
-
-  const regions = [...regionsByKey.values()]
-    .map((region) => ({
-      ...region,
-      machines: region.machines.sort((left, right) => compareArabic(left.machineCode, right.machineCode)
-        || compareArabic(left.workOrderCode, right.workOrderCode)),
-    }))
-    .sort((left, right) => compareArabic(left.regionName, right.regionName));
-  const pending = totalMachines - completed;
-
-  return {
-    success: true,
-    summary: {
-      totalMachines,
-      completed,
-      pending,
-      pendingReview,
-      progress: totalMachines ? Math.floor((completed / totalMachines) * 100) : 0,
-    },
-    regions,
-  };
+  return buildRepRoute(rep, cards, {
+    locationRequests,
+    visitReviews: database.prepare(repRouteQueries.visitReviews).all(routeCardIds),
+    latestVisitLines: database.prepare(repRouteQueries.latestVisitLines).all(routeCardIds),
+    legacyCardLines: database.prepare(repRouteQueries.legacyCardLines).all(routeCardIds),
+    manualReviewRows: database.prepare(repRouteQueries.manualReviews).all(routeCardIds),
+    correctionRows: database.prepare(repRouteQueries.correctionPendingMachineIds).all(routeMachineIds),
+    leaseRows: database.prepare(repRouteQueries.activeWorkByCard).all(routeCardIds, Date.now()),
+  });
 }
 
 export function claimRepMachineWork(rep, cardIdValue, input, database = db) {
@@ -462,7 +279,7 @@ export function releaseRepMachineWork(rep, cardIdValue, input, database = db) {
   }).immediate();
 }
 
-function normalizeVisitInput(input) {
+export function normalizeVisitInput(input) {
   const body = requireObject(input, 'visit');
   allowOnlyKeys(body, [
     'visitUuid', 'cardId', 'machineCode', 'regionName', 'machineCondition', 'reasonIds', 'maintenanceLines', 'notes',
@@ -550,7 +367,7 @@ function parseCapturedTimestamps(value, fallback, field, { optional = false } = 
   });
 }
 
-async function prepareVisitImage(file, label) {
+export async function prepareVisitImage(file, label) {
   const imageBuffer = file?.buffer?.length ? file.buffer
     : typeof file?.path === 'string' ? await readFile(file.path) : null;
   if (!imageBuffer?.length) throw new HttpError(400, `A ${label} photo is required.`);
@@ -566,7 +383,7 @@ async function prepareVisitImage(file, label) {
   }
 }
 
-function visitPhotoFiles(files, phase) {
+export function visitPhotoFiles(files, phase) {
   const plural = files?.[`${phase}Photos`];
   if (Array.isArray(plural)) return plural;
   const singular = files?.[`${phase}Photo`];
@@ -574,7 +391,7 @@ function visitPhotoFiles(files, phase) {
   return singular ? [singular] : [];
 }
 
-async function visitPayloadHash(repId, visit, beforePhotos, afterPhotos) {
+export async function visitPayloadHash(repId, visit, beforePhotos, afterPhotos) {
   const hash = createHash('sha256');
   hash.update(JSON.stringify({ repId, ...visit }));
   for (const [phase, photos] of [['before', beforePhotos], ['after', afterPhotos]]) {
@@ -634,7 +451,7 @@ function visitResult(row, database = db, { idempotent = false, processing = fals
   };
 }
 
-function repFacingReviewStatus(reviewStatus) {
+export function repFacingReviewStatus(reviewStatus) {
   return reviewStatus === 'approved' ? 'approved' : reviewStatus === 'reshoot' ? 'reshoot_requested' : 'pending_review';
 }
 
@@ -673,7 +490,7 @@ function findVisit(visitUuid, database) {
   return database.prepare('SELECT * FROM rep_visits WHERE visit_uuid = ?').get(visitUuid);
 }
 
-function requireVisitOwner(existing, repId, payloadHash) {
+export function requireVisitOwner(existing, repId, payloadHash) {
   if (Number(existing.rep_user_id) !== Number(repId) || existing.payload_sha256 !== payloadHash) {
     throw new HttpError(409, 'This visit UUID was already used with different content.');
   }
@@ -682,6 +499,53 @@ function requireVisitOwner(existing, repId, payloadHash) {
 function assertNoPendingMachineCorrectionRename(database) {
   if (database.prepare('SELECT 1 FROM machine_correction_rename_operations LIMIT 1').get()) {
     throw new HttpError(409, 'A machine-folder recovery is pending. Restart the server before uploading field visits.');
+  }
+}
+
+export function assertVisitCardAvailable(card) {
+  if (!card || card.client_deleted_at || card.machine_deleted_at || Number(card.machine_active) !== 1
+    || card.card_status === 'excluded' || card.order_status === 'archived' || card.order_status === 'review') {
+    throw new HttpError(409, 'This machine visit is no longer available on the active route.');
+  }
+  if (card.correction_pending) {
+    throw new HttpError(409, 'A wrong-machine report is awaiting administrator review. Visits stay paused until it is resolved.');
+  }
+}
+
+export function assertVisitCardRegion(rep, visit, card) {
+  if (!hasUniversalAccess(rep.assignedRegions)) {
+    const assigned = new Set(rep.assignedRegions.map(regionKey));
+    if (!assigned.has(regionKey(card.machine_area))) {
+      throw new HttpError(403, 'This machine is outside your assigned regions.');
+    }
+  }
+  const orderAreas = String(card.order_area ?? '').split(/[،,]/).map(regionKey).filter(Boolean);
+  if (orderAreas.length && !orderAreas.includes(regionKey(card.machine_area))) {
+    throw new HttpError(403, 'This machine is outside the work order regions.');
+  }
+  const submittedRegion = regionKey(visit.regionName);
+  // Older Android clients saved the route's display area in their offline queue.
+  const matchesRegion = submittedRegion === regionKey(card.machine_area)
+    || (Boolean(card.area_name) && submittedRegion === regionKey(card.area_name));
+  if (!matchesRegion
+    || visit.machineCode.normalize('NFKC').toLocaleLowerCase('en-US')
+    !== card.machine_code.normalize('NFKC').toLocaleLowerCase('en-US')) {
+    throw new HttpError(409, 'The selected machine changed since this route was downloaded. Refresh the route and try again.');
+  }
+}
+
+export function assertVisitLines(visit, configuredReasons) {
+  const countableIds = new Set(configuredReasons.filter((reason) => Number(reason.is_countable) === 1).map((reason) => Number(reason.id)));
+  const submittedIds = new Set(visit.maintenanceLines.map((line) => line.reasonId));
+  for (const line of visit.maintenanceLines) {
+    if (!countableIds.has(line.reasonId)) throw new HttpError(400, `Reason ${line.reasonId} is not a selected countable maintenance item.`);
+  }
+  for (const reasonId of countableIds) {
+    if (!submittedIds.has(reasonId)) {
+      throw new HttpError(visit.maintenanceLines.length ? 400 : 426,
+        `This maintenance reason requires an explicitly entered quantity. Update the application and provide a quantity for reason ${reasonId}.`,
+        { apiCode: visit.maintenanceLines.length ? 'MAINTENANCE_QUANTITY_REQUIRED' : 'MAINTENANCE_STRUCTURED_LINES_REQUIRED' });
+    }
   }
 }
 
@@ -705,37 +569,13 @@ function findRepVisitCard(rep, visit, database) {
     JOIN machines machine ON machine.id = card.machine_id
     WHERE card.id = ? AND card.deleted_at IS NULL AND order_record.deleted_at IS NULL
   `).get(visit.cardId);
-  if (!card || card.client_deleted_at || card.machine_deleted_at || !card.machine_active
-    || card.card_status === 'excluded' || card.order_status === 'archived' || card.order_status === 'review') {
-    throw new HttpError(409, 'This machine visit is no longer available on the active route.');
-  }
-  if (card.correction_pending) {
-    throw new HttpError(409, 'A wrong-machine report is awaiting administrator review. Visits stay paused until it is resolved.');
-  }
+  assertVisitCardAvailable(card);
   if (!database.prepare(`
     SELECT 1 FROM maintenance_order_reps WHERE order_id = ? AND user_id = ?
   `).get(card.order_id, rep.id)) {
     throw new HttpError(403, 'This work order is not assigned to your account.');
   }
-  if (!hasUniversalAccess(rep.assignedRegions)) {
-    const assigned = new Set(rep.assignedRegions.map(regionKey));
-    if (!assigned.has(regionKey(card.machine_area))) {
-      throw new HttpError(403, 'This machine is outside your assigned regions.');
-    }
-  }
-  const orderAreas = String(card.order_area ?? '').split(/[،,]/).map(regionKey).filter(Boolean);
-  if (orderAreas.length && !orderAreas.includes(regionKey(card.machine_area))) {
-    throw new HttpError(403, 'This machine is outside the work order regions.');
-  }
-  const submittedRegion = regionKey(visit.regionName);
-  // Older Android clients saved the route's display area in their offline queue.
-  const matchesRegion = submittedRegion === regionKey(card.machine_area)
-    || (Boolean(card.area_name) && submittedRegion === regionKey(card.area_name));
-  if (!matchesRegion
-    || visit.machineCode.normalize('NFKC').toLocaleLowerCase('en-US')
-    !== card.machine_code.normalize('NFKC').toLocaleLowerCase('en-US')) {
-    throw new HttpError(409, 'The selected machine changed since this route was downloaded. Refresh the route and try again.');
-  }
+  assertVisitCardRegion(rep, visit, card);
   if (visit.reasonIds.length) {
     const placeholders = visit.reasonIds.map(() => '?').join(',');
     const rows = database.prepare(`SELECT id, active FROM maintenance_reasons WHERE id IN (${placeholders})`)
@@ -749,18 +589,7 @@ function findRepVisitCard(rep, visit, database) {
     ? database.prepare(`SELECT id, name, category, action_meaning, is_countable, unit
       FROM maintenance_reasons WHERE id IN (${visit.reasonIds.map(() => '?').join(',')})`).all(...visit.reasonIds)
     : [];
-  const countableIds = new Set(configuredReasons.filter((reason) => reason.is_countable).map((reason) => Number(reason.id)));
-  const submittedIds = new Set(visit.maintenanceLines.map((line) => line.reasonId));
-  for (const line of visit.maintenanceLines) {
-    if (!countableIds.has(line.reasonId)) throw new HttpError(400, `Reason ${line.reasonId} is not a selected countable maintenance item.`);
-  }
-  for (const reasonId of countableIds) {
-    if (!submittedIds.has(reasonId)) {
-      throw new HttpError(visit.maintenanceLines.length ? 400 : 426,
-        `This maintenance reason requires an explicitly entered quantity. Update the application and provide a quantity for reason ${reasonId}.`,
-        { apiCode: visit.maintenanceLines.length ? 'MAINTENANCE_QUANTITY_REQUIRED' : 'MAINTENANCE_STRUCTURED_LINES_REQUIRED' });
-    }
-  }
+  assertVisitLines(visit, configuredReasons);
   if (Number(card.is_location_locked) !== 1
     || !Number.isFinite(card.latitude) || !Number.isFinite(card.longitude)) {
     const pendingConfirmation = database.prepare(`
@@ -794,6 +623,14 @@ function evaluateSelfApproval(repId, visit, machine, beforePhotos, afterPhotos, 
     if (selfApprovedToday >= MAX_SELF_APPROVED_VISITS_PER_DAY) reasons.push('DAILY_LIMIT');
   }
 
+  const machineId = machine.machine_id ?? machine.id;
+  const hasLocationException = Boolean(database.prepare(`SELECT 1 FROM rep_machine_location_change_requests
+    WHERE machine_id = ? AND (visit_uuid = ? OR action_uuid = ?) LIMIT 1`).get(machineId, visit.visitUuid, visit.visitUuid));
+  return selfApprovalReasons(visit, machine, beforePhotos, afterPhotos, reasons, hasLocationException);
+}
+
+export function selfApprovalReasons(visit, machine, beforePhotos, afterPhotos, initialReasons, hasLocationException) {
+  const reasons = [...initialReasons];
   if (Number(machine.is_location_locked) !== 1
     || !Number.isFinite(machine.latitude) || !Number.isFinite(machine.longitude)) {
     reasons.push('MACHINE_LOCATION_NOT_CONFIRMED');
@@ -814,12 +651,6 @@ function evaluateSelfApproval(repId, visit, machine, beforePhotos, afterPhotos, 
       const effectiveDistance = Math.max(0, distance - location.accuracy);
       const radius = Math.max(1, Number(machine.geofence_radius_meters) || 50);
       if (effectiveDistance > radius) {
-        const machineId = machine.machine_id ?? machine.id;
-        const hasLocationException = database.prepare(`
-          SELECT 1 FROM rep_machine_location_change_requests
-          WHERE machine_id = ? AND (visit_uuid = ? OR action_uuid = ?)
-          LIMIT 1
-        `).get(machineId, visit.visitUuid, visit.visitUuid);
         if (hasLocationException) {
           reasons.push('LOCATION_EXCEPTION_PENDING');
         } else {
@@ -1842,7 +1673,7 @@ export async function syncRepVisit(rep, input, files, database = db) {
 }
 
 /** Roll back interrupted file/DB handoffs before the API starts accepting requests. */
-function normalizeTrackPoint(value, label = 'location') {
+export function normalizeTrackPoint(value, label = 'location') {
   const point = requireObject(value, label);
   allowOnlyKeys(point, ['clientPointId', 'latitude', 'longitude', 'accuracy', 'speed', 'updatedAt', 'timestamp', 'isMock', 'mocked', 'is_mock', 'mock_flag']);
   for (const flag of ['isMock', 'mocked', 'is_mock', 'mock_flag']) {
@@ -2229,73 +2060,8 @@ export function requireRepUsername(queryValue, authenticatedUsername) {
 }
 
 export function recordRepDeviceHeartbeat(rep, rawPayload, database) {
-  const payload = requireObject(rawPayload, 'Payload must be an object.');
-  const installationId = requireText(payload.installation_id || payload.installationId, 'Installation ID is required.');
-  const appVersionName = String(payload.app_version_name || payload.appVersionName || 'unknown').trim();
-  const appVersionCode = Number(payload.app_version_code || payload.appVersionCode) || 0;
-  const deviceManufacturer = String(payload.device_manufacturer || payload.deviceManufacturer || 'unknown').trim();
-  const deviceModel = String(payload.device_model || payload.deviceModel || 'unknown').trim();
-  const osVersion = String(payload.os_version || payload.osVersion || 'unknown').trim();
-  const apiLevel = Number(payload.api_level || payload.apiLevel) || 0;
-  const locationProvider = payload.location_provider || payload.locationProvider ? String(payload.location_provider || payload.locationProvider).trim() : null;
-  const hasFinePermission = payload.has_fine_permission ?? payload.hasFinePermission ? 1 : 0;
-  const hasCoarsePermission = payload.has_coarse_permission ?? payload.hasCoarsePermission ? 1 : 0;
-  const isGpsEnabled = payload.is_gps_enabled ?? payload.isGpsEnabled ? 1 : 0;
-  const isNetworkEnabled = payload.is_network_enabled ?? payload.isNetworkEnabled ? 1 : 0;
-  const clientTimestamp = Number(payload.client_timestamp || payload.clientTimestamp) || Date.now();
-  const lastLocationError = payload.last_location_error || payload.lastLocationError ? String(payload.last_location_error || payload.lastLocationError).trim() : null;
-
-  const clockOffsetMs = Date.now() - clientTimestamp;
-  const clockMismatchDetected = Math.abs(clockOffsetMs) > 60_000 ? 1 : 0;
-
-  database.prepare(`
-    INSERT INTO rep_device_installations (
-      installation_id, rep_user_id, app_version_name, app_version_code,
-      device_manufacturer, device_model, os_version, api_level,
-      location_provider, has_fine_permission, has_coarse_permission,
-      is_gps_enabled, is_network_enabled, clock_offset_ms,
-      clock_mismatch_detected, last_location_error, last_seen_at, updated_at
-    ) VALUES (
-      ?, ?, ?, ?,
-      ?, ?, ?, ?,
-      ?, ?, ?,
-      ?, ?, ?,
-      ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-    )
-    ON CONFLICT(installation_id, rep_user_id) DO UPDATE SET
-      app_version_name = excluded.app_version_name,
-      app_version_code = excluded.app_version_code,
-      device_manufacturer = excluded.device_manufacturer,
-      device_model = excluded.device_model,
-      os_version = excluded.os_version,
-      api_level = excluded.api_level,
-      location_provider = excluded.location_provider,
-      has_fine_permission = excluded.has_fine_permission,
-      has_coarse_permission = excluded.has_coarse_permission,
-      is_gps_enabled = excluded.is_gps_enabled,
-      is_network_enabled = excluded.is_network_enabled,
-      clock_offset_ms = excluded.clock_offset_ms,
-      clock_mismatch_detected = excluded.clock_mismatch_detected,
-      last_location_error = excluded.last_location_error,
-      last_seen_at = CURRENT_TIMESTAMP,
-      updated_at = CURRENT_TIMESTAMP
-  `).run(
-    installationId, rep.id, appVersionName, appVersionCode,
-    deviceManufacturer, deviceModel, osVersion, apiLevel,
-    locationProvider, hasFinePermission, hasCoarsePermission,
-    isGpsEnabled, isNetworkEnabled, clockOffsetMs,
-    clockMismatchDetected, lastLocationError
-  );
-
-  const latestRelease = database.prepare(`SELECT version_code FROM apk_releases
-    WHERE status = 'available' AND artifact_path = 'madar-rep-release.apk'
-    ORDER BY version_code DESC LIMIT 1`).get();
-
-  return {
-    success: true,
-    serverTime: Date.now(),
-    clockOffsetMs,
-    latestApkVersionCode: latestRelease?.version_code ?? null,
-    message: 'تم تحديث بيانات تشخيص الجهاز بنجاح.',
-  };
+  const { parameters, clockOffsetMs } = normalizeDeviceHeartbeat(rep, rawPayload);
+  database.prepare(writeHeartbeatSql).run(...parameters);
+  const latestRelease = database.prepare(latestHeartbeatReleaseSql).get();
+  return deviceHeartbeatResult(clockOffsetMs, latestRelease?.version_code ?? null);
 }

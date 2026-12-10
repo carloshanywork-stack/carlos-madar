@@ -10,6 +10,8 @@ import { env } from './config/env.js';
 import { clientDistPath, desktopDistDir, desktopWindowsDir, managerApkPath, projectRoot, repApkPath, repTransitionApkPath, storageMountPath, storageRoot } from './config/paths.js';
 import { db } from './database/connection.js';
 import { ensureNeonSchema, isNeonEnabled } from './database/neon-init.js';
+import { getLatestAvailableReleaseNeon, getLatestReleaseNeon, getReleaseRegistryEntryNeon } from './modules/system/neon-releases.js';
+import { readNeonReleaseArtifact } from './modules/system/neon-release-artifacts.js';
 import { getSessionUserFromRequestNeon } from './modules/auth/neon-service.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { getSessionUserFromRequest, requireAuthentication } from './modules/auth/service.js';
@@ -187,7 +189,7 @@ app.get('/api/app-version', async (req, res) => {
   });
 });
 
-app.use('/api', (req, res, next) => {
+app.use('/api', async (req, res, next) => {
   if (!req.path.startsWith('/rep/') || req.path === '/rep/login'
       || req.path === '/rep/refresh'
       || req.path.startsWith('/rep/map/')
@@ -201,9 +203,17 @@ app.use('/api', (req, res, next) => {
     next();
     return;
   }
-  const latestRelease = db.prepare(`SELECT version_code AS versionCode, apk_sha256 AS sha256, notes AS releaseNotes
-    FROM apk_releases WHERE status = 'available' AND artifact_path = 'madar-rep-release.apk'
-    ORDER BY version_code DESC, id DESC LIMIT 1`).get();
+  let latestRelease;
+  try {
+    if (isNeonEnabled()) {
+      const latest = await getLatestAvailableReleaseNeon('madar-rep-release.apk');
+      latestRelease = latest && { versionCode: latest.versionCode, sha256: latest.apkSha256, releaseNotes: latest.notes };
+    } else {
+      latestRelease = db.prepare(`SELECT version_code AS versionCode, apk_sha256 AS sha256, notes AS releaseNotes
+        FROM apk_releases WHERE status = 'available' AND artifact_path = 'madar-rep-release.apk'
+        ORDER BY version_code DESC, id DESC LIMIT 1`).get();
+    }
+  } catch (error) { next(error); return; }
   const latestVersionCode = Number(latestRelease?.versionCode ?? 0);
   res.set({
     Upgrade: `MADAR/${env.repMinSupportedVersionCode}`,
@@ -281,9 +291,10 @@ function readVerifiedApkMetadata(apkPath, apkDescriptor, { required = false } = 
 // for download when the exact bytes and signer of its version code are recorded
 // and still marked available. Anything else (unrecorded, rebuilt under the same
 // version code, withdrawn, retained for history) fails closed.
-function readReleaseRegistration(metadata, artifactPath) {
+async function readReleaseRegistration(metadata, artifactPath) {
   if (!metadata) return null;
   const artifactName = artifactPath ? basename(artifactPath) : null;
+  if (isNeonEnabled()) return getReleaseRegistryEntryNeon(metadata, artifactName);
   const row = artifactName
     ? db.prepare(`SELECT id, version_code AS versionCode, version_name AS versionName,
         apk_sha256 AS apkSha256, signer_certificate_sha256 AS signerCertificateSha256,
@@ -340,7 +351,7 @@ const RELEASE_DISTRIBUTION_ERRORS = Object.freeze({
   },
 });
 
-function downloadApkArtifact(req, res, next, path, downloadName, { release = false, checkRegistry = true, requireRelease = false } = {}) {
+async function downloadApkArtifact(req, res, next, path, downloadName, { release = false, checkRegistry = true, requireRelease = false } = {}) {
   let descriptor;
   try {
     ({ descriptor } = openRegularFileNoFollow(path));
@@ -355,7 +366,7 @@ function downloadApkArtifact(req, res, next, path, downloadName, { release = fal
     if (release) {
       const verified = readVerifiedApkMetadata(path, descriptor, { required: true });
       if (checkRegistry) {
-        const distribution = releaseDistributionState(readReleaseRegistration(verified, path));
+        const distribution = releaseDistributionState(await readReleaseRegistration(verified, path));
         if (!distribution.distributable) {
           closeSync(descriptor);
           const rejection = RELEASE_DISTRIBUTION_ERRORS[distribution.reason] ?? {
@@ -425,6 +436,69 @@ function downloadApkArtifact(req, res, next, path, downloadName, { release = fal
   stream.pipe(res);
 }
 
+async function downloadNeonApkArtifact(req, res, target, downloadName) {
+  const artifactName = target === 'system' ? 'madar-manager-release.apk' : 'madar-rep-release.apk';
+  const latestRelease = await getLatestReleaseNeon(artifactName);
+  const registeredCloudPath = latestRelease?.artifactPath?.startsWith('ApplicationReleases/')
+    ? latestRelease.artifactPath : null;
+  const artifact = await readNeonReleaseArtifact(target, registeredCloudPath);
+  const registration = await readReleaseRegistration(artifact, artifact.artifactPath);
+  const distribution = releaseDistributionState(registration);
+  if (!distribution.distributable) {
+    const rejection = RELEASE_DISTRIBUTION_ERRORS[distribution.reason] ?? {
+      status: 503,
+      message: 'This release is not available for distribution.',
+    };
+    res.set('Cache-Control', 'private, no-store').status(rejection.status).json({
+      error: rejection.message,
+      code: distribution.reason.toUpperCase(),
+    });
+    return;
+  }
+
+  const { apkBytes } = artifact;
+  const fileSize = apkBytes.length;
+  const rangeHeader = req.headers.range;
+  let start = 0;
+  let end = fileSize - 1;
+  if (rangeHeader?.startsWith('bytes=')) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+    if (!match || (!match[1] && !match[2])) {
+      res.status(416).set('Content-Range', `bytes */${fileSize}`).end();
+      return;
+    }
+    if (!match[1]) {
+      const suffixLength = Number(match[2]);
+      if (!Number.isSafeInteger(suffixLength) || suffixLength < 1) {
+        res.status(416).set('Content-Range', `bytes */${fileSize}`).end();
+        return;
+      }
+      start = Math.max(0, fileSize - suffixLength);
+    } else {
+      start = Number(match[1]);
+      end = match[2] ? Number(match[2]) : fileSize - 1;
+    }
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= fileSize || end >= fileSize) {
+      res.status(416).set('Content-Range', `bytes */${fileSize}`).end();
+      return;
+    }
+    res.status(206).set('Content-Range', `bytes ${start}-${end}/${fileSize}`);
+  }
+  res.attachment(downloadName);
+  res.set({
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Type': 'application/vnd.android.package-archive',
+    'Accept-Ranges': 'bytes',
+    'Content-Length': String(end - start + 1),
+  });
+  if (req.method === 'HEAD' || fileSize === 0) {
+    res.end();
+    return;
+  }
+  res.end(apkBytes.subarray(start, end + 1));
+}
+
 function apkTarget(req, res) {
   const target = req.query.target ?? 'rep';
   if (!['rep', 'system'].includes(target)) {
@@ -453,26 +527,42 @@ app.get('/download/apk', apkDownloadLimiter, async (req, res, next) => {
   }
   const target = apkTarget(req, res);
   if (!target) return;
+  if (isNeonEnabled()) {
+    try {
+      await downloadNeonApkArtifact(req, res, target, target === 'system' ? 'madar-manager.apk' : 'madar-rep.apk');
+    } catch (error) {
+      if (error.status === 404) {
+        res.status(404).set('Cache-Control', 'private, no-store').json({ error: 'The selected APK artifact is unavailable.' });
+        return;
+      }
+      if (error.status === 409 || error.status === 503) {
+        res.status(error.status).set('Cache-Control', 'private, no-store').json({ error: error.message });
+        return;
+      }
+      next(error);
+    }
+    return;
+  }
   if (target === 'system') {
-    downloadApkArtifact(req, res, next, managerApkPath, 'madar-manager.apk', {
+    await downloadApkArtifact(req, res, next, managerApkPath, 'madar-manager.apk', {
       release: basename(managerApkPath) === 'madar-manager-release.apk',
       checkRegistry: true,
       requireRelease: true,
     });
     return;
   }
-  downloadApkArtifact(req, res, next, repApkPath, 'madar-rep.apk', {
+  await downloadApkArtifact(req, res, next, repApkPath, 'madar-rep.apk', {
     release: basename(repApkPath) === 'madar-rep-release.apk',
     requireRelease: true,
   });
 });
 
-app.get('/download/apk/debug-transition', requireAuthentication, (req, res, next) => {
+app.get('/download/apk/debug-transition', requireAuthentication, async (req, res, next) => {
   if (req.user?.role !== 'admin') {
     res.status(403).json({ error: 'Administrator access is required for the legacy debug transition APK.' });
     return;
   }
-  downloadApkArtifact(req, res, next, repTransitionApkPath, 'madar-rep-debug-transition.apk');
+  await downloadApkArtifact(req, res, next, repTransitionApkPath, 'madar-rep-debug-transition.apk');
 });
 
 app.get('/download/apk/status', apkDownloadLimiter, async (req, res, next) => {
@@ -486,6 +576,51 @@ app.get('/download/apk/status', apkDownloadLimiter, async (req, res, next) => {
   }
   const target = apkTarget(req, res);
   if (!target) return;
+  if (isNeonEnabled()) {
+    try {
+      const artifactName = target === 'system' ? 'madar-manager-release.apk' : 'madar-rep-release.apk';
+      const latestRelease = await getLatestReleaseNeon(artifactName);
+      const registeredCloudPath = latestRelease?.artifactPath?.startsWith('ApplicationReleases/')
+        ? latestRelease.artifactPath : null;
+      const artifact = await readNeonReleaseArtifact(target, registeredCloudPath);
+      const releaseRegistry = await readReleaseRegistration(artifact, artifact.artifactPath);
+      const distribution = releaseDistributionState(releaseRegistry);
+      res.set('Cache-Control', 'private, no-store').json({
+        available: distribution.distributable,
+        ...(target === 'system' ? { target } : {}),
+        artifactType: 'release',
+        sizeBytes: artifact.apkBytes.length,
+        modifiedAt: artifact.modifiedAt,
+        ...(distribution.distributable ? {} : { reason: distribution.reason }),
+        releaseMetadata: {
+          versionCode: artifact.manifest.versionCode,
+          versionName: artifact.manifest.versionName,
+          sourceRevision: artifact.manifest.sourceRevision,
+          sourceTreeDirty: false,
+          builtAt: artifact.manifest.builtAt,
+          buildType: 'release',
+          apkSha256: artifact.apkSha256,
+          signerCertificateSha256: artifact.manifest.signerCertificateSha256.toLowerCase(),
+        },
+        releaseRegistry,
+        ...(target === 'rep' && req.user?.role === 'admin' ? { transitionAvailable: false } : {}),
+      });
+    } catch (error) {
+      if (error.status === 404) {
+        res.set('Cache-Control', 'private, no-store').json({
+          available: false,
+          ...(target === 'system' ? { target } : {}),
+          artifactType: 'missing', sizeBytes: null, modifiedAt: null, reason: 'artifact_missing',
+          ...(target === 'rep' && req.user?.role === 'admin' ? { transitionAvailable: false } : {}),
+        });
+        return;
+      }
+      res.status(error.status === 409 || error.status === 503 ? error.status : 500)
+        .set('Cache-Control', 'private, no-store')
+        .json({ error: 'Unable to inspect the cloud APK artifact.' });
+    }
+    return;
+  }
   const artifactPath = target === 'system' ? managerApkPath : repApkPath;
   try {
     const { descriptor, metadata } = openRegularFileNoFollow(artifactPath);
@@ -497,7 +632,7 @@ app.get('/download/apk/status', apkDownloadLimiter, async (req, res, next) => {
     } finally { closeSync(descriptor); }
     const releaseFile = basename(artifactPath) === (target === 'rep' ? 'madar-rep-release.apk' : 'madar-manager-release.apk');
     const artifactType = releaseFile ? 'release' : 'fallback';
-    const releaseRegistry = artifactType === 'release' ? readReleaseRegistration(releaseMetadata, artifactPath) : null;
+    const releaseRegistry = artifactType === 'release' ? await readReleaseRegistration(releaseMetadata, artifactPath) : null;
     const distribution = releaseRegistry
       ? releaseDistributionState(releaseRegistry)
       : { distributable: artifactType === 'release', reason: artifactType === 'release' ? null : 'artifact_not_release' };

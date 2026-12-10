@@ -59,6 +59,15 @@ import {
   reverseWorkshopServiceExpenseLink,
   revokeNoWorkshopServiceExpenseConfirmation,
 } from './workshop-service-expenses.service.js';
+import {
+  confirmNoWorkshopServiceExpenseNeon,
+  createWorkshopServiceExpenseNeon,
+  getWorkshopServiceExpenseOperationNeon,
+  linkExistingWorkshopServiceExpenseNeon,
+  listUnlinkedWorkshopServiceExpensesNeon,
+  reverseWorkshopServiceExpenseLinkNeon,
+  revokeNoWorkshopServiceExpenseConfirmationNeon,
+} from './neon-workshop-service-expenses.js';
 import { getBusinessTargets, listBusinessTargetHistory, recordBusinessTargets } from './business-targets.service.js';
 import {
   getBusinessTargetsNeon,
@@ -96,33 +105,47 @@ router.post('/treasury/entries', requireFinanceOrAdmin, asyncHandler(async (req,
     : createTreasuryEntry(req.body, requestActorId(req)));
 }));
 
-router.get('/workshop-service-expenses/unlinked', requireFinanceOrAdmin, (req, res) => {
-  res.json({ entries: listUnlinkedWorkshopServiceExpenses(req.query.orderId) });
-});
+router.get('/workshop-service-expenses/unlinked', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.json({ entries: isNeonEnabled()
+    ? await listUnlinkedWorkshopServiceExpensesNeon(req.query.orderId)
+    : listUnlinkedWorkshopServiceExpenses(req.query.orderId) });
+}));
 
-router.get('/workshop-service-expense-operations/:operationId', requireFinanceOrAdmin, (req, res) => {
-  res.json(getWorkshopServiceExpenseOperation(req.params.operationId, requestActorId(req)));
-});
+router.get('/workshop-service-expense-operations/:operationId', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled()
+    ? await getWorkshopServiceExpenseOperationNeon(req.params.operationId, requestActorId(req))
+    : getWorkshopServiceExpenseOperation(req.params.operationId, requestActorId(req)));
+}));
 
-router.post('/workshop-service-expenses', requireFinanceOrAdmin, (req, res) => {
-  res.status(201).json(createWorkshopServiceExpense(req.body, requestActorId(req)));
-});
+router.post('/workshop-service-expenses', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.status(201).json(isNeonEnabled()
+    ? await createWorkshopServiceExpenseNeon(req.body, requestActorId(req))
+    : createWorkshopServiceExpense(req.body, requestActorId(req)));
+}));
 
-router.post('/workshop-service-expenses/link', requireFinanceOrAdmin, (req, res) => {
-  res.status(201).json(linkExistingWorkshopServiceExpense(req.body, requestActorId(req)));
-});
+router.post('/workshop-service-expenses/link', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.status(201).json(isNeonEnabled()
+    ? await linkExistingWorkshopServiceExpenseNeon(req.body, requestActorId(req))
+    : linkExistingWorkshopServiceExpense(req.body, requestActorId(req)));
+}));
 
-router.post('/workshop-service-expenses/no-expense', requireFinanceOrAdmin, (req, res) => {
-  res.status(201).json(confirmNoWorkshopServiceExpense(req.body, requestActorId(req)));
-});
+router.post('/workshop-service-expenses/no-expense', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.status(201).json(isNeonEnabled()
+    ? await confirmNoWorkshopServiceExpenseNeon(req.body, requestActorId(req))
+    : confirmNoWorkshopServiceExpense(req.body, requestActorId(req)));
+}));
 
-router.post('/workshop-service-expenses/links/:id/reverse', requireFinanceOrAdmin, (req, res) => {
-  res.status(201).json(reverseWorkshopServiceExpenseLink(req.params.id, req.body, requestActorId(req)));
-});
+router.post('/workshop-service-expenses/links/:id/reverse', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.status(201).json(isNeonEnabled()
+    ? await reverseWorkshopServiceExpenseLinkNeon(req.params.id, req.body, requestActorId(req))
+    : reverseWorkshopServiceExpenseLink(req.params.id, req.body, requestActorId(req)));
+}));
 
-router.post('/workshop-service-expenses/no-expense/:id/revoke', requireFinanceOrAdmin, (req, res) => {
-  res.status(201).json(revokeNoWorkshopServiceExpenseConfirmation(req.params.id, req.body, requestActorId(req)));
-});
+router.post('/workshop-service-expenses/no-expense/:id/revoke', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.status(201).json(isNeonEnabled()
+    ? await revokeNoWorkshopServiceExpenseConfirmationNeon(req.params.id, req.body, requestActorId(req))
+    : revokeNoWorkshopServiceExpenseConfirmation(req.params.id, req.body, requestActorId(req)));
+}));
 
 router.get('/invoices', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
   res.json(isNeonEnabled() ? await listInvoicesNeon(req.query.kind) : listInvoices(req.query.kind));

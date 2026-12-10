@@ -21,6 +21,7 @@ import {
   isOperationalLedgerEnabledNeon,
 } from './neon-operational-ledger.js';
 import {
+  postSalesInvoiceJournalNeon,
   postSalesReceiptJournalNeon,
 } from './neon-ledger.js';
 
@@ -116,6 +117,86 @@ async function replaySettlement(operation, executor) {
 
 export async function getInvoiceNeon(invoiceId, executor = pgExecutor) {
   return readInvoice(positiveId(invoiceId, 'invoiceId'), executor);
+}
+
+/** Create or reuse the unpaid sales invoice issued when a ready workshop order is delivered. */
+export async function createSalesInvoiceForWorkshopOrderNeon(workshopOrderId, actorId = null, executor = pgExecutor) {
+  const orderId = positiveId(workshopOrderId, 'workshopOrderId');
+  const result = await withTransaction(executor, async (tx) => {
+    const order = await tx.queryOne(`
+      SELECT id, order_code, client_id, sale_price_cents, status, sales_invoice_id
+      FROM workshop_orders WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
+    `, [orderId]);
+    if (!order) throw new HttpError(404, 'Workshop order was not found.');
+    if (order.sales_invoice_id !== null) return { invoiceId: Number(order.sales_invoice_id), created: false };
+    const existing = await tx.queryOne(`
+      SELECT id FROM invoices WHERE workshop_order_id = $1 AND kind = 'sales' AND deleted_at IS NULL
+    `, [orderId]);
+    if (existing) return { invoiceId: Number(existing.id), created: false };
+    if (order.status !== 'ready') throw new HttpError(409, 'Only ready workshop orders can be invoiced on delivery.');
+
+    const totalCents = nonNegativeInteger(order.sale_price_cents, 'sale_price_cents');
+    await tx.queryOne("SELECT pg_advisory_xact_lock(hashtext('madar:invoice-code')) AS locked");
+    const code = await nextInvoiceCode('INV', tx);
+    const inserted = await tx.queryOne(`
+      INSERT INTO invoices
+        (code, kind, client_id, workshop_order_id, subtotal_cents, tax_cents,
+         total_cents, paid_total_cents, remaining_cents, payment_status,
+         status, notes, created_by)
+      VALUES ($1, 'sales', $2, $3, $4, 0, $4, 0, $4, 'unpaid', 'approved', $5, $6)
+      RETURNING id, created_at
+    `, [code, Number(order.client_id), orderId, totalCents,
+      `Automated invoice for workshop order ${order.order_code}`, actorId]);
+    const invoiceId = Number(inserted.id);
+    await recordAuditAsync({ tx, actorId, action: 'create_sales_invoice', entityType: 'invoice', entityId: invoiceId,
+      newValues: { code, client_id: Number(order.client_id), workshop_order_id: orderId,
+        total_cents: totalCents, paid_total_cents: 0, remaining_cents: totalCents, payment_status: 'unpaid' } });
+    if (totalCents > 0) {
+      await postSalesInvoiceJournalNeon({
+        invoiceId, code, totalCents, taxCents: 0,
+        entryDate: dateOnly(inserted.created_at), actorId, executor: tx,
+      });
+    }
+    return { invoiceId, created: true };
+  });
+  return { invoice: await readInvoice(result.invoiceId, executor), created: result.created };
+}
+
+export async function createSalesInvoiceForQuotationOrderNeon({ workshopOrderId, quotationId, subtotalCents, taxCents = 0, notes = null }, actorId = null, executor = pgExecutor) {
+  const orderId = positiveId(workshopOrderId, 'workshopOrderId');
+  const quoteId = positiveId(quotationId, 'quotationId');
+  const subtotal = nonNegativeInteger(subtotalCents, 'subtotalCents');
+  const tax = nonNegativeInteger(taxCents, 'taxCents');
+  const total = subtotal + tax;
+  if (!Number.isSafeInteger(total)) throw new HttpError(400, 'Invoice total exceeds the safe integer range.');
+  const invoiceId = await withTransaction(executor, async (tx) => {
+    const order = await tx.queryOne(`SELECT id,order_code,client_id,product_name,sales_invoice_id
+      FROM workshop_orders WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, [orderId]);
+    if (!order) throw new HttpError(404, 'Workshop order was not found.');
+    if (order.sales_invoice_id !== null) return Number(order.sales_invoice_id);
+    const existing = await tx.queryOne(`SELECT id FROM invoices WHERE workshop_order_id=$1 AND kind='sales' AND deleted_at IS NULL`, [orderId]);
+    if (existing) return Number(existing.id);
+    await tx.queryOne("SELECT pg_advisory_xact_lock(hashtext('madar:invoice-code')) AS locked");
+    const code = await nextInvoiceCode('INV', tx);
+    const inserted = await tx.queryOne(`INSERT INTO invoices
+      (code,kind,client_id,workshop_order_id,quotation_id,subtotal_cents,tax_cents,total_cents,
+       paid_total_cents,remaining_cents,payment_status,status,notes,created_by)
+      VALUES($1,'sales',$2,$3,$4,$5,$6,$7,0,$7,'unpaid','approved',$8,$9) RETURNING id,created_at`,
+    [code, Number(order.client_id), orderId, quoteId, subtotal, tax, total,
+      notes ?? `Automated invoice for quotation ${quoteId}`, actorId]);
+    const id = Number(inserted.id);
+    await tx.execute(`INSERT INTO sales_invoice_lines(invoice_id,line_number,description,quantity,unit,unit_price_cents,line_total_cents)
+      VALUES($1,1,$2,1,'مشروع',$3,$3)`, [id, order.product_name, subtotal]);
+    await tx.execute('UPDATE workshop_orders SET sales_invoice_id=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2', [id, orderId]);
+    await recordAuditAsync({ tx, actorId, action: 'create_sales_invoice', entityType: 'invoice', entityId: id,
+      newValues: { code, client_id: Number(order.client_id), workshop_order_id: orderId, quotation_id: quoteId,
+        subtotal_cents: subtotal, tax_cents: tax, total_cents: total, paid_total_cents: 0,
+        remaining_cents: total, payment_status: 'unpaid' } });
+    if (total > 0) await postSalesInvoiceJournalNeon({ invoiceId: id, code, totalCents: total, taxCents: tax,
+      entryDate: dateOnly(inserted.created_at), actorId, executor: tx });
+    return id;
+  });
+  return readInvoice(invoiceId, executor);
 }
 
 export async function listInvoicesNeon(kind, executor = pgExecutor) {

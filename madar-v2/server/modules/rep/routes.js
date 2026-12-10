@@ -1,4 +1,7 @@
 import { Router } from 'express';
+import { mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import rateLimit from 'express-rate-limit';
 import { env } from '../../config/env.js';
 import { db } from '../../database/connection.js';
@@ -7,6 +10,13 @@ import { diskUploadMany, memoryUpload } from '../upload.js';
 import { ensureStorageDirectory, removeStorageFile } from '../storage.js';
 import { getOperationsReplayCursor, getOperationsReplayCursorNeon, getOperationsEventsAfter, getOperationsEventsAfterNeon, publishOperationsEvent, subscribeOperationsEvents } from '../operations-events.js';
 import { isNeonEnabled } from '../../database/neon-init.js';
+import { getRepMaintenanceCustodyNeon, syncRepMaintenanceCustodyNeon } from './neon-custody.js';
+import { syncRepVisitNeon } from './neon-visit-sync.js';
+import { claimRepMachineWorkNeon, getRepVisitReviewStatusNeon, listRepLocationConfirmationsNeon,
+  releaseRepMachineWorkNeon } from './neon-route.js';
+import { confirmRepMachineLocationNeon, getRepMachineLocationChangeEvidenceNeon,
+  listRepMachineLocationChangeRequestsNeon, submitRepMachineLocationChangeNeon } from './neon-location.js';
+import { submitRepMachineCorrectionNeon } from './neon-machine-corrections.js';
 import { loginRateLimiter } from '../auth/login-rate-limit.js';
 import { getOfflineMapPackCatalog, getOfflineMapPackManifest, readOfflineMapPackTile } from '../supervisor/offline-map-packs.js';
 import {
@@ -66,11 +76,14 @@ import {
 import {
   getRepFaultReasonsNeon,
   getRepTodayRouteNeon,
+  syncRepLocationPingNeon,
   syncRepTrackingNeon,
   recordRepDeviceHeartbeatNeon,
 } from './neon-rep.js';
 import { createRepBugReport, downloadRepBugAttachment, listMyRepBugReports } from './support.js';
 import { recordAutomaticDiagnostic } from './automatic-diagnostics.js';
+import { createRepBugReportNeon, downloadRepBugAttachmentNeon, listMyRepBugReportsNeon,
+  recordAutomaticDiagnosticNeon } from './neon-support.js';
 import { getRepMaintenanceCustody, syncRepMaintenanceCustody } from './custody.js';
 
 const router = Router();
@@ -78,7 +91,12 @@ const syncVisitUpload = diskUploadMany({
   maxBytes: 3 * 1024 * 1024,
   files: 50,
   extensions: ['.jpg', '.jpeg', '.webp'],
-  destination: () => ensureStorageDirectory('.incoming'),
+  destination: async () => {
+    if (!isNeonEnabled()) return ensureStorageDirectory('.incoming');
+    const directory = join(tmpdir(), 'madar-visit-incoming');
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    return directory;
+  },
 });
 const machineCorrectionUpload = memoryUpload({
   maxBytes: 4 * 1024 * 1024,
@@ -236,6 +254,7 @@ router.get('/map/packs', requireAuthentication, (_req, res) => {
 router.get('/map/packs/:packId/manifest', requireAuthentication, (req, res, next) => {
   try {
     res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+    if (isNeonEnabled()) throw new HttpError(404, 'Offline map packs are not available in the Neon cloud runtime.');
     res.json({ success: true, pack: getOfflineMapPackManifest(req.params.packId) });
   } catch (error) {
     next(error);
@@ -244,6 +263,10 @@ router.get('/map/packs/:packId/manifest', requireAuthentication, (req, res, next
 
 router.get('/map/tiles/:packId/:z/:x/:y', requireAuthentication, (req, res, next) => {
   try {
+    if (isNeonEnabled()) {
+      res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' }).status(204).end();
+      return;
+    }
     const tile = readOfflineMapPackTile(req.params.packId, req.params.z, req.params.x, req.params.y);
     if (!tile) {
       res.status(204).end();
@@ -261,13 +284,15 @@ router.get('/map/tiles/:packId/:z/:x/:y', requireAuthentication, (req, res, next
 
 router.use(requireActiveRep);
 
-router.get('/custody', (req, res) => {
+router.get('/custody', asyncHandler(async (req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-  res.json(getRepMaintenanceCustody(req.user, db));
-});
+  res.json(isNeonEnabled() ? await getRepMaintenanceCustodyNeon(req.user) : getRepMaintenanceCustody(req.user, db));
+}));
 
 router.post('/custody/sync', asyncHandler(async (req, res) => {
-  const result = syncRepMaintenanceCustody(req.user, req.body, db);
+  const result = isNeonEnabled()
+    ? await syncRepMaintenanceCustodyNeon(req.user, req.body)
+    : syncRepMaintenanceCustody(req.user, req.body, db);
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
   res.status(result.idempotent ? 200 : 201).json(result);
 }));
@@ -425,58 +450,77 @@ router.get('/today-route', asyncHandler(async (req, res) => {
   res.json(isNeonEnabled() ? await getRepTodayRouteNeon(req.user) : getRepTodayRoute(req.user));
 }));
 
-router.post('/machines/:cardId/start-work', (req, res, next) => {
-  try {
-    const result = claimRepMachineWork(req.user, req.params.cardId, req.body);
-    res.set({ 'Cache-Control': 'private, no-store' });
-    res.json(result);
-  } catch (error) { next(error); }
-});
-
-router.post('/machines/:cardId/stop-work', (req, res, next) => {
-  try {
-    const result = releaseRepMachineWork(req.user, req.params.cardId, req.body);
-    res.set({ 'Cache-Control': 'private, no-store' });
-    res.json(result);
-  } catch (error) { next(error); }
-});
-
-router.get('/location-confirmations', (req, res) => {
+router.post('/machines/:cardId/start-work', asyncHandler(async (req, res) => {
+  const result = isNeonEnabled() ? await claimRepMachineWorkNeon(req.user, req.params.cardId, req.body)
+    : claimRepMachineWork(req.user, req.params.cardId, req.body);
   res.set({ 'Cache-Control': 'private, no-store' });
-  res.json({ success: true, requests: listLocationConfirmations({ repId: req.user.id, status: 'all' }) });
-});
+  res.json(result);
+}));
 
-router.get('/location-change-requests', (req, res) => {
+router.post('/machines/:cardId/stop-work', asyncHandler(async (req, res) => {
+  const result = isNeonEnabled() ? await releaseRepMachineWorkNeon(req.user, req.params.cardId, req.body)
+    : releaseRepMachineWork(req.user, req.params.cardId, req.body);
+  res.set({ 'Cache-Control': 'private, no-store' });
+  res.json(result);
+}));
+
+router.get('/location-confirmations', asyncHandler(async (req, res) => {
+  res.set({ 'Cache-Control': 'private, no-store' });
+  const requests = isNeonEnabled() ? await listRepLocationConfirmationsNeon(req.user.id)
+    : listLocationConfirmations({ repId: req.user.id, status: 'all' });
+  res.json({ success: true, requests });
+}));
+
+router.get('/location-change-requests', asyncHandler(async (req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-  res.json({ success: true, requests: listRepMachineLocationChangeRequests({ repId: req.user.id, status: 'all' }) });
-});
+  const requests = isNeonEnabled()
+    ? await listRepMachineLocationChangeRequestsNeon({ repId: req.user.id, status: 'all' })
+    : listRepMachineLocationChangeRequests({ repId: req.user.id, status: 'all' });
+  res.json({ success: true, requests });
+}));
 
 router.get('/location-change-requests/:requestId/evidence', asyncHandler(async (req, res) => {
+  if (isNeonEnabled()) {
+    const file = await getRepMachineLocationChangeEvidenceNeon(req.params.requestId, req.user.id);
+    res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Type': file.contentType })
+      .send(file.bytes);
+    return;
+  }
   const file = await getMyRepMachineLocationChangeEvidence(req.params.requestId, req.user.id);
-  res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Type': file.contentType })
-    .sendFile(file.absolutePath);
+  res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Type': file.contentType }).sendFile(file.absolutePath);
 }));
 
 router.post('/machines/:machineId/location-change-requests', locationChangeLimiter, machineCorrectionUpload, asyncHandler(async (req, res) => {
   let input;
   try { input = JSON.parse(req.body?.request ?? ''); }
   catch { throw new HttpError(400, 'request must contain valid JSON.'); }
-  const result = await submitRepMachineLocationChange(req.user, req.params.machineId, input, req.file);
+  const result = isNeonEnabled()
+    ? await submitRepMachineLocationChangeNeon(req.user, req.params.machineId, input, req.file)
+    : await submitRepMachineLocationChange(req.user, req.params.machineId, input, req.file);
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
   res.status(result.idempotent ? 200 : 201).json(result);
 }));
 
-router.get('/support/reports', (req, res) => {
+router.get('/support/reports', asyncHandler(async (req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-  res.json({ success: true, reports: listMyRepBugReports(req.user.id) });
-});
+  res.json({ success: true, reports: isNeonEnabled()
+    ? await listMyRepBugReportsNeon(req.user.id)
+    : listMyRepBugReports(req.user.id) });
+}));
 
 router.post('/support/diagnostics', diagnosticWriteLimiter, asyncHandler(async (req, res) => {
-  const report = await recordAutomaticDiagnostic(req.user, req.body);
+  const report = isNeonEnabled()
+    ? await recordAutomaticDiagnosticNeon(req.user, req.body)
+    : await recordAutomaticDiagnostic(req.user, req.body);
   res.set('Cache-Control', 'private, no-store').status(report.idempotent ? 200 : 201).json({ success: true, report });
 }));
 
 router.get('/support/reports/:reportId/attachments/:attachmentId', asyncHandler(async (req, res) => {
+  if (isNeonEnabled()) {
+    const file = await downloadRepBugAttachmentNeon(req.params.reportId, req.params.attachmentId, { repId: req.user.id });
+    return res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+      'Content-Type': file.content_type, 'Content-Length': String(file.byte_size) }).attachment(file.original_name).send(file.bytes);
+  }
   const file = await downloadRepBugAttachment(req.params.reportId, req.params.attachmentId, db, req.user.id);
   res.set({
     'Cache-Control': 'private, no-store',
@@ -490,30 +534,27 @@ router.post('/support/reports', supportWriteLimiter, supportReportUpload, asyncH
   let report;
   try { report = typeof req.body?.report === 'string' ? JSON.parse(req.body.report) : req.body; }
   catch { throw new HttpError(400, 'report must contain valid JSON.'); }
-  const result = await createRepBugReport(req.user, report, req.file);
+  const result = isNeonEnabled()
+    ? await createRepBugReportNeon(req.user, report, req.file)
+    : await createRepBugReport(req.user, report, req.file);
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
   res.status(result.idempotent ? 200 : 201).json({ success: true, report: result });
 }));
 
-router.post('/machines/:machineId/confirm-location', (req, res, next) => {
-  try {
-    const result = confirmRepMachineLocation(req.user, req.params.machineId, req.body);
-    if (!result.idempotent) {
-      const eventName = result.status === 'pending'
-        ? 'rep.machine.location-requested'
-        : 'rep.machine.location-reviewed';
-      publishOperationsEvent(eventName, {
-        userId: req.user.id,
-        machineId: result.machine.id,
-        machineCode: result.machine.code,
-        correctionId: result.correctionId,
-        status: result.status,
-      });
-    }
-    res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-    res.status(result.idempotent ? 200 : 201).json(result);
-  } catch (error) { next(error); }
-});
+router.post('/machines/:machineId/confirm-location', asyncHandler(async (req, res) => {
+  const result = isNeonEnabled()
+    ? await confirmRepMachineLocationNeon(req.user, req.params.machineId, req.body)
+    : confirmRepMachineLocation(req.user, req.params.machineId, req.body);
+  if (!result.idempotent) {
+    const eventName = result.status === 'pending' ? 'rep.machine.location-requested' : 'rep.machine.location-reviewed';
+    publishOperationsEvent(eventName, {
+      userId: req.user.id, machineId: result.machine.id, machineCode: result.machine.code,
+      correctionId: result.correctionId, status: result.status,
+    });
+  }
+  res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+  res.status(result.idempotent ? 200 : 201).json(result);
+}));
 
 router.post('/machines/:machineId/corrections', machineCorrectionUpload, asyncHandler(async (req, res) => {
   let correction;
@@ -522,7 +563,9 @@ router.post('/machines/:machineId/corrections', machineCorrectionUpload, asyncHa
   } catch {
     throw new HttpError(400, 'correction must contain valid JSON.');
   }
-  const result = await submitRepMachineCorrection(req.user, req.params.machineId, correction, req.file);
+  const result = isNeonEnabled()
+    ? await submitRepMachineCorrectionNeon(req.user, req.params.machineId, correction, req.file)
+    : await submitRepMachineCorrection(req.user, req.params.machineId, correction, req.file);
   if (!result.idempotent) {
     publishOperationsEvent('rep.machine.correction-submitted', {
       userId: req.user.id,
@@ -570,29 +613,24 @@ router.post(['/tracking', '/track-location'], asyncHandler(async (req, res) => {
   res.json({ success: true, ...result });
 }));
 
-router.post('/location-ping', (req, res, next) => {
-  try {
-    res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-    const result = syncRepLocationPing(req.user, req.body);
-    publishOperationsEvent('rep.tracking.updated', {
-      userId: req.user.id,
-      acceptedPoints: result.acceptedPoints,
-      onDuty: result.onDuty,
-    });
-    res.json({ success: true, ...result });
-  } catch (error) {
-    next(error);
-  }
-});
+router.post('/location-ping', asyncHandler(async (req, res) => {
+  res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+  const result = isNeonEnabled()
+    ? await syncRepLocationPingNeon(req.user, req.body)
+    : syncRepLocationPing(req.user, req.body);
+  publishOperationsEvent('rep.tracking.updated', {
+    userId: req.user.id,
+    acceptedPoints: result.acceptedPoints,
+    onDuty: result.onDuty,
+  });
+  res.json({ success: true, ...result });
+}));
 
-router.get('/visits/:visitUuid/review-status', (req, res, next) => {
-  try {
-    res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-    res.json(getRepVisitReviewStatus(req.user, req.params.visitUuid));
-  } catch (error) {
-    next(error);
-  }
-});
+router.get('/visits/:visitUuid/review-status', asyncHandler(async (req, res) => {
+  res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+  res.json(isNeonEnabled() ? await getRepVisitReviewStatusNeon(req.user, req.params.visitUuid)
+    : getRepVisitReviewStatus(req.user, req.params.visitUuid));
+}));
 
 router.post('/sync-visit', syncVisitUpload.any(), asyncHandler(async (req, res) => {
   try {
@@ -606,14 +644,17 @@ router.post('/sync-visit', syncVisitUpload.any(), asyncHandler(async (req, res) 
     if (files.some((file) => !['beforePhoto', 'afterPhoto'].includes(file.fieldname))) {
       throw new HttpError(400, 'Visit photos must use beforePhoto or afterPhoto fields.');
     }
-    const result = await syncRepVisit(req.user, visit, {
+    const sync = isNeonEnabled() ? syncRepVisitNeon : syncRepVisit;
+    const result = await sync(req.user, visit, {
       beforePhotos: files.filter((file) => file.fieldname === 'beforePhoto'),
       afterPhotos: files.filter((file) => file.fieldname === 'afterPhoto'),
     });
     res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
     res.status(result.status === 'processing' ? 202 : 200).json(result);
   } finally {
-    await Promise.all((req.files ?? []).map((file) => removeStorageFile(file.path).catch(() => undefined)));
+    await Promise.all((req.files ?? []).map((file) => (
+      isNeonEnabled() ? rm(file.path, { force: true }) : removeStorageFile(file.path)
+    ).catch(() => undefined)));
   }
 }));
 

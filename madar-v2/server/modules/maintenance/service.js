@@ -526,7 +526,7 @@ export function getMachineLatestPhotos(machineId, database = db) {
   };
 }
 
-function parseCibImportRows(fileBuffer) {
+export function parseCibImportRows(fileBuffer) {
   const workbook = XLSX.read(fileBuffer, { type: 'buffer' });
   const sheetName = workbook.SheetNames[0];
   if (!sheetName) throw new HttpError(400, 'الملف لا يحتوي على أي ورقة بيانات.');
@@ -1724,15 +1724,14 @@ function machineImportValue(row, aliases) {
   return '';
 }
 
-export async function importMachines(file, actorId = null, database = db) {
+export function parseMachineImportRows(file) {
   if (!file?.buffer?.length) throw new HttpError(400, 'A machine workbook or CSV file is required.');
   const workbook = XLSX.read(file.buffer, { type: 'buffer', raw: false, cellDates: false });
   const sheetName = workbook.SheetNames[0];
   if (!sheetName) throw new HttpError(400, 'The uploaded workbook has no worksheets.');
   const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { defval: '', raw: false });
   if (rows.length > 50000) throw new HttpError(413, 'Machine import is limited to 50,000 rows.');
-  const addedMachines = [];
-  const updatedMachines = [];
+  const machines = [];
   let skipped = 0;
   const codeAliases = new Set(['code', 'machinecode', 'كود', 'كودالماكينة', 'كودالاله', 'الكود']);
   const arabicAliases = new Set(['namear', 'arabicname', 'namearabic', 'الاسمالعربي', 'اسمالماكينةبالعربي', 'اسمالماكينة', 'الاسم']);
@@ -1755,13 +1754,24 @@ export async function importMachines(file, actorId = null, database = db) {
         continue;
       }
       seenCodes.add(normalizedCode);
-      const existing = database.prepare('SELECT id FROM machines WHERE code = ? COLLATE NOCASE').get(machine.code);
-      if (existing) updatedMachines.push({ ...machine, id: existing.id });
-      else addedMachines.push(machine);
+      machines.push(machine);
     } catch {
       skipped += 1;
     }
   }
+  return { machines, skipped };
+}
+
+export async function importMachines(file, actorId = null, database = db) {
+  const parsed = parseMachineImportRows(file);
+  const addedMachines = [];
+  const updatedMachines = [];
+  for (const machine of parsed.machines) {
+    const existing = database.prepare('SELECT id FROM machines WHERE code = ? COLLATE NOCASE').get(machine.code);
+    if (existing) updatedMachines.push({ ...machine, id: existing.id });
+    else addedMachines.push(machine);
+  }
+  const skipped = parsed.skipped;
 
   const machinesToWrite = [...addedMachines, ...updatedMachines];
   for (const machine of machinesToWrite) await ensureMachineDirectories(machine);

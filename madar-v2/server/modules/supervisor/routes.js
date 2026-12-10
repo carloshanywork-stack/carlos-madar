@@ -6,8 +6,13 @@ import { createHash } from 'node:crypto';
 import { asyncHandler, HttpError } from '../http.js';
 import { requestActorId } from '../actor.js';
 import { reviewCardPhotos } from '../maintenance/photo-review.js';
+import { reviewCardPhotosNeon } from '../maintenance/neon-photo-review.js';
+import { approveRepVisitsTogetherNeon, reviewRepVisitNeon } from './neon-visit-review.js';
+import { getApprovedVisitsReportDataNeon } from './neon-approved-visits.js';
 import { readOfflineMapTile } from './offline-tiles.js';
 import { isNeonEnabled } from '../../database/neon-init.js';
+import { getFromGDrive, isGDriveConfigured } from '../gdrive-storage.js';
+import { pipeline } from 'node:stream/promises';
 import {
   getOperationsReplayCursor,
   getOperationsReplayCursorNeon,
@@ -18,9 +23,11 @@ import {
 } from '../operations-events.js';
 import {
   getPendingVisitReviewsNeon,
+  getSupervisorVisitPhotoPathNeon,
   getSupervisorRadarNeon,
   getSupervisorRepRouteNeon,
   listLocationConfirmationsNeon,
+  reviewRepMachineLocationCorrectionNeon,
 } from './neon-supervisor.js';
 import { approveRepMachineLocationCorrection, rejectRepMachineLocationCorrection, listLocationConfirmations } from '../rep/service.js';
 import {
@@ -163,21 +170,19 @@ router.get('/location-confirmations', asyncHandler(async (req, res) => {
   res.json({ success: true, requests });
 }));
 
-router.post('/corrections/:id/reject', (req, res, next) => {
-  try {
-    res.set({ 'Cache-Control': 'private, no-store' });
-    res.json(rejectRepMachineLocationCorrection(req.params.id, req.body, requestActorId(req)));
-  } catch (error) { next(error); }
-});
+router.post('/corrections/:id/reject', asyncHandler(async (req, res) => {
+  res.set({ 'Cache-Control': 'private, no-store' });
+  res.json(isNeonEnabled()
+    ? await reviewRepMachineLocationCorrectionNeon(req.params.id, req.body, requestActorId(req), 'rejected')
+    : rejectRepMachineLocationCorrection(req.params.id, req.body, requestActorId(req)));
+}));
 
-router.post('/corrections/:id/approve', (req, res, next) => {
-  try {
-    res.set({ 'Cache-Control': 'private, no-store' });
-    res.json(approveRepMachineLocationCorrection(req.params.id, req.body, requestActorId(req)));
-  } catch (error) {
-    next(error);
-  }
-});
+router.post('/corrections/:id/approve', asyncHandler(async (req, res) => {
+  res.set({ 'Cache-Control': 'private, no-store' });
+  res.json(isNeonEnabled()
+    ? await reviewRepMachineLocationCorrectionNeon(req.params.id, req.body, requestActorId(req), 'approved')
+    : approveRepMachineLocationCorrection(req.params.id, req.body, requestActorId(req)));
+}));
 
 router.get('/qa/queue', asyncHandler(async (_req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
@@ -186,6 +191,22 @@ router.get('/qa/queue', asyncHandler(async (_req, res) => {
 }));
 
 const sendVisitPhoto = asyncHandler(async (req, res) => {
+  if (isNeonEnabled()) {
+    const path = await getSupervisorVisitPhotoPathNeon(req.params.id, req.params.phase, req.params.ordinal);
+    if (!isGDriveConfigured()) throw new HttpError(503, 'Google Drive storage is not configured for visit photos.');
+    const file = await getFromGDrive(path);
+    const etag = `"${createHash('sha256').update(JSON.stringify([path, file.size, file.modifiedTime])).digest('hex')}"`;
+    if (req.headers['if-none-match'] === etag) {
+      file.stream.destroy();
+      return res.status(304).end();
+    }
+    res.set({ 'Cache-Control': 'private, no-cache, must-revalidate', ETag: etag,
+      'X-Content-Type-Options': 'nosniff', 'Content-Type': 'image/jpeg', Vary: 'Accept' });
+    if (file.modifiedTime) res.set('Last-Modified', new Date(file.modifiedTime).toUTCString());
+    if (file.size > 0) res.set('Content-Length', String(file.size));
+    await pipeline(file.stream, res);
+    return;
+  }
   const absolutePath = await getSupervisorVisitPhoto(req.params.id, req.params.phase, req.params.ordinal);
   const source = await stat(absolutePath);
   if (!source.isFile()) throw new HttpError(404, 'Photo was not found.');
@@ -209,49 +230,52 @@ const sendVisitPhoto = asyncHandler(async (req, res) => {
 router.get('/visits/:id/photos/:phase', sendVisitPhoto);
 router.get('/visits/:id/photos/:phase/:ordinal', sendVisitPhoto);
 
-router.post('/visits/:id/review', (req, res, next) => {
-  try {
-    res.set({ 'Cache-Control': 'private, no-store' });
-    const result = reviewRepVisit(req.params.id, req.body, requestActorId(req));
-    publishOperationsEvent('rep.visit.reviewed', {
-      userId: result.repUserId,
-      visitId: result.visitId,
-      status: result.status,
-    });
-    res.json(result);
-  } catch (error) {
-    next(error);
+router.post('/visits/:id/review', asyncHandler(async (req, res) => {
+  res.set({ 'Cache-Control': 'private, no-store' });
+  if (isNeonEnabled()) {
+    return res.json(await reviewRepVisitNeon(req.params.id, req.body, requestActorId(req)));
   }
-});
+  const result = reviewRepVisit(req.params.id, req.body, requestActorId(req));
+  publishOperationsEvent('rep.visit.reviewed', {
+    userId: result.repUserId,
+    visitId: result.visitId,
+    status: result.status,
+  });
+  res.json(result);
+}));
 
-router.post('/card-photos/:id/review', (req, res, next) => {
-  try {
-    const result = reviewCardPhotos(req.params.id, req.body, requestActorId(req));
-    if (!result.idempotent) publishOperationsEvent('maintenance.changed', { cardId: result.cardId, status: result.status, recipientUserIds: result.recipientUserIds });
-    res.set({ 'Cache-Control': 'private, no-store' }).json(result);
-  } catch (error) { next(error); }
-});
+router.post('/card-photos/:id/review', asyncHandler(async (req, res) => {
+  const result = isNeonEnabled()
+    ? await reviewCardPhotosNeon(req.params.id, req.body, requestActorId(req))
+    : reviewCardPhotos(req.params.id, req.body, requestActorId(req));
+  if (!isNeonEnabled() && !result.idempotent) {
+    publishOperationsEvent('maintenance.changed', { cardId: result.cardId, status: result.status, recipientUserIds: result.recipientUserIds });
+  }
+  res.set({ 'Cache-Control': 'private, no-store' }).json(result);
+}));
 
-router.post('/visits/approve-all', (req, res, next) => {
-  try {
-    const result = approveRepVisitsTogether(req.body, requestActorId(req));
+router.post('/visits/approve-all', asyncHandler(async (req, res) => {
+  const result = isNeonEnabled()
+    ? await approveRepVisitsTogetherNeon(req.body, requestActorId(req))
+    : approveRepVisitsTogether(req.body, requestActorId(req));
+  if (!isNeonEnabled()) {
     for (const visit of result.newlyApproved) publishOperationsEvent('rep.visit.reviewed', {
       userId: visit.repUserId, visitId: visit.visitId, status: visit.status,
     });
     for (const card of result.newlyApprovedCards) publishOperationsEvent('maintenance.changed', {
       cardId: card.cardId, status: card.status, recipientUserIds: card.recipientUserIds,
     });
-    res.set({ 'Cache-Control': 'private, no-store' });
-    res.json(result);
-  } catch (error) { next(error); }
-});
+  }
+  res.set({ 'Cache-Control': 'private, no-store' }).json(result);
+}));
 
 router.get('/reports/approved-visits.xlsx', asyncHandler(async (req, res) => {
   const day = req.query.day;
   if (day !== undefined && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day))) {
     throw new HttpError(400, 'day must be formatted YYYY-MM-DD.');
   }
-  const buffer = buildApprovedVisitsWorkbook(day);
+  const reportData = isNeonEnabled() ? await getApprovedVisitsReportDataNeon(day) : undefined;
+  const buffer = buildApprovedVisitsWorkbook(day, undefined, { reportData });
   const filename = `Madar-Approved-Visits-${day || new Date().toISOString().slice(0, 10)}.xlsx`;
   res.set({
     'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

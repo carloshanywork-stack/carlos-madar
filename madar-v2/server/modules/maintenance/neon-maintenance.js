@@ -6,9 +6,15 @@ import { ensureNeonSchema } from '../../database/neon-init.js';
 import { recordAuditAsync } from '../audit.js';
 import { deleteFromGDrive, downloadFromGDrive, isGDriveConfigured, uploadToGDrive } from '../gdrive-storage.js';
 import { allowOnlyKeys, HttpError, nonNegativeInteger, optionalText, positiveId, requireObject, requireText } from '../http.js';
+import { queueCardPhotoReviewNeon } from './neon-photo-review.js';
 
 const MAINTENANCE_STATUSES = ['in_progress', 'review', 'archived'];
 const ARCHIVE_MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+const defaultMaintenancePhotoStorage = {
+  async get(path) { return (await downloadFromGDrive(path)).buffer; },
+  put: uploadToGDrive,
+  remove: deleteFromGDrive,
+};
 
 export async function listMaintenanceOrdersNeon(status, executor = pgExecutor, filters = {}) {
   if (executor === pgExecutor) await ensureNeonSchema();
@@ -390,6 +396,39 @@ export async function deactivateMachineNeon(machineId, actorId = null, executor 
     await tx.execute('UPDATE machines SET active = 0, deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = $1', [id]);
     await recordAuditAsync({ tx, actorId, action: 'deactivate', entityType: 'machine', entityId: id, oldValues: current, newValues: { active: 0 } });
     return { deactivated: true, id };
+  });
+}
+
+export async function decommissionMaintenanceMachineWithoutCardNeon(orderId, machineId, actorId = null, executor = pgExecutor) {
+  if (executor === pgExecutor) await ensureNeonSchema();
+  const orderKey = positiveId(orderId, 'orderId');
+  const machineKey = positiveId(machineId, 'machineId');
+  return withTransaction(executor, async (tx) => {
+    const order = await tx.queryOne(`SELECT id,status,area FROM maintenance_orders
+      WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, [orderKey]);
+    if (!order) throw new HttpError(404, 'Maintenance order was not found.');
+    if (order.status !== 'in_progress') throw new HttpError(409, 'Machines can only be decommissioned while the order is in progress.');
+    const machine = await tx.queryOne(`SELECT id,code,name_ar,name_en,area,active,deleted_at FROM machines
+      WHERE id=$1 FOR UPDATE`, [machineKey]);
+    if (!machine || machine.deleted_at !== null) throw new HttpError(404, 'Machine was not found.');
+    if (Number(machine.active) !== 1) throw new HttpError(409, 'Only active machines can be decommissioned from this order.');
+    const orderAreas = String(order.area ?? '').split(/[،,]/).map((value) => value.trim().toLocaleLowerCase('ar-EG')).filter(Boolean);
+    if (!orderAreas.includes(String(machine.area ?? '').trim().toLocaleLowerCase('ar-EG')))
+      throw new HttpError(400, 'The machine does not belong to one of this order’s areas.');
+    if (await tx.queryOne(`SELECT 1 FROM maintenance_cards
+      WHERE order_id=$1 AND machine_id=$2 AND deleted_at IS NULL LIMIT 1`, [orderKey, machineKey])) {
+      throw new HttpError(409, 'An active inspection card exists for this machine. Refresh the order before decommissioning it.');
+    }
+    const result = await tx.execute(`UPDATE machines SET active=0,deleted_at=CURRENT_TIMESTAMP
+      WHERE id=$1 AND active=1 AND deleted_at IS NULL`, [machineKey]);
+    if (result.rowCount !== 1) throw new HttpError(409, 'The machine was already decommissioned.');
+    await tx.execute('UPDATE client_machines SET active=0 WHERE machine_id=$1', [machineKey]);
+    const deletedAt = (await tx.queryOne('SELECT deleted_at FROM machines WHERE id=$1', [machineKey])).deleted_at;
+    await recordAuditAsync({ tx, actorId, action: 'decommission', entityType: 'machine', entityId: machineKey,
+      oldValues: { code: machine.code, name_ar: machine.name_ar, name_en: machine.name_en, area: machine.area,
+        active: Number(machine.active), deleted_at: machine.deleted_at },
+      newValues: { active: 0, deleted_at: deletedAt, maintenance_order_id: orderKey, cloud_files_retained: true } });
+    return { id: machineKey, code: machine.code, active: 0, deletedAt: toIsoString(deletedAt), filesRetained: true };
   });
 }
 
@@ -912,6 +951,25 @@ export async function archiveMaintenanceOrderNeon(orderId, input, actorId = null
   return getMaintenanceOrderNeon(id, executor);
 }
 
+export async function unarchiveMaintenanceOrderNeon(orderIdValue, actorId = null, executor = pgExecutor) {
+  if (executor === pgExecutor) await ensureNeonSchema();
+  const orderId = positiveId(orderIdValue, 'orderId');
+  await withTransaction(executor, async (tx) => {
+    const order = await tx.queryOne(`SELECT id,status,archived_at,archived_by,petty_cash_refund_cents
+      FROM maintenance_orders WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, [orderId]);
+    if (!order) throw new HttpError(404, 'Maintenance order was not found.');
+    if (order.status !== 'archived') throw new HttpError(409, 'Only archived maintenance orders can be unarchived.');
+    await tx.execute(`UPDATE maintenance_orders SET status='in_progress',archived_at=NULL,archived_by=NULL,
+      updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND deleted_at IS NULL`, [orderId]);
+    await recordAuditAsync({ tx, actorId, action: 'unarchive_order', entityType: 'maintenance_order', entityId: orderId,
+      oldValues: { status: 'archived', archived_at: toIsoString(order.archived_at), archived_by: order.archived_by,
+        petty_cash_refund_cents: Number(order.petty_cash_refund_cents) || 0 },
+      newValues: { status: 'in_progress', archived_at: null, archived_by: null,
+        petty_cash_refund_cents: Number(order.petty_cash_refund_cents) || 0 } });
+  });
+  return getMaintenanceOrderNeon(orderId, executor);
+}
+
 export async function archiveMaintenanceCardNeon(orderId, cardId, actorId = null, executor = pgExecutor) {
   if (executor === pgExecutor) await ensureNeonSchema();
   const id = positiveId(orderId, 'orderId');
@@ -955,7 +1013,188 @@ function safeStorageSegment(value, fallback = 'General') {
   return safe && safe !== '.' && safe !== '..' ? safe.slice(0, 120) : fallback;
 }
 
-export async function uploadMaintenancePhotoNeon(orderId, cardId, phase, file, actorId = null, executor = pgExecutor) {
+const MAX_MANUAL_CARD_PHASE_PHOTOS = 30;
+
+export async function getMaintenancePhotoTagTargetsNeon(orderIdInput, executor = pgExecutor) {
+  if (executor === pgExecutor) await ensureNeonSchema();
+  const orderId = positiveId(orderIdInput, 'orderId');
+  const source = await executor.queryOne('SELECT id,client_id FROM maintenance_orders WHERE id=$1 AND deleted_at IS NULL', [orderId]);
+  if (!source) throw new HttpError(404, 'Maintenance order was not found.');
+  const rows = await executor.query(`SELECT work_order.id AS order_id,work_order.order_code,
+      work_order.status AS order_status,card.id AS card_id,machine.code AS machine_code,
+      machine.name_ar AS machine_name_ar,machine.area AS machine_area,
+      card.before_photos_json,card.after_photos_json
+    FROM maintenance_orders work_order JOIN maintenance_cards card ON card.order_id=work_order.id AND card.deleted_at IS NULL
+    JOIN machines machine ON machine.id=card.machine_id
+    WHERE work_order.client_id=$1 AND work_order.deleted_at IS NULL AND work_order.status!='archived'
+    ORDER BY CASE WHEN work_order.id=$2 THEN 0 ELSE 1 END,work_order.updated_at DESC,work_order.id DESC,card.id`,
+  [source.client_id, orderId]);
+  const orders = new Map();
+  for (const row of rows) {
+    const id = Number(row.order_id);
+    if (!orders.has(id)) orders.set(id, { id, orderCode: row.order_code, status: row.order_status, cards: [] });
+    orders.get(id).cards.push({ id: Number(row.card_id), machineCode: row.machine_code,
+      machineNameAr: row.machine_name_ar, area: row.machine_area,
+      beforePhotoCount: parseJsonArray(row.before_photos_json).length,
+      afterPhotoCount: parseJsonArray(row.after_photos_json).length });
+  }
+  return [...orders.values()];
+}
+
+export async function moveCardPhotoNeon(orderIdInput, cardIdInput, input, actorId = null, executor = pgExecutor) {
+  if (executor === pgExecutor) await ensureNeonSchema();
+  const orderId = positiveId(orderIdInput, 'orderId'), cardId = positiveId(cardIdInput, 'cardId');
+  const body = requireObject(input);
+  allowOnlyKeys(body, ['fromPhase', 'toPhase', 'filename']);
+  const { fromPhase, toPhase } = body;
+  if (!['before', 'after'].includes(fromPhase) || !['before', 'after'].includes(toPhase)) {
+    throw new HttpError(400, 'fromPhase and toPhase must be before or after.');
+  }
+  const filename = requireText(body.filename, 'filename', { maxLength: 200 });
+  if (filename.includes('/') || filename.includes('\\')) throw new HttpError(400, 'Invalid photo filename.');
+  return withTransaction(executor, async (tx) => {
+    const card = await tx.queryOne(`SELECT card.*,work_order.status AS order_status FROM maintenance_cards card
+      JOIN maintenance_orders work_order ON work_order.id=card.order_id
+      WHERE card.id=$1 AND card.order_id=$2 AND card.deleted_at IS NULL AND work_order.deleted_at IS NULL FOR UPDATE OF card`,
+    [cardId, orderId]);
+    if (!card) throw new HttpError(404, 'Active inspection card was not found.');
+    if (card.order_status === 'archived') throw new HttpError(409, 'Archived maintenance orders do not allow photo changes.');
+    const before = parseJsonArray(card.before_photos_json), after = parseJsonArray(card.after_photos_json);
+    const source = fromPhase === 'before' ? before : after;
+    const destination = toPhase === 'before' ? before : after;
+    const sourcePath = source.find((path) => String(path).split('/').at(-1) === filename);
+    if (!sourcePath) {
+      const other = (fromPhase === 'before' ? after : before).some((path) => String(path).split('/').at(-1) === filename);
+      if (other) throw new HttpError(409, 'تغيرت مرحلة الصورة. حدّث البطاقة وحاول مرة أخرى.');
+      throw new HttpError(404, 'Photo was not found in source phase.');
+    }
+    const repPhoto = await tx.queryOne(`SELECT photo.id,photo.phase,review.status AS review_status,
+        COALESCE(edit.display_phase,photo.phase) AS display_phase FROM rep_visit_photos photo
+      JOIN rep_visits visit ON visit.id=photo.visit_id AND visit.status='completed'
+      LEFT JOIN rep_visit_reviews review ON review.visit_id=visit.id
+      LEFT JOIN maintenance_rep_photo_edits edit ON edit.photo_id=photo.id
+      WHERE visit.order_id=$1 AND visit.card_id=$2 AND photo.stored_path=$3`, [orderId, cardId, sourcePath]);
+    if (repPhoto) {
+      const actor = await tx.queryOne('SELECT role FROM users WHERE id=$1 AND active=1 AND deleted_at IS NULL', [actorId]);
+      if (!['admin', 'operations'].includes(actor?.role)) throw new HttpError(403, 'تعديل صور المندوب متاح للإدارة والعمليات.');
+      if (repPhoto.display_phase !== fromPhase) throw new HttpError(409, 'تغيرت مرحلة الصورة. حدّث البطاقة وحاول مرة أخرى.');
+      if (repPhoto.review_status !== 'approved') throw new HttpError(409, 'اعتمد صورة المندوب قبل تعديلها من بطاقة الصيانة.');
+    }
+    if (fromPhase === toPhase) return { ok: true, cardId, status: card.status };
+    if (fromPhase !== toPhase) {
+      if (destination.length >= MAX_MANUAL_CARD_PHASE_PHOTOS) throw new HttpError(400, 'A maintenance card may contain at most 30 photos in each phase.');
+      if (repPhoto) {
+        const otherPhotos = await tx.query(`SELECT photo.id,photo.stored_path,review.status AS review_status,
+            COALESCE(edit.display_phase,photo.phase) AS display_phase FROM rep_visit_photos photo
+          JOIN rep_visits visit ON visit.id=photo.visit_id AND visit.status='completed'
+          LEFT JOIN rep_visit_reviews review ON review.visit_id=visit.id
+          LEFT JOIN maintenance_rep_photo_edits edit ON edit.photo_id=photo.id
+          WHERE visit.order_id=$1 AND visit.card_id=$2 ORDER BY visit.id,photo.phase,photo.ordinal,photo.id`, [orderId, cardId]);
+        for (const other of otherPhotos) {
+          if (Number(other.id) === Number(repPhoto.id) || other.review_status !== 'approved' || other.display_phase === 'hidden') continue;
+          const list = other.display_phase === 'before' ? before : after;
+          if (!list.includes(other.stored_path)) list.push(other.stored_path);
+        }
+      }
+      source.splice(source.indexOf(sourcePath), 1);
+      destination.push(sourcePath);
+    }
+    const status = card.status === 'excluded' ? 'excluded' : 'pending';
+    await tx.execute(`UPDATE maintenance_cards SET before_photos_json=$1,after_photos_json=$2,status=$3,
+      updated_at=CURRENT_TIMESTAMP WHERE id=$4`, [JSON.stringify(before), JSON.stringify(after), status, cardId]);
+    if (repPhoto) {
+      await tx.execute(`INSERT INTO maintenance_rep_photo_edits(photo_id,display_phase) VALUES($1,$2)
+        ON CONFLICT(photo_id) DO UPDATE SET display_phase=EXCLUDED.display_phase`, [repPhoto.id, toPhase]);
+    }
+    const rotation = await tx.queryOne(`SELECT angle FROM maintenance_card_photo_rotations
+      WHERE card_id=$1 AND phase=$2 AND filename=$3 FOR UPDATE`, [cardId, fromPhase, filename]);
+    if (fromPhase !== toPhase) {
+      const collision = await tx.queryOne(`SELECT 1 FROM maintenance_card_photo_rotations
+        WHERE card_id=$1 AND phase=$2 AND filename=$3`, [cardId, toPhase, filename]);
+      if (rotation && collision) throw new HttpError(409, 'A photo rotation already exists in the destination phase.');
+      if (rotation) await tx.execute(`UPDATE maintenance_card_photo_rotations SET phase=$1,updated_at=CURRENT_TIMESTAMP
+        WHERE card_id=$2 AND phase=$3 AND filename=$4`, [toPhase, cardId, fromPhase, filename]);
+      await queueCardPhotoReviewNeon(cardId, actorId, tx);
+    }
+    await recordAuditAsync({ tx, actorId, action: 'photo_move',
+      entityType: 'maintenance_card', entityId: cardId,
+      oldValues: { fromPhase, toPhase, photo: sourcePath, rotation: Number(rotation?.angle ?? 0), status: card.status },
+      newValues: { photo: sourcePath, rotation: Number(rotation?.angle ?? 0), status, before_count: before.length, after_count: after.length } });
+    return { ok: true, cardId, status, path: sourcePath };
+  });
+}
+
+export async function retagMaintenancePhotoNeon(orderIdInput, cardIdInput, input, actorId = null, executor = pgExecutor) {
+  if (executor === pgExecutor) await ensureNeonSchema();
+  const sourceOrderId = positiveId(orderIdInput, 'orderId'), sourceCardId = positiveId(cardIdInput, 'cardId');
+  const body = requireObject(input);
+  allowOnlyKeys(body, ['fromPhase', 'toPhase', 'filename', 'targetOrderId', 'targetCardId']);
+  const targetOrderId = body.targetOrderId === undefined ? sourceOrderId : positiveId(body.targetOrderId, 'targetOrderId');
+  const targetCardId = body.targetCardId === undefined ? sourceCardId : positiveId(body.targetCardId, 'targetCardId');
+  const moveInput = { fromPhase: body.fromPhase, toPhase: body.toPhase, filename: body.filename };
+  if (sourceOrderId === targetOrderId && sourceCardId === targetCardId) {
+    return moveCardPhotoNeon(sourceOrderId, sourceCardId, moveInput, actorId, executor);
+  }
+  const { fromPhase, toPhase } = moveInput;
+  if (!['before', 'after'].includes(fromPhase) || !['before', 'after'].includes(toPhase)) {
+    throw new HttpError(400, 'fromPhase and toPhase must be before or after.');
+  }
+  const filename = requireText(moveInput.filename, 'filename', { maxLength: 200 });
+  if (filename.includes('/') || filename.includes('\\')) throw new HttpError(400, 'Invalid photo filename.');
+  return withTransaction(executor, async (tx) => {
+    const cards = await tx.query(`SELECT card.*,work_order.status AS order_status,work_order.client_id
+      FROM maintenance_cards card JOIN maintenance_orders work_order ON work_order.id=card.order_id
+      WHERE ((card.id=$1 AND card.order_id=$2) OR (card.id=$3 AND card.order_id=$4))
+        AND card.deleted_at IS NULL AND work_order.deleted_at IS NULL
+      ORDER BY card.id FOR UPDATE OF card`, [sourceCardId, sourceOrderId, targetCardId, targetOrderId]);
+    const sourceCard = cards.find((card) => Number(card.id) === sourceCardId && Number(card.order_id) === sourceOrderId);
+    const targetCard = cards.find((card) => Number(card.id) === targetCardId && Number(card.order_id) === targetOrderId);
+    if (!sourceCard) throw new HttpError(404, 'Source inspection card was not found.');
+    if (!targetCard) throw new HttpError(404, 'Target maintenance order or machine card was not found.');
+    if (Number(sourceCard.client_id) !== Number(targetCard.client_id)) throw new HttpError(403, 'A photo can only be reassigned to another order for the same client.');
+    if (sourceCard.order_status === 'archived' || targetCard.order_status === 'archived') throw new HttpError(409, 'Archived maintenance orders do not allow photo changes.');
+    const before = parseJsonArray(sourceCard.before_photos_json), after = parseJsonArray(sourceCard.after_photos_json);
+    const source = fromPhase === 'before' ? before : after;
+    const index = source.findIndex((path) => String(path).split('/').at(-1) === filename);
+    if (index < 0) throw new HttpError(404, 'Photo was not found in the source card phase.');
+    if (await tx.queryOne(`SELECT 1 FROM rep_visit_photos photo JOIN rep_visits visit ON visit.id=photo.visit_id
+      WHERE visit.order_id=$1 AND visit.card_id=$2 AND photo.stored_path=$3`, [sourceOrderId, sourceCardId, source[index]])) {
+      throw new HttpError(409, 'صور المندوب تظل مرتبطة بالزيارة الأصلية. يمكن تغيير مرحلتها داخل نفس البطاقة.');
+    }
+    const targetBefore = parseJsonArray(targetCard.before_photos_json), targetAfter = parseJsonArray(targetCard.after_photos_json);
+    const destination = toPhase === 'before' ? targetBefore : targetAfter;
+    if (destination.length >= MAX_MANUAL_CARD_PHASE_PHOTOS) throw new HttpError(400, `A maintenance card may contain at most ${MAX_MANUAL_CARD_PHASE_PHOTOS} manually uploaded photos in each phase.`);
+    const [storedPath] = source.splice(index, 1);
+    if (destination.some((path) => String(path).split('/').at(-1) === filename)) throw new HttpError(409, 'A photo with the same filename already exists in the target maintenance card.');
+    destination.push(storedPath);
+    const sourceStatus = sourceCard.status === 'excluded' ? 'excluded' : 'pending';
+    const targetStatus = targetCard.status === 'excluded' ? 'excluded' : 'pending';
+    const rotation = await tx.queryOne(`SELECT angle,rotated_path FROM maintenance_card_photo_rotations
+      WHERE card_id=$1 AND phase=$2 AND filename=$3 FOR UPDATE`, [sourceCardId, fromPhase, filename]);
+    if (rotation && await tx.queryOne(`SELECT 1 FROM maintenance_card_photo_rotations WHERE card_id=$1 AND phase=$2 AND filename=$3`,
+      [targetCardId, toPhase, filename])) throw new HttpError(409, 'A photo rotation already exists in the target maintenance card.');
+    await tx.execute(`UPDATE maintenance_cards SET before_photos_json=$1,after_photos_json=$2,status=$3,updated_at=CURRENT_TIMESTAMP WHERE id=$4`,
+      [JSON.stringify(before), JSON.stringify(after), sourceStatus, sourceCardId]);
+    await tx.execute(`UPDATE maintenance_cards SET before_photos_json=$1,after_photos_json=$2,status=$3,updated_at=CURRENT_TIMESTAMP WHERE id=$4`,
+      [JSON.stringify(targetBefore), JSON.stringify(targetAfter), targetStatus, targetCardId]);
+    await queueCardPhotoReviewNeon(sourceCardId, actorId, tx);
+    await queueCardPhotoReviewNeon(targetCardId, actorId, tx);
+    if (rotation) {
+      await tx.execute(`UPDATE maintenance_card_photo_rotations SET card_id=$1,phase=$2,updated_at=CURRENT_TIMESTAMP
+        WHERE card_id=$3 AND phase=$4 AND filename=$5`, [targetCardId, toPhase, sourceCardId, fromPhase, filename]);
+    }
+    await recordAuditAsync({ tx, actorId, action: 'photo_move', entityType: 'maintenance_card', entityId: sourceCardId,
+      oldValues: { order_id: sourceOrderId, card_id: sourceCardId, phase: fromPhase, photo: storedPath, rotation: Number(rotation?.angle ?? 0), status: sourceCard.status },
+      newValues: { order_id: targetOrderId, card_id: targetCardId, phase: toPhase, photo: storedPath, rotation: Number(rotation?.angle ?? 0), source_status: sourceStatus, target_status: targetStatus } });
+    await recordAuditAsync({ tx, actorId, action: 'photo_receive', entityType: 'maintenance_card', entityId: targetCardId,
+      newValues: { order_id: targetOrderId, source_order_id: sourceOrderId, source_card_id: sourceCardId, phase: toPhase, photo: storedPath } });
+    return { ok: true, orderId: targetOrderId, cardId: targetCardId, phase: toPhase,
+      status: targetStatus, sourceStatus, path: storedPath };
+  });
+}
+
+export async function uploadMaintenancePhotoNeon(orderId, cardId, phase, file, actorId = null, executor = pgExecutor,
+  photoStorage = { put: uploadToGDrive, remove: deleteFromGDrive }) {
   if (executor === pgExecutor) await ensureNeonSchema();
   const id = positiveId(orderId, 'orderId');
   const targetCardId = positiveId(cardId, 'cardId');
@@ -983,14 +1222,16 @@ export async function uploadMaintenancePhotoNeon(orderId, cardId, phase, file, a
 
   const filename = `${randomUUID()}.jpg`;
   const relativePath = `Areas/${safeStorageSegment(meta.area_name || meta.area)}/${safeStorageSegment(meta.machine_code)}/${safeStorageSegment(meta.order_code)}/${phase}/${filename}`;
-  if (isGDriveConfigured()) {
-    await uploadToGDrive(relativePath, compressedBuffer, 'image/jpeg');
-  }
+  if (executor === pgExecutor && !isGDriveConfigured()) throw new HttpError(503, 'Google Drive storage is not configured for maintenance photos.');
+  await photoStorage.put(relativePath, compressedBuffer, 'image/jpeg');
 
   try {
     const photos = await withTransaction(executor, async (tx) => {
       const current = await tx.queryOne(
-        'SELECT before_photos_json, after_photos_json FROM maintenance_cards WHERE id = $1 AND order_id = $2 AND deleted_at IS NULL',
+        `SELECT card.before_photos_json,card.after_photos_json FROM maintenance_cards card
+          JOIN maintenance_orders work_order ON work_order.id=card.order_id
+          WHERE card.id=$1 AND card.order_id=$2 AND card.deleted_at IS NULL
+            AND work_order.deleted_at IS NULL AND work_order.status!='archived' FOR UPDATE OF card`,
         [targetCardId, id],
       );
       if (!current) throw new HttpError(404, 'Active inspection card was not found on this order.');
@@ -1002,6 +1243,7 @@ export async function uploadMaintenancePhotoNeon(orderId, cardId, phase, file, a
         `UPDATE maintenance_cards SET ${column} = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 AND deleted_at IS NULL`,
         [JSON.stringify(nextPaths), targetCardId],
       );
+      await queueCardPhotoReviewNeon(targetCardId, actorId, tx);
       await recordAuditAsync({
         tx, actorId, action: 'photo_upload', entityType: 'maintenance_card', entityId: targetCardId,
         oldValues: { [phase]: oldPaths }, newValues: { [phase]: nextPaths },
@@ -1015,7 +1257,7 @@ export async function uploadMaintenancePhotoNeon(orderId, cardId, phase, file, a
       url: `/api/maintenance/orders/${id}/cards/${targetCardId}/photos/${phase}/${encodeURIComponent(filename)}`,
     };
   } catch (error) {
-    if (isGDriveConfigured()) await deleteFromGDrive(relativePath).catch(() => {});
+    await photoStorage.remove(relativePath).catch(() => {});
     throw error;
   }
 }
@@ -1025,29 +1267,103 @@ export async function deleteCardPhotoNeon(orderId, cardId, phase, filename, acto
   const id = positiveId(orderId, 'orderId');
   const targetCardId = positiveId(cardId, 'cardId');
   if (!['before', 'after'].includes(phase)) throw new HttpError(400, 'Photo phase must be before or after.');
-  const safeName = decodeURIComponent(String(filename || '')).split('/').at(-1);
-
-  const removedPath = await withTransaction(executor, async (tx) => {
-    const card = await tx.queryOne(
-      'SELECT before_photos_json, after_photos_json FROM maintenance_cards WHERE id = $1 AND order_id = $2 AND deleted_at IS NULL',
-      [targetCardId, id],
-    );
-    if (!card) throw new HttpError(404, 'Maintenance card was not found.');
-    const column = phase === 'before' ? 'before_photos_json' : 'after_photos_json';
-    const currentPaths = parseJsonArray(card[column]);
-    const target = currentPaths.find((p) => String(p).split('/').at(-1) === safeName);
-    if (!target) throw new HttpError(404, 'Photo was not found on this card.');
-    const nextPaths = currentPaths.filter((p) => p !== target);
-    await tx.execute(`UPDATE maintenance_cards SET ${column} = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`, [JSON.stringify(nextPaths), targetCardId]);
-    await recordAuditAsync({ tx, actorId, action: 'photo_delete', entityType: 'maintenance_card', entityId: targetCardId, oldValues: { [phase]: currentPaths }, newValues: { [phase]: nextPaths } });
-    return target;
+  const name = requireText(filename, 'filename', { maxLength: 200 });
+  if (name.includes('/') || name.includes('\\')) throw new HttpError(400, 'Invalid photo filename.');
+  return withTransaction(executor, async (tx) => {
+    const card = await tx.queryOne(`SELECT card.before_photos_json,card.after_photos_json,card.status,
+        work_order.status AS order_status FROM maintenance_cards card
+      JOIN maintenance_orders work_order ON work_order.id=card.order_id
+      WHERE card.id=$1 AND card.order_id=$2 AND card.deleted_at IS NULL AND work_order.deleted_at IS NULL
+      FOR UPDATE OF card`, [targetCardId, id]);
+    if (!card) throw new HttpError(404, 'Active inspection card was not found.');
+    if (card.order_status === 'archived') throw new HttpError(409, 'Archived maintenance orders do not allow photo changes.');
+    const before = parseJsonArray(card.before_photos_json), after = parseJsonArray(card.after_photos_json);
+    const paths = phase === 'before' ? before : after;
+    const position = paths.findIndex((path) => String(path).split('/').at(-1) === name);
+    if (position < 0) throw new HttpError(404, 'Photo was not found in this card phase.');
+    const storedPath = paths[position];
+    const repPhoto = await tx.queryOne(`SELECT photo.id,review.status AS review_status,
+        COALESCE(edit.display_phase,photo.phase) AS display_phase
+      FROM rep_visit_photos photo JOIN rep_visits visit ON visit.id=photo.visit_id AND visit.status='completed'
+      LEFT JOIN rep_visit_reviews review ON review.visit_id=visit.id
+      LEFT JOIN maintenance_rep_photo_edits edit ON edit.photo_id=photo.id
+      WHERE visit.order_id=$1 AND visit.card_id=$2 AND photo.stored_path=$3`, [id, targetCardId, storedPath]);
+    if (repPhoto && repPhoto.display_phase !== phase) {
+      throw new HttpError(409, 'تغيرت مرحلة الصورة. حدّث البطاقة وحاول مرة أخرى.');
+    }
+    if (repPhoto && repPhoto.review_status !== 'approved') {
+      throw new HttpError(409, 'اعتمد صورة المندوب قبل تعديلها من بطاقة الصيانة.');
+    }
+    const rotation = await tx.queryOne(`SELECT angle,rotated_path FROM maintenance_card_photo_rotations
+      WHERE card_id=$1 AND phase=$2 AND filename=$3`, [targetCardId, phase, name]);
+    const deletion = await tx.queryOne(`INSERT INTO maintenance_card_photo_deletions
+      (order_id,card_id,photo_kind,photo_id,phase,filename,stored_path,list_position,
+       rotation_angle,rotated_path,deleted_by,expires_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,CURRENT_TIMESTAMP + INTERVAL '7 days') RETURNING id`,
+    [id, targetCardId, repPhoto ? 'representative' : 'office', repPhoto?.id ?? null, phase, name, storedPath,
+      position, rotation?.angle ?? 0, rotation?.rotated_path ?? null, actorId]);
+    paths.splice(position, 1);
+    if (repPhoto) {
+      await tx.execute(`INSERT INTO maintenance_rep_photo_edits(photo_id,display_phase) VALUES($1,'hidden')
+        ON CONFLICT(photo_id) DO UPDATE SET display_phase='hidden'`, [repPhoto.id]);
+    }
+    await tx.execute(`UPDATE maintenance_cards SET before_photos_json=$1,after_photos_json=$2,
+      status=$3,updated_at=CURRENT_TIMESTAMP WHERE id=$4`,
+    [JSON.stringify(before), JSON.stringify(after), card.status === 'excluded' ? 'excluded' : 'pending', targetCardId]);
+    await queueCardPhotoReviewNeon(targetCardId, actorId, tx);
+    await recordAuditAsync({ tx, actorId, action: repPhoto ? 'photo_soft_delete' : 'photo_delete',
+      entityType: 'maintenance_card', entityId: targetCardId,
+      oldValues: { phase, photo: storedPath, previous_status: card.status },
+      newValues: { deletionId: Number(deletion.id), expiresInDays: 7 } });
+    return { ok: true, cardId: targetCardId, deletionId: Number(deletion.id),
+      status: card.status === 'excluded' ? 'excluded' : 'pending', expiresInDays: 7 };
   });
-
-  if (isGDriveConfigured()) await deleteFromGDrive(removedPath).catch(() => {});
-  return { deleted: true, path: removedPath };
 }
 
-export async function getMaintenancePhotoNeon(orderId, cardId, phase, filename, { variant = 'original' } = {}, executor = pgExecutor) {
+export async function restoreCardPhotoDeletionNeon(orderId, cardId, deletionId = null, actorId = null, executor = pgExecutor) {
+  if (executor === pgExecutor) await ensureNeonSchema();
+  const id = positiveId(orderId, 'orderId'), targetCardId = positiveId(cardId, 'cardId');
+  const targetDeletionId = deletionId == null || deletionId === '' ? null : positiveId(deletionId, 'deletionId');
+  return withTransaction(executor, async (tx) => {
+    const card = await tx.queryOne(`SELECT card.before_photos_json,card.after_photos_json,card.status,
+        work_order.status AS order_status FROM maintenance_cards card
+      JOIN maintenance_orders work_order ON work_order.id=card.order_id
+      WHERE card.id=$1 AND card.order_id=$2 AND card.deleted_at IS NULL AND work_order.deleted_at IS NULL
+      FOR UPDATE OF card`, [targetCardId, id]);
+    if (!card) throw new HttpError(404, 'Inspection card was not found.');
+    if (card.order_status === 'archived') throw new HttpError(409, 'Archived maintenance orders do not allow photo changes.');
+    const deletion = await tx.queryOne(`SELECT * FROM maintenance_card_photo_deletions
+      WHERE order_id=$1 AND card_id=$2 AND expires_at>CURRENT_TIMESTAMP
+        AND ($3::bigint IS NULL OR id=$3) ORDER BY id DESC LIMIT 1 FOR UPDATE`, [id, targetCardId, targetDeletionId]);
+    if (!deletion) throw new HttpError(404, 'لا توجد صورة محذوفة يمكن استرجاعها خلال مدة التراجع.');
+    const before = parseJsonArray(card.before_photos_json), after = parseJsonArray(card.after_photos_json);
+    const destination = deletion.phase === 'before' ? before : after;
+    if (before.includes(deletion.stored_path) || after.includes(deletion.stored_path)) {
+      throw new HttpError(409, 'الصورة موجودة بالفعل في البطاقة؛ حدّث الصفحة قبل التراجع.');
+    }
+    if (deletion.photo_kind === 'representative') {
+      const photo = await tx.queryOne(`SELECT photo.id FROM rep_visit_photos photo JOIN rep_visits visit ON visit.id=photo.visit_id
+        WHERE photo.id=$1 AND visit.order_id=$2 AND visit.card_id=$3 AND visit.status='completed'`,
+      [deletion.photo_id, id, targetCardId]);
+      if (!photo) throw new HttpError(409, 'ملف صورة المندوب الأصلي لم يعد متاحًا.');
+      await tx.execute(`INSERT INTO maintenance_rep_photo_edits(photo_id,display_phase) VALUES($1,$2)
+        ON CONFLICT(photo_id) DO UPDATE SET display_phase=EXCLUDED.display_phase`, [photo.id, deletion.phase]);
+    }
+    destination.splice(Math.min(Number(deletion.list_position), destination.length), 0, deletion.stored_path);
+    const status = card.status === 'excluded' ? 'excluded' : 'pending';
+    await tx.execute(`UPDATE maintenance_cards SET before_photos_json=$1,after_photos_json=$2,status=$3,
+      updated_at=CURRENT_TIMESTAMP WHERE id=$4`, [JSON.stringify(before), JSON.stringify(after), status, targetCardId]);
+    await tx.execute('DELETE FROM maintenance_card_photo_deletions WHERE id=$1', [deletion.id]);
+    await queueCardPhotoReviewNeon(targetCardId, actorId, tx);
+    await recordAuditAsync({ tx, actorId, action: 'photo_restore', entityType: 'maintenance_card', entityId: targetCardId,
+      oldValues: { deletionId: Number(deletion.id), hiddenPhase: deletion.phase },
+      newValues: { phase: deletion.phase, filename: deletion.filename, status } });
+    return { ok: true, cardId: targetCardId, phase: deletion.phase, filename: deletion.filename, status };
+  });
+}
+
+export async function getMaintenancePhotoNeon(orderId, cardId, phase, filename, { variant = 'original' } = {}, executor = pgExecutor,
+  photoStorage = defaultMaintenancePhotoStorage) {
   if (executor === pgExecutor) await ensureNeonSchema();
   const id = positiveId(orderId, 'orderId');
   const targetCardId = positiveId(cardId, 'cardId');
@@ -1062,9 +1378,12 @@ export async function getMaintenancePhotoNeon(orderId, cardId, phase, filename, 
   const list = parseJsonArray(phase === 'before' ? card.before_photos_json : card.after_photos_json);
   const storedPath = list.find((p) => String(p).split('/').at(-1) === safeName);
   if (!storedPath) throw new HttpError(404, 'Photo was not found.');
-  if (!isGDriveConfigured()) throw new HttpError(404, 'Cloud storage is not configured for photo retrieval.');
+  if (executor === pgExecutor && !isGDriveConfigured()) throw new HttpError(404, 'Cloud storage is not configured for photo retrieval.');
 
-  const rawBuffer = await downloadFromGDrive(storedPath);
+  const rotation = await executor.queryOne(`SELECT rotated_path,updated_at FROM maintenance_card_photo_rotations
+    WHERE card_id=$1 AND phase=$2 AND filename=$3`, [targetCardId, phase, safeName]);
+  const displayPath = rotation?.rotated_path ?? storedPath;
+  const rawBuffer = await photoStorage.get(displayPath);
   let outputBuffer = rawBuffer;
   let contentType = 'image/jpeg';
   if (variant === 'thumb') {
@@ -1077,6 +1396,101 @@ export async function getMaintenancePhotoNeon(orderId, cardId, phase, filename, 
     outputBuffer = await sharp(rawBuffer).rotate().resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).webp({ quality: 85 }).toBuffer();
     contentType = 'image/webp';
   }
-  const etag = `"${createHash('sha1').update(`${storedPath}:${variant}:${outputBuffer.length}`).digest('hex')}"`;
+  const etag = `"${createHash('sha1').update(displayPath).update(String(variant)).update(outputBuffer).digest('hex')}"`;
   return { buffer: outputBuffer, contentType, etag };
+}
+
+export async function getMaintenanceUnmatchedPhotoNeon(orderId, folderId, phase, filename, executor = pgExecutor,
+  photoStorage = defaultMaintenancePhotoStorage) {
+  if (executor === pgExecutor) await ensureNeonSchema();
+  const id = positiveId(orderId, 'orderId');
+  const unmatchedId = positiveId(folderId, 'folderId');
+  if (!['before', 'after'].includes(phase)) throw new HttpError(400, 'Photo phase must be before or after.');
+  const safeName = decodeURIComponent(String(filename || '')).split('/').at(-1);
+  const folder = await executor.queryOne(`SELECT before_photos_json,after_photos_json
+    FROM maintenance_unmatched_folders WHERE id=$1 AND order_id=$2 AND status='pending'`, [unmatchedId, id]);
+  if (!folder) throw new HttpError(404, 'Unmatched folder was not found.');
+  const paths = parseJsonArray(phase === 'before' ? folder.before_photos_json : folder.after_photos_json);
+  const storedPath = paths.find((path) => String(path).split('/').at(-1) === safeName);
+  if (!storedPath) throw new HttpError(404, 'Photo was not found.');
+  if (executor === pgExecutor && !isGDriveConfigured()) throw new HttpError(404, 'Cloud storage is not configured for photo retrieval.');
+  const buffer = await photoStorage.get(storedPath);
+  const etag = `"${createHash('sha1').update(storedPath).update(buffer).digest('hex')}"`;
+  const contentType = ({ '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp',
+    '.heic': 'image/heic', '.heif': 'image/heif' })[extname(safeName).toLowerCase()] ?? 'image/jpeg';
+  return { buffer, contentType, etag };
+}
+
+export async function rotateMaintenanceCardPhotoNeon(orderId, cardId, input, actorId = null, executor = pgExecutor,
+  photoStorage = defaultMaintenancePhotoStorage) {
+  if (executor === pgExecutor) await ensureNeonSchema();
+  const id = positiveId(orderId, 'orderId'), targetCardId = positiveId(cardId, 'cardId');
+  const body = requireObject(input);
+  allowOnlyKeys(body, ['phase', 'filename', 'angle']);
+  const phase = requireText(body.phase, 'phase');
+  if (!['before', 'after'].includes(phase)) throw new HttpError(400, 'phase must be before or after.');
+  const filename = requireText(body.filename, 'filename', { maxLength: 200 });
+  if (filename.includes('/') || filename.includes('\\')) throw new HttpError(400, 'Invalid photo filename.');
+  const delta = Number(body.angle);
+  if (![90, 180, 270, -90].includes(delta)) throw new HttpError(400, 'angle must be 90, 180, 270, or -90.');
+  if (executor === pgExecutor && !isGDriveConfigured()) throw new HttpError(503, 'Google Drive storage is not configured for maintenance photos.');
+  const actor = await executor.queryOne('SELECT role FROM users WHERE id=$1 AND active=1 AND deleted_at IS NULL', [actorId]);
+  if (!['admin', 'operations'].includes(actor?.role)) {
+    throw new HttpError(403, 'Administrator or Operations access is required to rotate maintenance photos.');
+  }
+  const card = await executor.queryOne(`SELECT card.before_photos_json,card.after_photos_json,work_order.status AS order_status
+    FROM maintenance_cards card JOIN maintenance_orders work_order ON work_order.id=card.order_id
+    WHERE card.id=$1 AND card.order_id=$2 AND card.deleted_at IS NULL AND work_order.deleted_at IS NULL`, [targetCardId, id]);
+  if (!card) throw new HttpError(404, 'Maintenance order or card was not found.');
+  if (card.order_status === 'archived' && actor.role !== 'admin') {
+    throw new HttpError(403, 'Administrator access is required to rotate archived maintenance photos.');
+  }
+  const paths = parseJsonArray(phase === 'before' ? card.before_photos_json : card.after_photos_json);
+  const sourcePath = paths.find((path) => String(path).split('/').at(-1) === filename);
+  if (!sourcePath) throw new HttpError(404, 'Photo was not found on this card.');
+  const previous = await executor.queryOne(`SELECT angle,rotated_path FROM maintenance_card_photo_rotations
+    WHERE card_id=$1 AND phase=$2 AND filename=$3`, [targetCardId, phase, filename]);
+  const nextRotation = ((Number(previous?.angle ?? 0) + delta) % 360 + 360) % 360;
+  let sourceBytes;
+  try { sourceBytes = await photoStorage.get(sourcePath); }
+  catch { throw new HttpError(404, 'Photo source was not found in cloud storage.'); }
+  let derivedBytes;
+  try { derivedBytes = await sharp(sourceBytes, { failOn: 'none' }).rotate(nextRotation).jpeg({ quality: 90 }).toBuffer(); }
+  catch { throw new HttpError(415, 'This photo could not be rotated as a supported image.'); }
+  const sourceParts = sourcePath.split('/');
+  const sourceName = sourceParts.at(-1);
+  const sourceStem = sourceName.slice(0, sourceName.length - extname(sourceName).length);
+  const derivativePath = [...sourceParts.slice(0, -1), `${sourceStem}.madar-rotated-${nextRotation}-${randomUUID()}.jpg`].join('/');
+  await photoStorage.put(derivativePath, derivedBytes, 'image/jpeg');
+  try {
+    await withTransaction(executor, async (tx) => {
+      const current = await tx.queryOne(`SELECT before_photos_json,after_photos_json FROM maintenance_cards
+        WHERE id=$1 AND order_id=$2 AND deleted_at IS NULL FOR UPDATE`, [targetCardId, id]);
+      if (!current || !parseJsonArray(phase === 'before' ? current.before_photos_json : current.after_photos_json).includes(sourcePath)) {
+        throw new HttpError(409, 'Photo changed before rotation. Refresh the card.');
+      }
+      const latest = await tx.queryOne(`SELECT angle,rotated_path FROM maintenance_card_photo_rotations
+        WHERE card_id=$1 AND phase=$2 AND filename=$3 FOR UPDATE`, [targetCardId, phase, filename]);
+      if (Number(latest?.angle ?? 0) !== Number(previous?.angle ?? 0)
+          || (latest?.rotated_path ?? null) !== (previous?.rotated_path ?? null)) {
+        throw new HttpError(409, 'Photo rotation changed before saving. Refresh the card.');
+      }
+      await tx.execute(`INSERT INTO maintenance_card_photo_rotations
+        (card_id,phase,filename,angle,updated_by,updated_at,rotated_path)
+        VALUES($1,$2,$3,$4,$5,CURRENT_TIMESTAMP,$6)
+        ON CONFLICT(card_id,phase,filename) DO UPDATE SET angle=EXCLUDED.angle,updated_by=EXCLUDED.updated_by,
+          updated_at=CURRENT_TIMESTAMP,rotated_path=EXCLUDED.rotated_path`,
+      [targetCardId, phase, filename, nextRotation, actorId, derivativePath]);
+      await recordAuditAsync({ tx, actorId, action: 'rotate_maintenance_photo', entityType: 'maintenance_card', entityId: targetCardId,
+        oldValues: { phase, filename, rotation: Number(previous?.angle ?? 0) },
+        newValues: { phase, filename, rotation: nextRotation, rotation_delta: delta, rotated_path: derivativePath } });
+    });
+  } catch (error) {
+    await photoStorage.remove(derivativePath).catch(() => {});
+    throw error;
+  }
+  if (previous?.rotated_path && previous.rotated_path !== derivativePath) {
+    await photoStorage.remove(previous.rotated_path).catch(() => {});
+  }
+  return { success: true, filename, rotatedAt: Date.now(), angle: nextRotation, rotatedPath: derivativePath };
 }

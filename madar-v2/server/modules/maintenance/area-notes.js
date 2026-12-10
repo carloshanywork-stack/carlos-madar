@@ -243,8 +243,8 @@ export function getAreaMaintenanceNotes(input = {}, database = defaultDb) {
     .sort((left, right) => compareMaintenanceAreas(left.area, right.area));
 }
 
-export async function buildAreaMaintenanceNotesWorkbook(input = {}, database = defaultDb) {
-  const groups = getAreaMaintenanceNotes(input, database);
+export async function buildAreaMaintenanceNotesWorkbook(input = {}, database = defaultDb, options = {}) {
+  const groups = options.groups ?? getAreaMaintenanceNotes(input, database);
   const workbook = XLSX.utils.book_new();
   const bannerStyle = {
     fill: { patternType: 'solid', fgColor: { rgb: '174F63' } },
@@ -289,7 +289,9 @@ export async function buildAreaMaintenanceNotesWorkbook(input = {}, database = d
   if (input?.machineId !== undefined && input.machineId !== null && input.machineId !== '') {
     const machine = groups.flatMap((group) => group.machines)[0];
     if (!machine) throw new HttpError(404, 'Active machine was not found.');
-    const history = getMachineNotesHistory(machine.id, database);
+    const history = options.getMachineNotesHistory
+      ? await options.getMachineNotesHistory(machine.id)
+      : getMachineNotesHistory(machine.id, database);
     const visibleHistory = input.historyMode === 'all'
       ? history
       : history.filter((entry) => entry.note === machine.current_note).slice(0, 1);

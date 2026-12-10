@@ -42,6 +42,7 @@
     "@capacitor/geolocation": "^8.2.4",
     "@capacitor/network": "^8.0.1",
     "@neondatabase/serverless": "^1.2.2",
+    "@vercel/functions": "^3.13.0",
     "archiver": "^8.0.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",

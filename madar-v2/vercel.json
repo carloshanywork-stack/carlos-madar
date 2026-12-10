@@ -5,15 +5,26 @@
   "buildCommand": "npm --prefix client run build",
   "outputDirectory": "client/dist",
   "functions": {
+    "api/index.js": {
+      "maxDuration": 300
+    },
     "api/cron/backup-to-drive.js": {
       "maxDuration": 60,
       "memory": 1024
+    },
+    "api/cron/photo-deletion-purge.js": {
+      "maxDuration": 60,
+      "memory": 512
     }
   },
   "crons": [
     {
       "path": "/api/cron/backup-to-drive",
       "schedule": "0 2 * * *"
+    },
+    {
+      "path": "/api/cron/photo-deletion-purge",
+      "schedule": "0 3 * * *"
     }
   ],
   "rewrites": [

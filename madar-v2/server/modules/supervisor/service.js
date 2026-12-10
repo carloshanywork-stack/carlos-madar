@@ -24,8 +24,7 @@ function getTimeZone(database) {
   return DEFAULT_TIME_ZONE;
 }
 
-function dayRange(day, database) {
-  const timeZone = getTimeZone(database);
+export function approvedVisitsDayRange(day, timeZone = DEFAULT_TIME_ZONE) {
   let parts;
   if (day !== undefined) {
     if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new HttpError(400, 'day must be formatted YYYY-MM-DD.');
@@ -64,6 +63,10 @@ function dayRange(day, database) {
     end: midnight(next).toISOString(),
     day: `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`,
   };
+}
+
+function dayRange(day, database) {
+  return approvedVisitsDayRange(day, getTimeZone(database));
 }
 
 function parseJson(value, fallback = null) {
@@ -645,36 +648,8 @@ export function getSupervisorRepRouteRange(repIdInput, { from, to } = {}, databa
   };
 }
 
-export function getPendingVisitReviews(database = defaultDatabase) {
-  const visits = database.prepare(`
-    SELECT visit.id, visit.visit_uuid, visit.rep_user_id, user.full_name AS rep_name,
-      visit.order_id, visit.card_id, visit.machine_id, visit.order_code, visit.machine_code,
-      visit.region_name, visit.machine_condition, visit.reason_ids_json, visit.notes, visit.captured_at,
-      visit.before_captured_at, visit.after_captured_at, visit.before_path, visit.after_path,
-      machine.name_ar AS machine_name, client.address AS address,
-      review.status, review.review_note, visit.created_at
-    FROM rep_visits visit
-    JOIN rep_visit_reviews review ON review.visit_id = visit.id
-    JOIN users user ON user.id = visit.rep_user_id
-    LEFT JOIN machines machine ON machine.id = visit.machine_id
-    LEFT JOIN maintenance_orders order_record ON order_record.id = visit.order_id
-    LEFT JOIN clients client ON client.id = order_record.client_id
-    WHERE visit.status = 'completed' AND review.status = 'pending'
-    ORDER BY datetime(visit.created_at), visit.id
-  `).all();
-  const reasonNames = database.prepare('SELECT id, name FROM maintenance_reasons WHERE active = 1').all();
+export function projectRepVisitReviews(visits, reasonNames, photoRows, lineRows) {
   const namesById = new Map(reasonNames.map((reason) => [Number(reason.id), reason.name]));
-  const photoRows = database.prepare(`
-    SELECT visit_id, phase, ordinal, stored_path, captured_at
-    FROM rep_visit_photos WHERE visit_id IN (${visits.map(() => '?').join(',') || 'NULL'})
-    ORDER BY visit_id, phase, ordinal, id
-  `).all(...visits.map((visit) => visit.id));
-  const lineRows = database.prepare(`
-    SELECT visit_id, reason_id, reason_label_snapshot, category_snapshot,
-      action_meaning_snapshot, quantity, unit_snapshot, quantity_provenance
-    FROM rep_visit_lines WHERE visit_id IN (${visits.map(() => '?').join(',') || 'NULL'})
-    ORDER BY visit_id, id
-  `).all(...visits.map((visit) => visit.id));
   const linesByVisit = new Map();
   for (const line of lineRows) {
     const vid = Number(line.visit_id);
@@ -694,7 +669,7 @@ export function getPendingVisitReviews(database = defaultDatabase) {
     if (!photosByVisit.has(Number(photo.visit_id))) photosByVisit.set(Number(photo.visit_id), { before: [], after: [] });
     photosByVisit.get(Number(photo.visit_id))[photo.phase].push(photo);
   }
-  const representativeReviews = visits.map((visit) => {
+  return visits.map((visit) => {
     const beforeMs = visit.before_captured_at ? new Date(visit.before_captured_at).valueOf() : NaN;
     const afterMs = visit.after_captured_at ? new Date(visit.after_captured_at).valueOf() : NaN;
     const storedPhotos = photosByVisit.get(Number(visit.id)) ?? { before: [], after: [] };
@@ -725,6 +700,38 @@ export function getPendingVisitReviews(database = defaultDatabase) {
       createdAt: visit.created_at,
     };
   });
+}
+
+export function getPendingVisitReviews(database = defaultDatabase) {
+  const visits = database.prepare(`
+    SELECT visit.id, visit.visit_uuid, visit.rep_user_id, user.full_name AS rep_name,
+      visit.order_id, visit.card_id, visit.machine_id, visit.order_code, visit.machine_code,
+      visit.region_name, visit.machine_condition, visit.reason_ids_json, visit.notes, visit.captured_at,
+      visit.before_captured_at, visit.after_captured_at, visit.before_path, visit.after_path,
+      machine.name_ar AS machine_name, client.address AS address,
+      review.status, review.review_note, visit.created_at
+    FROM rep_visits visit
+    JOIN rep_visit_reviews review ON review.visit_id = visit.id
+    JOIN users user ON user.id = visit.rep_user_id
+    LEFT JOIN machines machine ON machine.id = visit.machine_id
+    LEFT JOIN maintenance_orders order_record ON order_record.id = visit.order_id
+    LEFT JOIN clients client ON client.id = order_record.client_id
+    WHERE visit.status = 'completed' AND review.status = 'pending'
+    ORDER BY datetime(visit.created_at), visit.id
+  `).all();
+  const reasonNames = database.prepare('SELECT id, name FROM maintenance_reasons WHERE active = 1').all();
+  const photoRows = database.prepare(`
+    SELECT visit_id, phase, ordinal, stored_path, captured_at
+    FROM rep_visit_photos WHERE visit_id IN (${visits.map(() => '?').join(',') || 'NULL'})
+    ORDER BY visit_id, phase, ordinal, id
+  `).all(...visits.map((visit) => visit.id));
+  const lineRows = database.prepare(`
+    SELECT visit_id, reason_id, reason_label_snapshot, category_snapshot,
+      action_meaning_snapshot, quantity, unit_snapshot, quantity_provenance
+    FROM rep_visit_lines WHERE visit_id IN (${visits.map(() => '?').join(',') || 'NULL'})
+    ORDER BY visit_id, id
+  `).all(...visits.map((visit) => visit.id));
+  const representativeReviews = projectRepVisitReviews(visits, reasonNames, photoRows, lineRows);
   return [...representativeReviews, ...getPendingCardPhotoReviews(database)]
     .sort((left, right) => String(left.capturedAt).localeCompare(String(right.capturedAt)) || left.id - right.id);
 }
@@ -973,9 +980,9 @@ export function approveRepVisitsTogether(input, actorId, database = defaultDatab
   }).immediate();
 }
 
-export function buildApprovedVisitsWorkbook(dayInput, database = defaultDatabase) {
-  const range = dayRange(dayInput, database);
-  const visits = database.prepare(`
+export function buildApprovedVisitsWorkbook(dayInput, database = defaultDatabase, { reportData } = {}) {
+  const range = reportData?.range ?? dayRange(dayInput, database);
+  const visits = reportData?.visits ?? database.prepare(`
     SELECT visit.id, visit.machine_code, machine.name_ar AS machine_name, visit.region_name,
       visit.order_code, user.full_name AS rep_name, visit.captured_at,
       visit.before_captured_at, visit.after_captured_at, visit.reason_ids_json, visit.notes
@@ -990,14 +997,14 @@ export function buildApprovedVisitsWorkbook(dayInput, database = defaultDatabase
   visits.sort((left, right) => arabicOrder.compare(left.region_name ?? '', right.region_name ?? '')
     || arabicOrder.compare(left.machine_name ?? left.machine_code, right.machine_name ?? right.machine_code)
     || arabicOrder.compare(left.machine_code, right.machine_code));
-  const reasons = database.prepare('SELECT id, name FROM maintenance_reasons WHERE active = 1').all();
+  const reasons = reportData?.reasons ?? database.prepare('SELECT id, name FROM maintenance_reasons WHERE active = 1').all();
   const reasonsById = new Map(reasons.map((reason) => [Number(reason.id), reason.name]));
-  const visitLines = visits.length ? database.prepare(`
+  const visitLines = reportData?.visitLines ?? (visits.length ? database.prepare(`
     SELECT line.visit_id, line.reason_label_snapshot, line.quantity, line.unit_snapshot
     FROM rep_visit_lines line
     JOIN maintenance_reasons reason ON reason.id = line.reason_id AND reason.active = 1
     WHERE line.visit_id IN (${visits.map(() => '?').join(',')})
-  `).all(...visits.map((v) => v.id)) : [];
+  `).all(...visits.map((v) => v.id)) : []);
   const linesByVisit = new Map();
   for (const line of visitLines) {
     const vid = Number(line.visit_id);

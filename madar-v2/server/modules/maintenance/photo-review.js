@@ -4,11 +4,32 @@ import { HttpError, allowOnlyKeys, optionalText, positiveId, requireObject } fro
 import { recordAudit } from '../audit.js';
 
 export function photoLists(value) {
-  try { const parsed = JSON.parse(value || '[]'); return Array.isArray(parsed) ? parsed : []; }
+  try { const parsed = typeof value === 'string' ? JSON.parse(value || '[]') : value; return Array.isArray(parsed) ? parsed : []; }
   catch { return []; }
 }
-function photoHash(card) {
+export function cardPhotoHash(card) {
   return createHash('sha256').update(JSON.stringify([photoLists(card.before_photos_json), photoLists(card.after_photos_json)])).digest('hex');
+}
+const photoHash = cardPhotoHash;
+
+export function projectCardPhotoReviews(rows, reasonLookup, lineLookup) {
+  return rows.map((row) => {
+    const photo = (phase, path) => {
+      const url = `/api/maintenance/orders/${row.order_id}/cards/${row.card_id}/photos/${phase}/${encodeURIComponent(path.split('/').at(-1))}`;
+      return { url, thumbnailUrl: `${url}/thumbnail`, capturedAt: null };
+    };
+    const ids = photoLists(row.reason_ids_json); if (!ids.length && row.reason_id) ids.push(row.reason_id);
+    const beforePhotos = photoLists(row.before_photos_json).map((p) => photo('before', p));
+    const afterPhotos = photoLists(row.after_photos_json).map((p) => photo('after', p));
+    return { id: -Number(row.card_id), source: 'office', cardId: Number(row.card_id), revision: Number(row.revision),
+      orderId: Number(row.order_id), machineId: Number(row.machine_id), orderCode: row.order_code,
+      machineCode: row.machine_code, machineName: row.machine_name, regionName: row.area,
+      repName: row.uploader_name || 'رفع من السيستم', repId: null, machineCondition: 'working',
+      reasonIds: ids, reasonNames: ids.map((id) => reasonLookup(id)).filter(Boolean),
+      maintenanceLines: lineLookup(row.card_id),
+      notes: row.notes || '', capturedAt: row.submitted_at, siteDurationSeconds: null,
+      beforePhotos, afterPhotos, beforePhotoUrl: beforePhotos[0]?.url || null, afterPhotoUrl: afterPhotos[0]?.url || null };
+  });
 }
 
 // Renames preserve image bytes and the approval decision, but invalidate stale review screens.
@@ -59,7 +80,7 @@ export function queueCardPhotoReview(cardId, actorId, database = db) {
 }
 
 export function getPendingCardPhotoReviews(database = db) {
-  return database.prepare(`SELECT review.*, card.order_id, card.machine_id, card.before_photos_json,
+  const rows = database.prepare(`SELECT review.*, card.order_id, card.machine_id, card.before_photos_json,
       card.after_photos_json, card.notes, card.reason_ids_json, card.reason_id, order_record.order_code,
       machine.code AS machine_code, machine.name_ar AS machine_name, machine.area, uploader.full_name AS uploader_name
     FROM maintenance_card_photo_reviews review JOIN maintenance_cards card ON card.id = review.card_id
@@ -67,24 +88,11 @@ export function getPendingCardPhotoReviews(database = db) {
     JOIN machines machine ON machine.id = card.machine_id LEFT JOIN users uploader ON uploader.id = review.submitted_by
     WHERE review.status = 'pending' AND card.deleted_at IS NULL AND card.status != 'excluded'
       AND order_record.deleted_at IS NULL AND order_record.status != 'archived' AND machine.deleted_at IS NULL
-    ORDER BY review.submitted_at, review.card_id`).all().map((row) => {
-    const photo = (phase, path) => {
-      const url = `/api/maintenance/orders/${row.order_id}/cards/${row.card_id}/photos/${phase}/${encodeURIComponent(path.split('/').at(-1))}`;
-      return { url, thumbnailUrl: `${url}/thumbnail`, capturedAt: null };
-    };
-    const ids = photoLists(row.reason_ids_json); if (!ids.length && row.reason_id) ids.push(row.reason_id);
-    const beforePhotos = photoLists(row.before_photos_json).map((p) => photo('before', p));
-    const afterPhotos = photoLists(row.after_photos_json).map((p) => photo('after', p));
-    return { id: -Number(row.card_id), source: 'office', cardId: Number(row.card_id), revision: Number(row.revision),
-      orderId: Number(row.order_id), machineId: Number(row.machine_id), orderCode: row.order_code,
-      machineCode: row.machine_code, machineName: row.machine_name, regionName: row.area,
-      repName: row.uploader_name || 'رفع من السيستم', repId: null, machineCondition: 'working',
-      reasonIds: ids, reasonNames: ids.map((id) => database.prepare('SELECT name FROM maintenance_reasons WHERE id = ?').get(id)?.name).filter(Boolean),
-      maintenanceLines: database.prepare(`SELECT reason_id AS reasonId, reason_label_snapshot AS label, quantity,
-        unit_snapshot AS unit FROM maintenance_card_lines WHERE card_id = ? ORDER BY id`).all(row.card_id),
-      notes: row.notes || '', capturedAt: row.submitted_at, siteDurationSeconds: null,
-      beforePhotos, afterPhotos, beforePhotoUrl: beforePhotos[0]?.url || null, afterPhotoUrl: afterPhotos[0]?.url || null };
-  });
+    ORDER BY review.submitted_at, review.card_id`).all();
+  return projectCardPhotoReviews(rows,
+    (id) => database.prepare('SELECT name FROM maintenance_reasons WHERE id = ?').get(id)?.name,
+    (cardId) => database.prepare(`SELECT reason_id AS reasonId, reason_label_snapshot AS label, quantity,
+      unit_snapshot AS unit FROM maintenance_card_lines WHERE card_id = ? ORDER BY id`).all(cardId));
 }
 
 export function reviewCardPhotos(cardIdValue, input, actorId, database = db) {

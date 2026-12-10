@@ -105,13 +105,14 @@ export function getCompletedExportReport(exportId) {
   return completedReport;
 }
 
-async function loadImage(storedPath, { ensurePortrait = false, rotation = 0 } = {}) {
+async function loadImage(storedPath, { ensurePortrait = false, rotation = 0, loadStoredFile } = {}) {
   const extension = extname(storedPath).toLowerCase();
   const contentType = IMAGE_TYPES.get(extension);
   if (!contentType) return null;
   try {
-    const absolutePath = await resolveStorageFile(storedPath);
-    const source = await readFile(absolutePath);
+    const source = loadStoredFile
+      ? await loadStoredFile(storedPath)
+      : await readFile(await resolveStorageFile(storedPath));
     const metadata = await sharp(source, { failOn: 'none', fastShrinkOnLoad: true }).metadata();
     const orientationSwapsDimensions = [5, 6, 7, 8].includes(metadata.orientation);
     let orientedWidth = orientationSwapsDimensions ? metadata.height : metadata.width;
@@ -175,16 +176,18 @@ async function loadFixedReportLogo() {
   return null;
 }
 
-async function loadCardImages(paths, rotations = []) {
+async function loadCardImages(paths, rotations = [], loadStoredFile) {
   const topPaths = paths.slice(0, 4);
   const results = await Promise.all(
-    topPaths.map((path, index) => loadImage(path, { ensurePortrait: true, rotation: rotations[index] ?? 0 })),
+    topPaths.map((path, index) => loadImage(path, {
+      ensurePortrait: true, rotation: rotations[index] ?? 0, loadStoredFile,
+    })),
   );
   return results.filter(Boolean);
 }
 
-async function loadClientLogo(order) {
-  return order.client?.logo_path ? loadImage(order.client.logo_path) : null;
+async function loadClientLogo(order, loadStoredFile) {
+  return order.client?.logo_path ? loadImage(order.client.logo_path, { loadStoredFile }) : null;
 }
 
 function safeReportName(order, extension) {
@@ -574,7 +577,7 @@ function maintenanceInspectionEntries(card) {
   });
 }
 
-async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo, primary, secondary, pageNumber, pageCount) {
+async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo, primary, secondary, pageNumber, pageCount, loadStoredFile) {
   const slide = pptx.addSlide();
   slide.background = { color: 'FFFFFF' };
   slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 13.333, h: 1.18, line: { color: 'F3F7FB' }, fill: { color: 'F3F7FB' } });
@@ -642,8 +645,8 @@ async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo,
     });
   }
   const [before, after] = await Promise.all([
-    loadCardImages(card.before_photos, card.before_photo_rotations),
-    loadCardImages(card.after_photos, card.after_photo_rotations),
+    loadCardImages(card.before_photos, card.before_photo_rotations, loadStoredFile),
+    loadCardImages(card.after_photos, card.after_photo_rotations, loadStoredFile),
   ]);
   const photoGridHeight = 5.1;
   slide.addShape(pptx.ShapeType.roundRect, { x: 0.48, y: 1.35, w: 6.05, h: 0.43, rectRadius: 0.1, line: { color: 'DDE6EF' }, fill: { color: 'EAF4F4' } });
@@ -685,7 +688,7 @@ export function downloadReport(res, report) {
   res.send(report.buffer);
 }
 
-function extendPptxExportSocketTimeout(req, res) {
+export function extendPptxExportSocketTimeout(req, res) {
   const socket = req.socket;
   if (!socket) return;
   const previousTimeout = Number.isFinite(socket.timeout) ? socket.timeout : 0;
@@ -706,7 +709,7 @@ function extendPptxExportSocketTimeout(req, res) {
   res.once('close', restoreTimeout);
 }
 
-function normalizeArchiveMonthSelection(value) {
+export function normalizeArchiveMonthSelection(value) {
   if (!Array.isArray(value) || value.length === 0) {
     throw new HttpError(400, 'يرجى اختيار شهر أرشيف واحد على الأقل.');
   }
@@ -718,7 +721,7 @@ function normalizeArchiveMonthSelection(value) {
   return months;
 }
 
-function resolveMaintenanceReportSelection(input, database) {
+export function resolveMaintenanceReportSelection(input, database = defaultDatabase, options = {}) {
   const body = requireObject(input);
   allowOnlyKeys(body, [
     'orderIds', 'scope', 'archiveMonths', 'reasonId', 'area', 'groupBy', 'showReasonFooter',
@@ -736,29 +739,33 @@ function resolveMaintenanceReportSelection(input, database) {
     if (body.archiveMonths !== undefined && selectedMonth) {
       throw new HttpError(400, 'Use either archiveMonths or archiveMonth, not both.');
     }
-    const conditions = ["status = 'archived'", 'deleted_at IS NULL'];
-    const parameters = [];
-    if (body.archiveMonths !== undefined) {
-      const months = normalizeArchiveMonthSelection(body.archiveMonths);
-      const monthValues = months.filter((month) => month !== 'unassigned');
-      const monthConditions = [];
-      if (monthValues.length) {
-        monthConditions.push(`archive_month IN (${monthValues.map(() => '?').join(',')})`);
-        parameters.push(...monthValues);
+    if (options.selectedOrderIds) {
+      requestedOrderIds = options.selectedOrderIds.map(Number);
+    } else {
+      const conditions = ["status = 'archived'", 'deleted_at IS NULL'];
+      const parameters = [];
+      if (body.archiveMonths !== undefined) {
+        const months = normalizeArchiveMonthSelection(body.archiveMonths);
+        const monthValues = months.filter((month) => month !== 'unassigned');
+        const monthConditions = [];
+        if (monthValues.length) {
+          monthConditions.push(`archive_month IN (${monthValues.map(() => '?').join(',')})`);
+          parameters.push(...monthValues);
+        }
+        if (months.includes('unassigned')) monthConditions.push('archive_month IS NULL');
+        conditions.push(`(${monthConditions.join(' OR ')})`);
+      } else if (selectedMonth === 'unassigned') {
+        conditions.push('archive_month IS NULL');
+      } else if (selectedMonth) {
+        conditions.push('archive_month = ?');
+        parameters.push(selectedMonth);
       }
-      if (months.includes('unassigned')) monthConditions.push('archive_month IS NULL');
-      conditions.push(`(${monthConditions.join(' OR ')})`);
-    } else if (selectedMonth === 'unassigned') {
-      conditions.push('archive_month IS NULL');
-    } else if (selectedMonth) {
-      conditions.push('archive_month = ?');
-      parameters.push(selectedMonth);
+      requestedOrderIds = database.prepare(`
+        SELECT id FROM maintenance_orders
+        WHERE ${conditions.join(' AND ')}
+        ORDER BY archive_month, created_at, id
+      `).all(...parameters).map(({ id }) => Number(id));
     }
-    requestedOrderIds = database.prepare(`
-      SELECT id FROM maintenance_orders
-      WHERE ${conditions.join(' AND ')}
-      ORDER BY archive_month, created_at, id
-    `).all(...parameters).map(({ id }) => Number(id));
     if (!requestedOrderIds.length) throw new HttpError(404, 'لا توجد أوامر مؤرشفة في الشهر المحدد.');
   } else {
     if (body.archiveMonths !== undefined) throw new HttpError(400, 'archiveMonths is only valid for archive scope.');
@@ -778,11 +785,13 @@ function resolveMaintenanceReportSelection(input, database) {
         conditions.push('archive_month = ?');
         parameters.push(selectedMonth);
       }
-      requestedOrderIds = database.prepare(`
-        SELECT id FROM maintenance_orders
-        WHERE ${conditions.join(' AND ')}
-        ORDER BY archive_month, created_at, id
-      `).all(...parameters).map(({ id }) => Number(id));
+      requestedOrderIds = options.selectedOrderIds
+        ? options.selectedOrderIds.map(Number).filter((id) => requestedOrderIds.includes(id))
+        : database.prepare(`
+          SELECT id FROM maintenance_orders
+          WHERE ${conditions.join(' AND ')}
+          ORDER BY archive_month, created_at, id
+        `).all(...parameters).map(({ id }) => Number(id));
       if (!requestedOrderIds.length) throw new HttpError(404, 'لا توجد أوامر مؤرشفة في الشهر المحدد.');
     }
   }
@@ -801,11 +810,14 @@ function resolveMaintenanceReportSelection(input, database) {
   // visit/card notes in a maintenance report.
   optionalBoolean(body.includeTechnicalNotes, 'includeTechnicalNotes');
 
-  const orders = requestedOrderIds.map((orderId) => getMaintenanceOrder(orderId, database));
+  const orders = options.orders
+    ? options.orders.filter((order) => requestedOrderIds.includes(Number(order.id)))
+    : requestedOrderIds.map((orderId) => getMaintenanceOrder(orderId, database));
   if (!orders.length) throw new HttpError(400, 'لا توجد أوامر صيانة مؤرشفة ضمن الشهر المحدد.');
   let reasonName = null;
   if (reasonId !== null) {
-    reasonName = database.prepare('SELECT name FROM maintenance_reasons WHERE id = ? AND active = 1').get(reasonId)?.name;
+    reasonName = options.activeReasonName
+      ?? database.prepare('SELECT name FROM maintenance_reasons WHERE id = ? AND active = 1').get(reasonId)?.name;
     if (!reasonName) throw new HttpError(404, 'Active maintenance reason was not found.');
   }
   const normalizedArea = area?.toLocaleLowerCase('ar-EG') ?? null;
@@ -847,8 +859,8 @@ function resolveMaintenanceReportSelection(input, database) {
   return { scope, exportId, reasonId, reasonName, area, groupBy, showReasonFooter, useFixedLogoOnCover, orders, cards };
 }
 
-export function buildMaintenanceArchivePrintData(input, database = defaultDatabase) {
-  const selection = resolveMaintenanceReportSelection(input, database);
+export function buildMaintenanceArchivePrintData(input, database = defaultDatabase, options = {}) {
+  const selection = resolveMaintenanceReportSelection(input, database, options);
   return {
     title: 'تقرير أرشيف الصيانة',
     scope: selection.scope,
@@ -869,23 +881,29 @@ export function buildMaintenanceArchivePrintData(input, database = defaultDataba
   };
 }
 
-export async function buildMaintenancePptx(orderId, database, { showReasonFooter = false, useFixedLogoOnCover = false } = {}) {
-  const order = getMaintenanceOrder(positiveId(orderId, 'orderId'), database);
+export async function buildMaintenancePptx(orderId, database, { showReasonFooter = false, useFixedLogoOnCover = false, order: preloadedOrder, ...options } = {}) {
+  const order = preloadedOrder ?? getMaintenanceOrder(positiveId(orderId, 'orderId'), database);
   const report = await buildMaintenancePptxExport({
     orderIds: [order.id],
     showReasonFooter,
     useFixedLogoOnCover,
     groupBy: 'area',
-  }, database);
+  }, database, options);
   return { ...report, filename: safeReportName(order, 'pptx') };
 }
 
-export async function buildMaintenancePptxExport(input, database = defaultDatabase) {
-  const { exportId, reasonName, area, groupBy, showReasonFooter, useFixedLogoOnCover, cards } = resolveMaintenanceReportSelection(input, database);
+export async function buildMaintenancePptxExport(input, database = defaultDatabase, options = {}) {
+  const { exportId, reasonName, area, groupBy, showReasonFooter, useFixedLogoOnCover, cards } = resolveMaintenanceReportSelection(input, database, options);
+  const { loadStoredFile, onProgress } = options;
+
+  const reportProgress = (progress, complete = false) => {
+    storeExportProgress(exportId, progress, { completed: complete });
+    return onProgress?.(progress, complete);
+  };
 
   const totalCards = cards.length;
   const startTime = Date.now();
-  storeExportProgress(exportId, {
+  await reportProgress({
     active: true,
     total: totalCards,
     current: 0,
@@ -910,7 +928,7 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
     const logos = new Map();
     await Promise.all([...uniqueClients.values()].map(async (client) => {
       const firstClientOrder = [...uniqueOrders.values()].find((order) => order.client.id === client.id);
-      logos.set(client.id, await loadClientLogo(firstClientOrder));
+      logos.set(client.id, await loadClientLogo(firstClientOrder, loadStoredFile));
     }));
     const primary = hexColor(firstOrder.client?.primary_color);
     const secondary = hexColor(firstOrder.client?.secondary_color, 'F58220');
@@ -1092,7 +1110,7 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
         const avgMsPerCard = processedCards > 0 ? elapsed / processedCards : null;
         const remainingCards = totalCards - processedCards;
         const machineName = card.machine_name_ar || card.machine_name_en || card.machine_code;
-        storeExportProgress(exportId, {
+        await reportProgress({
           active: true,
           total: totalCards,
           current: processedCards + 1,
@@ -1119,13 +1137,14 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
           hexColor(order.client?.secondary_color, '24A6A0'),
           pageNumber,
           pageCount,
+          loadStoredFile,
         );
         processedCards += 1;
       }
     }
     const filterFilename = [reasonName, area].filter(Boolean).join('_') || 'All_Maintenance';
     const safeFilter = String(filterFilename).normalize('NFKC').trim().replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^-+|-+$/g, '') || 'All_Maintenance';
-    storeExportProgress(exportId, {
+    await reportProgress({
       active: true,
       total: totalCards,
       current: totalCards,
@@ -1140,7 +1159,7 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
       speedSecPerMachine: null,
     });
     const buffer = await pptx.write({ outputType: 'nodebuffer' });
-    storeExportProgress(exportId, {
+    await reportProgress({
       active: false,
       total: totalCards,
       current: totalCards,
@@ -1153,14 +1172,14 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
       area: null,
       estimatedSeconds: 0,
       speedSecPerMachine: null,
-    }, { completed: true });
+    }, true);
     return {
       buffer,
       filename: `Madar_Report_${safeFilter}.pptx`,
       contentType: PPTX_MIME,
     };
   } catch (error) {
-    storeExportProgress(exportId, {
+    await reportProgress({
       active: false,
       total: totalCards,
       current: processedCards,
@@ -1173,7 +1192,7 @@ export async function buildMaintenancePptxExport(input, database = defaultDataba
       area: null,
       estimatedSeconds: null,
       speedSecPerMachine: null,
-    }, { completed: true });
+    }, true);
     throw error;
   }
 }
@@ -1182,8 +1201,8 @@ function rtlParagraph(text, options = {}) {
   return new Paragraph({ alignment: AlignmentType.RIGHT, bidirectional: true, ...options, children: [new TextRun(String(text ?? '—'))] });
 }
 
-export async function buildMaintenanceDocx(orderId, database) {
-  const order = getMaintenanceOrder(positiveId(orderId, 'orderId'), database);
+export async function buildMaintenanceDocx(orderId, database = defaultDatabase, { order: preloadedOrder, loadStoredFile } = {}) {
+  const order = preloadedOrder ?? getMaintenanceOrder(positiveId(orderId, 'orderId'), database);
   const cards = order.cards ?? [];
   const completedCards = cards.filter((card) => card.status === 'completed');
   const missingCards = cards.filter((card) => card.status !== 'completed');
@@ -1249,7 +1268,7 @@ export async function buildMaintenanceDocx(orderId, database) {
     for (const [label, paths] of [['قبل الصيانة', card.before_photos], ['بعد الصيانة', card.after_photos]]) {
       content.push(rtlParagraph(label, { heading: HeadingLevel.HEADING_3 }));
       const rotations = label === 'قبل الصيانة' ? card.before_photo_rotations : card.after_photo_rotations;
-      const images = await loadCardImages(paths, rotations);
+      const images = await loadCardImages(paths, rotations, loadStoredFile);
       if (!images.length) {
         content.push(rtlParagraph('لا توجد صور مرفقة.'));
       } else {

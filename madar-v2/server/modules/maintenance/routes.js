@@ -15,8 +15,11 @@ import {
   deleteCardPhotoNeon,
   deleteMaintenanceCardNeon,
   deleteMaintenanceOrderNeon,
+  decommissionMaintenanceMachineWithoutCardNeon,
   getMaintenanceOrderNeon,
+  getMaintenancePhotoTagTargetsNeon,
   getMaintenancePhotoNeon,
+  getMaintenanceUnmatchedPhotoNeon,
   listArchivedMaintenanceCardsNeon,
   listAreasNeon,
   listMachinesNeon,
@@ -27,6 +30,9 @@ import {
   listMaintenanceRepresentativesNeon,
   populateMaintenanceOrderAreaNeon,
   replaceMaintenanceOrderRepresentativesNeon,
+  restoreCardPhotoDeletionNeon,
+  rotateMaintenanceCardPhotoNeon,
+  retagMaintenancePhotoNeon,
   resetMachineGeofenceLocationNeon,
   setMachineGeofenceLocationNeon,
   transitionMaintenanceToReviewNeon,
@@ -36,6 +42,7 @@ import {
   updateMaintenanceReasonCategoryNeon,
   updateMaintenanceReasonNeon,
   uploadMaintenancePhotoNeon,
+  unarchiveMaintenanceOrderNeon,
 } from './neon-maintenance.js';
 import {
   cancelMaintenanceCardFollowUpNeon,
@@ -46,7 +53,7 @@ import {
   reopenMaintenanceCardFollowUpNeon,
   updateMaintenanceCardFollowUpNeon,
 } from './neon-follow-ups.js';
-import { setOrderArchiveMonth } from '../archive-period.js';
+import { setOrderArchiveMonth, setOrderArchiveMonthNeon } from '../archive-period.js';
 import { readFile, stat } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { allowOnlyKeys, asyncHandler, HttpError, requireObject, requireText } from '../http.js';
@@ -56,6 +63,18 @@ import { requireFinanceOrAdmin, requireWarehouseMutationAccess } from '../auth/a
 import { publishOperationsEvent } from '../operations-events.js';
 import { getMaintenanceThumbnail, getMaintenancePhotoVariant, computePhotoETag } from './thumbnails.js';
 import { applyPhotoRotation } from './photo-images.js';
+import { getMachineCorrectionCodeCandidatesNeon, getMachineCorrectionEvidenceNeon,
+  listMachineCorrectionRequestsNeon, resolveMachineCorrectionNeon } from '../rep/neon-machine-corrections.js';
+import { disburseMaintenanceCustodyNeon, issueMaintenanceConsumableNeon,
+  returnMaintenanceConsumableNeon } from './neon-consumables.js';
+import { clearMachineMaintenanceNotesNeon, getAreaMaintenanceNotesNeon,
+  getMachineNotesHistoryNeon, recordMachineNoteNeon } from './neon-maintenance-notes.js';
+import { getMachineLatestPhotosNeon, getMachineMapNeon } from './neon-machine-map.js';
+import { commitCibSitesImportNeon, linkCibSiteToMachineNeon, previewCibSitesImportNeon } from './neon-cib-sites.js';
+import { getMachineOrCardRouteNeon } from './neon-machine-route.js';
+import { getMaintenanceAnalysisRecordsNeon, getMaintenanceAreaAnalysisNeon } from './neon-analysis.js';
+import { listCloudStorageDirectories } from './cloud-storage-explorer.js';
+import { importMachinesNeon } from './neon-machine-import.js';
 import {
   cancelMaintenanceCardFollowUp,
   completeMaintenanceCardFollowUp,
@@ -75,6 +94,20 @@ import {
   getCompletedExportReport,
   getExportProgress,
 } from './export.js';
+import {
+  buildMaintenanceArchivePrintDataNeon,
+  downloadMaintenanceExportNeon,
+  exportMaintenancePptxNeon,
+  exportMaintenanceReportNeon,
+  getMaintenanceExportProgressNeon,
+} from './neon-export.js';
+import {
+  bindUnmatchedMaintenanceFolderNeon,
+  deleteUnmatchedMaintenanceFolderNeon,
+  getMaintenanceTripProgressNeon,
+  importMaintenanceServerFolderNeon,
+  processMaintenanceTripFolderNeon,
+} from './neon-trip-folders.js';
 import { buildMaintenanceAnalysisWorkbook, getMaintenanceAreaAnalysis } from './analysis.js';
 import { buildAreaMaintenanceNotesWorkbook, getAreaMaintenanceNotes } from './area-notes.js';
 import {
@@ -161,16 +194,21 @@ const photoUpload = memoryUpload({
   extensions: ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif'],
 }).single('photo');
 const machineImportUpload = memoryUpload({ maxBytes: 50 * 1024 * 1024, extensions: ['.xlsx', '.xls', '.csv'] }).single('file');
-const tripFolderUpload = diskUpload({
+const tripFolderDiskUpload = diskUpload({
   maxBytes: 20 * 1024 * 1024 * 1024,
   extensions: ['.zip'],
   destination: () => ensureStorageDirectory('.incoming'),
 }).single('file');
+const tripFolderMemoryUpload = memoryUpload({ maxBytes: 4 * 1024 * 1024, extensions: ['.zip'] }).single('file');
 
 function receiveTripFolderUpload(req, res, next) {
+  if (isNeonEnabled()) {
+    tripFolderMemoryUpload(req, res, next);
+    return;
+  }
   try {
     beginMaintenanceTripProgress(req.params.id);
-    tripFolderUpload(req, res, (error) => {
+    tripFolderDiskUpload(req, res, (error) => {
       if (error) failMaintenanceTripProgress(req.params.id, 'تعذر استلام ملف الرحلة.');
       next(error);
     });
@@ -233,12 +271,18 @@ router.get('/area-notes/export.xlsx', asyncHandler(async (req, res) => {
   const onlyNotes = allMachinesParameter === 'true'
     ? false
     : onlyNotesParameter === undefined || onlyNotesParameter === 'true';
-  const workbook = await buildAreaMaintenanceNotesWorkbook({
+  const workbookInput = {
     area: req.query.area,
     machineId: req.query.machineId,
     onlyNotes,
     historyMode,
-  });
+  };
+  const workbook = isNeonEnabled()
+    ? await buildAreaMaintenanceNotesWorkbook(workbookInput, undefined, {
+      groups: await getAreaMaintenanceNotesNeon(workbookInput),
+      getMachineNotesHistory: getMachineNotesHistoryNeon,
+    })
+    : await buildAreaMaintenanceNotesWorkbook(workbookInput);
   res.set({
     'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     'Content-Disposition': 'attachment; filename="Madar-Area-Maintenance.xlsx"',
@@ -246,20 +290,23 @@ router.get('/area-notes/export.xlsx', asyncHandler(async (req, res) => {
   }).send(workbook);
 }));
 
-router.get('/area-notes', (req, res, next) => {
-  try { res.json(getAreaMaintenanceNotes(req.query)); }
-  catch (error) { next(error); }
-});
+router.get('/area-notes', asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled() ? await getAreaMaintenanceNotesNeon(req.query) : getAreaMaintenanceNotes(req.query));
+}));
 
 router.get('/storage-explorer', asyncHandler(async (req, res) => {
   const currentPath = explorerPath(req.query.path);
   const storagePath = currentPath ? `Areas/${currentPath}` : 'Areas';
   let directories;
-  try {
-    directories = await listStorageDirectories(storagePath, { photoExtensions: ['.jpg', '.jpeg', '.png'] });
-  } catch (error) {
-    if (currentPath || error.status !== 404) throw error;
-    directories = [];
+  if (isNeonEnabled()) {
+    directories = await listCloudStorageDirectories(storagePath);
+  } else {
+    try {
+      directories = await listStorageDirectories(storagePath, { photoExtensions: ['.jpg', '.jpeg', '.png'] });
+    } catch (error) {
+      if (currentPath || error.status !== 404) throw error;
+      directories = [];
+    }
   }
 
   const breadcrumbs = [{ name: 'Areas', path: '' }];
@@ -299,132 +346,110 @@ router.get('/machines', asyncHandler(async (req, res) => {
   res.json(directory);
 }));
 
-router.get('/machines/map', requireRole('admin'), (req, res) => {
+router.get('/machines/map', requireRole('admin'), asyncHandler(async (req, res) => {
   res.set(NO_CACHE_HEADERS);
-  res.json(getMachineMap({
+  const input = {
     area: req.query.area,
     search: req.query.search ?? req.query.q,
     locationStatus: req.query.locationStatus ?? 'all',
     clientCode: req.query.clientCode,
     clientId: req.query.clientId,
-  }));
-});
+  };
+  res.json(isNeonEnabled() ? await getMachineMapNeon(input) : getMachineMap(input));
+}));
 
-router.get('/machines/:id/latest-photos', requireRole('admin', 'operations', 'supervisor'), (req, res, next) => {
-  try {
-    res.set(NO_CACHE_HEADERS);
-    res.json(getMachineLatestPhotos(req.params.id));
-  } catch (error) {
-    next(error);
-  }
-});
+router.get('/machines/:id/latest-photos', requireRole('admin', 'operations', 'supervisor'), asyncHandler(async (req, res) => {
+  res.set(NO_CACHE_HEADERS);
+  res.json(isNeonEnabled() ? await getMachineLatestPhotosNeon(req.params.id) : getMachineLatestPhotos(req.params.id));
+}));
 
 router.post('/cib-sites/import-preview', requireRole('admin'), (req, res, next) => {
-  machineImportUpload(req, res, (uploadError) => {
+  machineImportUpload(req, res, async (uploadError) => {
     if (uploadError) { next(uploadError); return; }
     try {
       if (!req.file?.buffer) throw new HttpError(400, 'ارفع ملف CSV أو Excel أولاً.');
-      res.json(previewCibSitesImport(req.file.buffer, { source: req.body?.source || 'cib_official' }));
+      const options = { source: req.body?.source || 'cib_official' };
+      res.json(isNeonEnabled()
+        ? await previewCibSitesImportNeon(req.file.buffer, options)
+        : previewCibSitesImport(req.file.buffer, options));
     } catch (error) {
       next(error);
     }
   });
 });
 
-router.post('/cib-sites/import', requireRole('admin'), (req, res, next) => {
-  try {
-    res.json(commitCibSitesImport(req.body?.rows, {
+router.post('/cib-sites/import', requireRole('admin'), asyncHandler(async (req, res) => {
+  const options = {
       source: req.body?.source || 'cib_official',
       actorId: requestActorId(req),
-    }));
-  } catch (error) {
-    next(error);
-  }
-});
+  };
+  res.json(isNeonEnabled()
+    ? await commitCibSitesImportNeon(req.body?.rows, options)
+    : commitCibSitesImport(req.body?.rows, options));
+}));
 
-router.post('/cib-sites/:siteId/link', requireRole('admin'), (req, res, next) => {
-  try {
-    res.json(linkCibSiteToMachine(
-      req.params.siteId,
-      req.body?.machineId,
-      req.body?.matchMethod || 'manual',
-      requestActorId(req),
-    ));
-  } catch (error) {
-    next(error);
-  }
-});
+router.post('/cib-sites/:siteId/link', requireRole('admin'), asyncHandler(async (req, res) => {
+  const siteId = req.params.siteId;
+  const machineId = req.body?.machineId;
+  const matchMethod = req.body?.matchMethod || 'manual';
+  res.json(isNeonEnabled()
+    ? await linkCibSiteToMachineNeon(siteId, machineId, matchMethod, requestActorId(req))
+    : linkCibSiteToMachine(siteId, machineId, matchMethod, requestActorId(req)));
+}));
 
-router.get('/machines/:id/route', (req, res, next) => {
-  try {
-    res.set(NO_CACHE_HEADERS);
-    const route = getMachineOrCardRoute({
-      machineId: req.params.id,
-      repId: req.query.repId,
-      dutySessionId: req.query.dutySessionId,
-      from: req.query.from,
-      to: req.query.to,
-      visitId: req.query.visitId,
-    });
-
-    if (req.user?.role === 'rep' && route.context.representativeId && route.context.representativeId !== req.user.id) {
-      res.status(403).json({ error: 'Representatives can only access their own route history.' });
-      return;
-    }
-
-    res.json(route);
-  } catch (error) {
-    next(error);
-  }
-});
-
-router.get('/orders/:orderId/cards/:cardId/route', (req, res, next) => {
-  try {
-    res.set(NO_CACHE_HEADERS);
-    const route = getMachineOrCardRoute({
-      orderId: req.params.orderId,
-      cardId: req.params.cardId,
-      repId: req.query.repId,
-      dutySessionId: req.query.dutySessionId,
-      from: req.query.from,
-      to: req.query.to,
-      visitId: req.query.visitId,
-    });
-
-    if (req.user?.role === 'rep' && route.context.representativeId && route.context.representativeId !== req.user.id) {
-      res.status(403).json({ error: 'Representatives can only access their own route history.' });
-      return;
-    }
-
-    res.json(route);
-  } catch (error) {
-    next(error);
-  }
-});
-
-router.get('/machine-corrections', requireRole('admin'), (req, res) => {
+router.get('/machines/:id/route', asyncHandler(async (req, res) => {
   res.set(NO_CACHE_HEADERS);
-  res.json({ success: true, corrections: getMachineCorrectionRequests({ status: req.query.status ?? 'pending' }) });
-});
+  const input = { machineId: req.params.id, repId: req.query.repId, dutySessionId: req.query.dutySessionId,
+    from: req.query.from, to: req.query.to, visitId: req.query.visitId };
+  const route = isNeonEnabled() ? await getMachineOrCardRouteNeon(input) : getMachineOrCardRoute(input);
+  if (req.user?.role === 'rep' && route.context.representativeId && route.context.representativeId !== req.user.id) {
+    res.status(403).json({ error: 'Representatives can only access their own route history.' });
+    return;
+  }
+  res.json(route);
+}));
 
-router.get('/machine-corrections/:id/candidates', requireRole('admin'), (req, res) => {
+router.get('/orders/:orderId/cards/:cardId/route', asyncHandler(async (req, res) => {
   res.set(NO_CACHE_HEADERS);
-  res.json(getMachineCorrectionCodeCandidates(req.params.id, req.query.code));
-});
+  const input = { orderId: req.params.orderId, cardId: req.params.cardId, repId: req.query.repId,
+    dutySessionId: req.query.dutySessionId, from: req.query.from, to: req.query.to, visitId: req.query.visitId };
+  const route = isNeonEnabled() ? await getMachineOrCardRouteNeon(input) : getMachineOrCardRoute(input);
+  if (req.user?.role === 'rep' && route.context.representativeId && route.context.representativeId !== req.user.id) {
+    res.status(403).json({ error: 'Representatives can only access their own route history.' });
+    return;
+  }
+  res.json(route);
+}));
 
-router.get('/machine-corrections/:id/evidence', requireRole('admin'), (req, res, next) => {
-  try {
-    const evidence = getMachineCorrectionEvidence(req.params.id);
-    res.set({
-      'Cache-Control': 'private, no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Type': evidence.contentType,
-    }).status(200).send(evidence.data);
-  } catch (error) { next(error); }
-});
+router.get('/machine-corrections', requireRole('admin'), asyncHandler(async (req, res) => {
+  res.set(NO_CACHE_HEADERS);
+  res.json({ success: true, corrections: isNeonEnabled()
+    ? await listMachineCorrectionRequestsNeon({ status: req.query.status ?? 'pending' })
+    : getMachineCorrectionRequests({ status: req.query.status ?? 'pending' }) });
+}));
+
+router.get('/machine-corrections/:id/candidates', requireRole('admin'), asyncHandler(async (req, res) => {
+  res.set(NO_CACHE_HEADERS);
+  res.json(isNeonEnabled()
+    ? await getMachineCorrectionCodeCandidatesNeon(req.params.id, req.query.code)
+    : getMachineCorrectionCodeCandidates(req.params.id, req.query.code));
+}));
+
+router.get('/machine-corrections/:id/evidence', requireRole('admin'), asyncHandler(async (req, res) => {
+  const evidence = isNeonEnabled()
+    ? await getMachineCorrectionEvidenceNeon(req.params.id)
+    : getMachineCorrectionEvidence(req.params.id);
+  res.set({
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Type': evidence.contentType,
+  }).status(200).send(evidence.data);
+}));
 
 router.patch('/machine-corrections/:id/review', requireRole('admin'), asyncHandler(async (req, res) => {
-  res.json(await resolveMachineCorrection(req.params.id, req.body, requestActorId(req)));
+  res.json(isNeonEnabled()
+    ? await resolveMachineCorrectionNeon(req.params.id, req.body, requestActorId(req))
+    : await resolveMachineCorrection(req.params.id, req.body, requestActorId(req)));
 }));
 
 router.get('/representatives', requireRole('admin'), asyncHandler(async (_req, res) => {
@@ -438,7 +463,9 @@ router.post('/machines/import/preview', requireAdminOrOperations, machineImportU
 });
 
 router.post('/machines/import', requireAdminOrOperations, machineImportUpload, asyncHandler(async (req, res) => {
-  res.json(await importMachines(req.file, requestActorId(req)));
+  res.json(isNeonEnabled()
+    ? await importMachinesNeon(req.file, requestActorId(req))
+    : await importMachines(req.file, requestActorId(req)));
 }));
 
 router.post('/machines', requireAdminOrOperations, asyncHandler(async (req, res) => {
@@ -478,43 +505,40 @@ router.delete('/machines/:id', requireAdminOrOperations, asyncHandler(async (req
 }));
 
 router.delete('/machines/:id/test-mock', requireRole('admin'), asyncHandler(async (req, res) => {
+  if (isNeonEnabled()) throw new HttpError(404, 'Test-mock machines are available only with the local SQLite runtime.');
   res.json(await purgeTestMockMaintenanceMachine(req.params.id, requestActorId(req)));
 }));
 
-router.delete('/machines/:id/maintenance-note', requireRole('admin'), (req, res, next) => {
-  try { res.json(clearMachineMaintenanceNotes(req.params.id, requestActorId(req))); }
-  catch (error) { next(error); }
-});
+router.delete('/machines/:id/maintenance-note', requireRole('admin'), asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled()
+    ? await clearMachineMaintenanceNotesNeon(req.params.id, requestActorId(req))
+    : clearMachineMaintenanceNotes(req.params.id, requestActorId(req)));
+}));
 
-router.put('/machines/:id/maintenance-note', requireRole('admin'), (req, res, next) => {
-  try {
-    const body = requireObject(req.body);
-    allowOnlyKeys(body, ['notes']);
-    const note = requireText(body.notes, 'notes', { maxLength: 2000 });
-    res.json(recordMachineNote({ machineId: req.params.id, note, actorId: requestActorId(req) }));
-  } catch (error) {
-    next(error);
-  }
-});
+router.put('/machines/:id/maintenance-note', requireRole('admin'), asyncHandler(async (req, res) => {
+  const body = requireObject(req.body);
+  allowOnlyKeys(body, ['notes']);
+  const note = requireText(body.notes, 'notes', { maxLength: 2000 });
+  res.json(isNeonEnabled()
+    ? await recordMachineNoteNeon({ machineId: req.params.id, note, actorId: requestActorId(req) })
+    : recordMachineNote({ machineId: req.params.id, note, actorId: requestActorId(req) }));
+}));
 
-router.put('/areas/notes', requireRole('admin'), (req, res, next) => {
-  try {
-    const body = requireObject(req.body);
-    allowOnlyKeys(body, ['machineId', 'notes']);
-    const note = requireText(body.notes, 'notes', { maxLength: 2000 });
-    res.json(recordMachineNote({ machineId: body.machineId, note, actorId: requestActorId(req) }));
-  } catch (error) {
-    next(error);
-  }
-});
+router.put('/areas/notes', requireRole('admin'), asyncHandler(async (req, res) => {
+  const body = requireObject(req.body);
+  allowOnlyKeys(body, ['machineId', 'notes']);
+  const note = requireText(body.notes, 'notes', { maxLength: 2000 });
+  res.json(isNeonEnabled()
+    ? await recordMachineNoteNeon({ machineId: body.machineId, note, actorId: requestActorId(req) })
+    : recordMachineNote({ machineId: body.machineId, note, actorId: requestActorId(req) }));
+}));
 
-router.get('/machines/:id/notes-history', (req, res, next) => {
-  try {
-    res.set(NO_CACHE_HEADERS);
-    res.json(getMachineNotesHistory(req.params.id));
-  }
-  catch (error) { next(error); }
-});
+router.get('/machines/:id/notes-history', asyncHandler(async (req, res) => {
+  res.set(NO_CACHE_HEADERS);
+  res.json(isNeonEnabled()
+    ? await getMachineNotesHistoryNeon(req.params.id)
+    : getMachineNotesHistory(req.params.id));
+}));
 
 router.get('/reasons', asyncHandler(async (req, res) => {
   const includeInactive = req.query.includeInactive;
@@ -572,24 +596,20 @@ router.delete('/reasons/:id', requireRole('admin'), asyncHandler(async (req, res
   res.json(deactivateMaintenanceReason(req.params.id, requestActorId(req)));
 }));
 
-router.get('/analysis/areas', (req, res, next) => {
-  try { res.json(getMaintenanceAreaAnalysis(req.query)); }
-  catch (error) { next(error); }
-});
-router.get('/analysis/export.xlsx', (req, res, next) => {
-  try {
-    // The legacy flag is ignored: reportable inspection-line notes are always
-    // included, while private card notes and follow-ups are never exported.
-    const workbook = buildMaintenanceAnalysisWorkbook(req.query);
-    res.set({
-      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition': 'attachment; filename="Madar-Maintenance-Analysis.xlsx"',
-      'Cache-Control': 'private, no-store',
-    }).send(workbook);
-  } catch (error) {
-    next(error);
-  }
-});
+router.get('/analysis/areas', asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled() ? await getMaintenanceAreaAnalysisNeon(req.query) : getMaintenanceAreaAnalysis(req.query));
+}));
+router.get('/analysis/export.xlsx', asyncHandler(async (req, res) => {
+  // The legacy flag is ignored: reportable inspection-line notes are always
+  // included, while private card notes and follow-ups are never exported.
+  const options = isNeonEnabled() ? { records: await getMaintenanceAnalysisRecordsNeon(req.query) } : {};
+  const workbook = buildMaintenanceAnalysisWorkbook(req.query, undefined, options);
+  res.set({
+    'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'Content-Disposition': 'attachment; filename="Madar-Maintenance-Analysis.xlsx"',
+    'Cache-Control': 'private, no-store',
+  }).send(workbook);
+}));
 
 router.get('/orders', asyncHandler(async (req, res) => {
   res.set(NO_CACHE_HEADERS);
@@ -618,6 +638,7 @@ router.post('/orders', requireAdminOrOperations, asyncHandler(async (req, res) =
 }));
 
 router.post('/orders/test-mock', requireRole('admin'), (req, res, next) => {
+  if (isNeonEnabled()) return next(new HttpError(404, 'Test-mock orders are available only with the local SQLite runtime.'));
   try {
     const order = createTestMockMaintenanceOrder(req.body, requestActorId(req));
     publishOperationsEvent('maintenance.order.assigned', {
@@ -653,11 +674,14 @@ router.delete('/orders/:id', requireRole('admin'), asyncHandler(async (req, res)
 }));
 
 router.delete('/orders/:id/test-mock', requireRole('admin'), asyncHandler(async (req, res) => {
+  if (isNeonEnabled()) throw new HttpError(404, 'Test-mock orders are available only with the local SQLite runtime.');
   res.json(await purgeTestMockMaintenanceOrder(req.params.id, requestActorId(req)));
 }));
 
 router.post('/orders/:id/unarchive', requireRole('admin'), asyncHandler(async (req, res) => {
-  res.json(unarchiveMaintenanceOrder(req.params.id, requestActorId(req)));
+  res.json(isNeonEnabled()
+    ? await unarchiveMaintenanceOrderNeon(req.params.id, requestActorId(req))
+    : unarchiveMaintenanceOrder(req.params.id, requestActorId(req)));
 }));
 
 router.post('/orders/:id/cards', requireAdminOrOperations, asyncHandler(async (req, res) => {
@@ -675,11 +699,9 @@ router.delete('/orders/:id/cards/:cardId', requireAdminOrOperations, asyncHandle
 }));
 
 router.delete('/orders/:id/machines/:machineId', requireAdminOrOperations, asyncHandler(async (req, res) => {
-  res.json(await decommissionMaintenanceMachineWithoutCard(
-    req.params.id,
-    req.params.machineId,
-    requestActorId(req),
-  ));
+  res.json(isNeonEnabled()
+    ? await decommissionMaintenanceMachineWithoutCardNeon(req.params.id, req.params.machineId, requestActorId(req))
+    : await decommissionMaintenanceMachineWithoutCard(req.params.id, req.params.machineId, requestActorId(req)));
 }));
 
 router.post('/orders/:id/populate-area', requireAdminOrOperations, asyncHandler(async (req, res) => {
@@ -690,23 +712,29 @@ router.post('/orders/:id/populate-area', requireAdminOrOperations, asyncHandler(
 }));
 
 router.post('/orders/:id/import-server-folder', requireAdminOrOperations, asyncHandler(async (req, res) => {
-  res.json(await importMaintenanceServerFolder(req.params.id, req.body, requestActorId(req)));
+  res.json(isNeonEnabled()
+    ? await importMaintenanceServerFolderNeon(req.params.id, req.body, requestActorId(req))
+    : await importMaintenanceServerFolder(req.params.id, req.body, requestActorId(req)));
 }));
 
-router.get('/orders/:id/trip-progress', (req, res, next) => {
-  try { res.json(getMaintenanceTripProgress(req.params.id)); }
-  catch (error) { next(error); }
-});
+router.get('/orders/:id/trip-progress', asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled() ? await getMaintenanceTripProgressNeon(req.params.id) : getMaintenanceTripProgress(req.params.id));
+}));
 
 router.post('/orders/:id/process-folder', requireAdminOrOperations, receiveTripFolderUpload, asyncHandler(async (req, res) => {
   try {
-    const result = await processMaintenanceTripFolder(req.params.id, {
+    const result = isNeonEnabled()
+      ? await processMaintenanceTripFolderNeon(req.params.id, {
+        folderPath: req.body?.folderPath,
+        file: req.file,
+      }, requestActorId(req))
+      : await processMaintenanceTripFolder(req.params.id, {
       folderPath: req.body?.folderPath,
       file: req.file,
-    }, requestActorId(req));
+      }, requestActorId(req));
     res.json(result);
   } catch (error) {
-    failMaintenanceTripProgress(req.params.id);
+    if (!isNeonEnabled()) failMaintenanceTripProgress(req.params.id);
     throw error;
   } finally {
     if (req.file?.path) await removeStorageFile(req.file.path);
@@ -714,23 +742,31 @@ router.post('/orders/:id/process-folder', requireAdminOrOperations, receiveTripF
 }));
 
 router.post('/orders/:id/unmatched/:folderId/bind', requireAdminOrOperations, asyncHandler(async (req, res) => {
-  res.json(await bindUnmatchedMaintenanceFolder(
-    req.params.id,
-    req.params.folderId,
-    req.body,
-    requestActorId(req),
-  ));
+  res.json(isNeonEnabled()
+    ? await bindUnmatchedMaintenanceFolderNeon(req.params.id, req.params.folderId, req.body, requestActorId(req))
+    : await bindUnmatchedMaintenanceFolder(req.params.id, req.params.folderId, req.body, requestActorId(req)));
 }));
 
 router.delete('/orders/:id/unmatched/:folderId', requireAdminOrOperations, asyncHandler(async (req, res) => {
-  res.json(await deleteUnmatchedMaintenanceFolder(
-    req.params.id,
-    req.params.folderId,
-    requestActorId(req),
-  ));
+  res.json(isNeonEnabled()
+    ? await deleteUnmatchedMaintenanceFolderNeon(req.params.id, req.params.folderId, requestActorId(req))
+    : await deleteUnmatchedMaintenanceFolder(req.params.id, req.params.folderId, requestActorId(req)));
 }));
 
 router.get('/orders/:id/unmatched/:folderId/photos/:filename', asyncHandler(async (req, res) => {
+  if (isNeonEnabled()) {
+    const photo = await getMaintenanceUnmatchedPhotoNeon(
+      req.params.id, req.params.folderId, req.query.phase, req.params.filename,
+    );
+    if (req.headers['if-none-match'] === photo.etag) return res.status(304).end();
+    res.set({
+      'Cache-Control': 'private, no-cache, no-store, must-revalidate',
+      ETag: photo.etag,
+      'Content-Type': photo.contentType,
+      'X-Content-Type-Options': 'nosniff',
+    }).send(photo.buffer);
+    return;
+  }
   const absolutePath = await getUnmatchedMaintenancePhoto(
     req.params.id,
     req.params.folderId,
@@ -772,11 +808,15 @@ router.get('/export/pptx/progress', asyncHandler(async (req, res) => {
     throw new HttpError(400, 'exportId is required.');
   }
   res.set('Cache-Control', 'private, no-store');
-  res.json(getExportProgress(exportId.trim()));
+  res.json(isNeonEnabled()
+    ? await getMaintenanceExportProgressNeon(exportId.trim())
+    : getExportProgress(exportId.trim()));
 }));
 
 router.get('/export/pptx/download/:exportId', asyncHandler(async (req, res) => {
-  const report = getCompletedExportReport(req.params.exportId);
+  const report = isNeonEnabled()
+    ? await downloadMaintenanceExportNeon(req.params.exportId)
+    : getCompletedExportReport(req.params.exportId);
   if (!report) {
     throw new HttpError(404, 'انتهت صلاحية الملف أو لم يتم العثور عليه. يرجى إعادة محاولة التصدير.');
   }
@@ -787,42 +827,55 @@ router.get('/export/pptx/download/:exportId', asyncHandler(async (req, res) => {
 }));
 
 router.post('/export/archive-report-data', asyncHandler(async (req, res) => {
-  const report = buildMaintenanceArchivePrintData(req.body);
+  const report = isNeonEnabled()
+    ? await buildMaintenanceArchivePrintDataNeon(req.body)
+    : buildMaintenanceArchivePrintData(req.body);
   res.set({ ...NO_CACHE_HEADERS, 'Content-Type': 'application/json; charset=utf-8' }).json(report);
 }));
 
 router.get('/export/pptx', asyncHandler(async (req, res) => {
-  await exportMaintenancePptx(req, res);
+  await (isNeonEnabled() ? exportMaintenancePptxNeon(req, res) : exportMaintenancePptx(req, res));
 }));
 
 router.post('/export/pptx', asyncHandler(async (req, res) => {
-  await exportMaintenancePptx(req, res);
+  await (isNeonEnabled() ? exportMaintenancePptxNeon(req, res) : exportMaintenancePptx(req, res));
 }));
 
 router.get('/orders/:id/export.pptx', asyncHandler(async (req, res) => {
-  await exportMaintenanceReport(req, res, 'pptx');
+  await (isNeonEnabled()
+    ? exportMaintenanceReportNeon(req, res, 'pptx')
+    : exportMaintenanceReport(req, res, 'pptx'));
 }));
 router.get('/orders/:id/export.docx', asyncHandler(async (req, res) => {
-  await exportMaintenanceReport(req, res, 'docx');
+  await (isNeonEnabled()
+    ? exportMaintenanceReportNeon(req, res, 'docx')
+    : exportMaintenanceReport(req, res, 'docx'));
 }));
 
-router.post('/orders/:id/consumables/issue', requireWarehouseMutationAccess, (req, res, next) => {
-  try { res.status(201).json(issueMaintenanceConsumable(req.params.id, req.body, requestActorId(req))); } catch (e) { next(e); }
-});
-router.post('/orders/:id/consumables/return', requireWarehouseMutationAccess, (req, res, next) => {
-  try { res.status(201).json(returnMaintenanceConsumable(req.params.id, req.body, requestActorId(req))); } catch (e) { next(e); }
-});
+router.post('/orders/:id/consumables/issue', requireWarehouseMutationAccess, asyncHandler(async (req, res) => {
+  res.status(201).json(isNeonEnabled()
+    ? await issueMaintenanceConsumableNeon(req.params.id, req.body, requestActorId(req))
+    : issueMaintenanceConsumable(req.params.id, req.body, requestActorId(req)));
+}));
+router.post('/orders/:id/consumables/return', requireWarehouseMutationAccess, asyncHandler(async (req, res) => {
+  res.status(201).json(isNeonEnabled()
+    ? await returnMaintenanceConsumableNeon(req.params.id, req.body, requestActorId(req))
+    : returnMaintenanceConsumable(req.params.id, req.body, requestActorId(req)));
+}));
 
-router.post('/orders/:id/custody-advance', requireFinanceOrAdmin, (req, res, next) => {
-  try {
-    res.status(201).json(disburseMaintenanceCustody(req.params.id, req.body, requestActorId(req)));
-  } catch (error) {
-    next(error);
-  }
-});
+router.post('/orders/:id/custody-advance', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.status(201).json(isNeonEnabled()
+    ? await disburseMaintenanceCustodyNeon(req.params.id, req.body, requestActorId(req))
+    : disburseMaintenanceCustody(req.params.id, req.body, requestActorId(req)));
+}));
 
 router.post('/orders/:id/cards/:cardId/photos/move', requireAdminOrOperations, asyncHandler(async (req, res) => {
-  res.json(await retagMaintenancePhoto(
+  res.json(isNeonEnabled() ? await retagMaintenancePhotoNeon(
+    req.params.id,
+    req.params.cardId,
+    req.body,
+    requestActorId(req),
+  ) : await retagMaintenancePhoto(
     req.params.id,
     req.params.cardId,
     req.body,
@@ -830,13 +883,17 @@ router.post('/orders/:id/cards/:cardId/photos/move', requireAdminOrOperations, a
   ));
 }));
 
-router.get('/orders/:id/photos/tag-targets', requireAdminOrOperations, (req, res, next) => {
-  try { res.json({ orders: getMaintenancePhotoTagTargets(req.params.id) }); }
-  catch (error) { next(error); }
-});
+router.get('/orders/:id/photos/tag-targets', requireAdminOrOperations, asyncHandler(async (req, res) => {
+  res.json({ orders: isNeonEnabled() ? await getMaintenancePhotoTagTargetsNeon(req.params.id) : getMaintenancePhotoTagTargets(req.params.id) });
+}));
 
 router.post('/orders/:id/cards/:cardId/photos/rotate', requireAdminOrOperations, asyncHandler(async (req, res) => {
-  res.json(await rotateMaintenanceCardPhoto(
+  res.json(isNeonEnabled() ? await rotateMaintenanceCardPhotoNeon(
+    req.params.id,
+    req.params.cardId,
+    req.body,
+    requestActorId(req),
+  ) : await rotateMaintenanceCardPhoto(
     req.params.id,
     req.params.cardId,
     req.body,
@@ -847,7 +904,12 @@ router.post('/orders/:id/cards/:cardId/photos/rotate', requireAdminOrOperations,
 router.post('/photos/rotate', requireAdminOrOperations, asyncHandler(async (req, res) => {
   const body = requireObject(req.body);
   allowOnlyKeys(body, ['orderId', 'cardId', 'phase', 'filename', 'angle']);
-  res.json(await rotateMaintenanceCardPhoto(
+  res.json(isNeonEnabled() ? await rotateMaintenanceCardPhotoNeon(
+    body.orderId,
+    body.cardId,
+    { phase: body.phase, filename: body.filename, angle: body.angle },
+    requestActorId(req),
+  ) : await rotateMaintenanceCardPhoto(
     body.orderId,
     body.cardId,
     { phase: body.phase, filename: body.filename, angle: body.angle },
@@ -858,7 +920,12 @@ router.post('/photos/rotate', requireAdminOrOperations, asyncHandler(async (req,
 router.post('/orders/:id/cards/:cardId/photos/undo', requireAdminOrOperations, asyncHandler(async (req, res) => {
   const body = requireObject(req.body ?? {});
   allowOnlyKeys(body, ['deletionId']);
-  res.json(await restoreCardPhotoDeletion(
+  res.json(isNeonEnabled() ? await restoreCardPhotoDeletionNeon(
+    req.params.id,
+    req.params.cardId,
+    body.deletionId,
+    requestActorId(req),
+  ) : await restoreCardPhotoDeletion(
     req.params.id,
     req.params.cardId,
     body.deletionId,
@@ -1073,10 +1140,11 @@ router.post('/orders/:id/archive', requireAdminOrOperations, asyncHandler(async 
     : archiveMaintenanceOrder(req.params.id, req.body, requestActorId(req)));
 }));
 
-router.patch('/orders/:id/archive-month', requireRole('admin'), (req, res, next) => {
-  try { res.json(setOrderArchiveMonth('maintenance', req.params.id, req.body, requestActorId(req))); }
-  catch (error) { next(error); }
-});
+router.patch('/orders/:id/archive-month', requireRole('admin'), asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled()
+    ? await setOrderArchiveMonthNeon('maintenance', req.params.id, req.body, requestActorId(req))
+    : setOrderArchiveMonth('maintenance', req.params.id, req.body, requestActorId(req)));
+}));
 
 router.get('/orders/:id', asyncHandler(async (req, res) => {
   res.set(NO_CACHE_HEADERS);

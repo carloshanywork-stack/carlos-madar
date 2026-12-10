@@ -1,143 +1,191 @@
+import { deviceHeartbeatResult, latestHeartbeatReleaseSql, normalizeDeviceHeartbeat, writeHeartbeatSql } from './device-heartbeat.js';
+import { createHash } from 'node:crypto';
 import { pgExecutor, toIsoString, withTransaction } from '../../database/neon-executor.js';
 import { ensureNeonSchema } from '../../database/neon-init.js';
-import { HttpError } from '../http.js';
+import { recordAuditAsync } from '../audit.js';
+import { HttpError, allowOnlyKeys, requireObject, requireText } from '../http.js';
+import { calculateDistanceMeters, getLocalDateParts, normalizeTrackPoint } from './service.js';
+import { trackingPayloadHash } from './tracking-ledger.js';
 
 export async function getRepFaultReasonsNeon(executor = pgExecutor) {
   if (executor === pgExecutor) await ensureNeonSchema();
   const rows = await executor.query(
-    `SELECT id, name, category, action_meaning
+    `SELECT id, name, category, action_meaning AS "actionMeaning", is_countable AS countable, unit
      FROM maintenance_reasons
      WHERE active = 1
      ORDER BY lower(name), id`,
   );
-  return rows.map((r) => ({ ...r, id: Number(r.id) }));
+  return { success: true, reasons: rows.map((row) => ({ ...row, id: Number(row.id), countable: Number(row.countable) })) };
 }
 
-export async function getRepTodayRouteNeon(user, executor = pgExecutor) {
+export { getRepTodayRouteNeon } from './neon-route.js';
+
+export async function syncRepTrackingNeon(user, input = {}, executor = pgExecutor, { transitionDuty = true, restoreAttendanceDuty = false } = {}) {
   if (executor === pgExecutor) await ensureNeonSchema();
-  const userId = Number(user.id);
-  const orders = await executor.query(
-    `SELECT DISTINCT o.id, o.order_code, o.client_id, c.name AS client_name, o.status, o.area, o.notes
-     FROM maintenance_orders o
-     JOIN clients c ON c.id = o.client_id
-     JOIN maintenance_order_reps mor ON mor.order_id = o.id
-     WHERE mor.user_id = $1 AND o.deleted_at IS NULL AND o.status IN ('in_progress', 'review')
-     ORDER BY o.id DESC`,
-    [userId],
-  );
-  if (!orders.length) return { rep: { id: userId, username: user.username, fullName: user.full_name }, regions: [], orders: [], cards: [] };
-
-  const orderIds = orders.map((o) => Number(o.id));
-  const cards = await executor.query(
-    `SELECT card.id, card.order_id, card.machine_id, card.status, card.notes,
-       card.before_photos_json, card.after_photos_json, card.reason_ids_json,
-       m.code AS machine_code, m.name_ar AS machine_name_ar, m.name_en AS machine_name_en,
-       m.area AS machine_area, m.latitude, m.longitude, m.geofence_radius_meters, m.is_location_locked
-     FROM maintenance_cards card
-     JOIN machines m ON m.id = card.machine_id
-     WHERE card.order_id = ANY($1::bigint[]) AND card.deleted_at IS NULL AND card.status <> 'excluded'
-     ORDER BY card.order_id DESC, card.id`,
-    [orderIds],
-  );
-
-  const mappedCards = cards.map((c) => ({
-    ...c,
-    id: Number(c.id),
-    cardId: Number(c.id),
-    order_id: Number(c.order_id),
-    machine_id: Number(c.machine_id),
-    machineId: Number(c.machine_id),
-    machineCode: c.machine_code,
-    latitude: c.latitude === null ? null : Number(c.latitude),
-    longitude: c.longitude === null ? null : Number(c.longitude),
-    geofence_radius_meters: Number(c.geofence_radius_meters ?? 50),
-    is_location_locked: Number(c.is_location_locked ?? 0),
-    isLocationLocked: Number(c.is_location_locked ?? 0) === 1,
-  }));
-
-  const regionsMap = new Map();
-  for (const order of orders) {
-    const orderId = Number(order.id);
-    const regionMachines = mappedCards.filter((c) => c.order_id === orderId);
-    regionsMap.set(orderId, {
-      orderId,
-      orderCode: order.order_code,
-      clientId: Number(order.client_id),
-      clientName: order.client_name,
-      area: order.area,
-      status: order.status,
-      machines: regionMachines,
-    });
+  if (user?.role !== 'rep') throw new HttpError(403, 'Field representative access is required.');
+  const userId = Number(user.id), body = requireObject(input);
+  allowOnlyKeys(body, ['onDuty', 'location', 'trail', 'is_mock', 'mock_flag']);
+  if ((transitionDuty && typeof body.onDuty !== 'boolean')
+      || (body.onDuty !== undefined && typeof body.onDuty !== 'boolean')) throw new HttpError(400, 'onDuty must be a boolean.');
+  for (const flag of ['is_mock', 'mock_flag']) if (body[flag] !== undefined && typeof body[flag] !== 'boolean') {
+    throw new HttpError(400, `${flag} must be a boolean.`);
   }
-
-  return {
-    rep: { id: userId, username: user.username, fullName: user.full_name },
-    regions: Array.from(regionsMap.values()),
-    orders: orders.map((o) => ({ ...o, id: Number(o.id), client_id: Number(o.client_id) })),
-    cards: mappedCards,
-  };
-}
-
-export async function syncRepTrackingNeon(user, input = {}, executor = pgExecutor) {
-  if (executor === pgExecutor) await ensureNeonSchema();
-  const userId = Number(user.id);
-  const body = input ?? {};
-  const lat = Number(body.latitude);
-  const lng = Number(body.longitude);
-  const accuracy = Number.isFinite(Number(body.accuracy)) ? Number(body.accuracy) : 0;
-  const capturedAt = typeof body.capturedAt === 'string' && Number.isFinite(Date.parse(body.capturedAt))
-    ? body.capturedAt
-    : new Date().toISOString();
-
-  await withTransaction(executor, async (tx) => {
-    if (body.onDuty === false) {
-      await tx.execute(
-        'UPDATE rep_duty_sessions SET ended_at = NOW(), updated_at = NOW() WHERE rep_user_id = $1 AND ended_at IS NULL',
-        [userId],
-      );
-      await tx.execute('UPDATE users SET is_online = 0 WHERE id = $1', [userId]);
-      return;
-    }
-
-    if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
-      const lastLocation = JSON.stringify({ latitude: lat, longitude: lng, accuracy, updatedAt: capturedAt });
-      await tx.execute(
-        'UPDATE users SET is_online = 1, last_location_json = $1 WHERE id = $2',
-        [lastLocation, userId],
-      );
-      await tx.execute(
-        `INSERT INTO rep_location_points (rep_user_id, latitude, longitude, accuracy, captured_at)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (rep_user_id, captured_at) DO NOTHING`,
-        [userId, lat, lng, Math.min(Math.max(accuracy, 0), 100000), capturedAt],
-      );
-      const workDate = capturedAt.slice(0, 10);
-      await tx.execute(
-        `INSERT INTO rep_location_breadcrumbs (user_id, work_date, latitude, longitude, accuracy, recorded_at)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (user_id, recorded_at) DO NOTHING`,
-        [userId, workDate, lat, lng, Math.min(Math.max(accuracy, 0), 100000), capturedAt],
-      );
+  const rawPoints = [body.location, ...(Array.isArray(body.trail) ? body.trail : [])];
+  if (body.is_mock === true || body.mock_flag === true || rawPoints.some((point) => point &&
+      (point.mocked === true || point.is_mock === true || point.mock_flag === true))) {
+    await recordAuditAsync({ tx: executor, actorId: userId, action: 'mock_location_attempt', entityType: 'rep_tracking_security', entityId: userId,
+      newValues: { is_mock: 1, mock_flag: 1, action: 'tracking', detected_at: new Date().toISOString() } });
+    throw new HttpError(400, 'Mock GPS locations cannot be synchronized. The attempt was recorded for review.');
+  }
+  const location = body.location == null ? null : normalizeTrackPoint(body.location);
+  if (body.trail !== undefined && (!Array.isArray(body.trail) || body.trail.length > 500)) {
+    throw new HttpError(400, 'trail must contain no more than 500 GPS points.');
+  }
+  const trail = (body.trail ?? []).map((point, index) => {
+    try { return { point: normalizeTrackPoint(point, `trail[${index}]`), index }; }
+    catch (error) {
+      const clientPointId = point && typeof point === 'object' && typeof point.clientPointId === 'string'
+        && /^[A-Za-z0-9][A-Za-z0-9:._-]{0,119}$/.test(point.clientPointId) ? point.clientPointId : null;
+      return { error, index, clientPointId };
     }
   });
-
-  return { success: true, ok: true, serverTime: new Date().toISOString() };
+  const now = new Date().toISOString();
+  return withTransaction(executor, async (tx) => {
+    await tx.queryOne('SELECT id FROM users WHERE id=$1 AND role=\'rep\' AND active=1 AND deleted_at IS NULL FOR UPDATE', [userId]);
+    let session = await tx.queryOne(`SELECT id,started_at FROM rep_duty_sessions
+      WHERE rep_user_id=$1 AND ended_at IS NULL ORDER BY started_at DESC,id DESC LIMIT 1 FOR UPDATE`, [userId]);
+    if (restoreAttendanceDuty && !session) {
+      const attendance = await tx.queryOne(`SELECT attendance.clock_in_time FROM employee_daily_attendance attendance
+        JOIN employees employee ON employee.id=attendance.employee_id
+        WHERE employee.user_id=$1 AND attendance.clock_in_time IS NOT NULL AND attendance.clock_out_time IS NULL
+        ORDER BY attendance.clock_in_time DESC,attendance.id DESC LIMIT 1`, [userId]);
+      const started = Date.parse(attendance?.clock_in_time);
+      const fresh = [location, ...trail.filter((e) => !e.error).map((e) => e.point)].find((point) => {
+        if (!point) return false;
+        const captured = Date.parse(point.updatedAt), nowMs = Date.parse(now);
+        return captured >= started && captured <= nowMs + 5 * 60_000 && captured >= nowMs - 10 * 60_000;
+      });
+      if (fresh) {
+        const exists = fresh.clientPointId ? await tx.queryOne('SELECT 1 FROM rep_gps_receipts WHERE user_id=$1 AND client_point_id=$2', [userId, fresh.clientPointId]) : null;
+        if (!exists) {
+          const inserted = await tx.queryOne(`INSERT INTO rep_duty_sessions(rep_user_id,started_at,start_location_json)
+            VALUES($1,$2,$3) RETURNING id,started_at`, [userId, attendance.clock_in_time, JSON.stringify(fresh)]);
+          session = inserted;
+          await recordAuditAsync({ tx, actorId: userId, action: 'start_duty', entityType: 'rep_duty_session', entityId: Number(session.id),
+            newValues: { started_at: attendance.clock_in_time, auto_healed: true, from_gps: true } });
+        }
+      }
+    }
+    if (transitionDuty && body.onDuty && !session) {
+      const startedAt = location?.updatedAt ?? now;
+      session = await tx.queryOne(`INSERT INTO rep_duty_sessions(rep_user_id,started_at,start_location_json)
+        VALUES($1,$2,$3) RETURNING id,started_at`, [userId, startedAt, location ? JSON.stringify(location) : null]);
+      await recordAuditAsync({ tx, actorId: userId, action: 'start_duty', entityType: 'rep_duty_session', entityId: Number(session.id),
+        newValues: { started_at: startedAt, location } });
+    }
+    let pointSessionId = session?.id ?? null;
+    if (transitionDuty && !body.onDuty && session) {
+      await tx.execute(`UPDATE rep_duty_sessions SET ended_at=$1,end_location_json=$2,updated_at=CURRENT_TIMESTAMP
+        WHERE id=$3 AND ended_at IS NULL`, [now, location ? JSON.stringify(location) : null, session.id]);
+      pointSessionId = session.id;
+      await recordAuditAsync({ tx, actorId: userId, action: 'stop_duty', entityType: 'rep_duty_session', entityId: Number(session.id),
+        oldValues: { started_at: toIsoString(session.started_at) }, newValues: { ended_at: now, location } });
+      session = null;
+    }
+    const settings = await tx.queryOne("SELECT value FROM settings WHERE key='timezone'");
+    let timezone = settings?.value || 'Africa/Cairo';
+    try { new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format(new Date()); }
+    catch { timezone = 'Africa/Cairo'; }
+    const businessDate = (timestamp) => {
+      const parts = getLocalDateParts(new Date(timestamp), timezone);
+      return `${parts.year}-${String(parts.month).padStart(2,'0')}-${String(parts.day).padStart(2,'0')}`;
+    };
+    let acceptedPoints=0, duplicatePoints=0, rejectedPoints=0;
+    const points=[]; const changedDates=new Set();
+    const record = (clientPointId,status,reason,index=null) => {
+      points.push({ clientPointId: clientPointId ?? null,status,...(index===null?{}:{index}),...(reason?{reason}:{}) });
+      if(status==='accepted') acceptedPoints++; else if(status==='duplicate') duplicatePoints++; else rejectedPoints++;
+    };
+    const sessionForPoint = async (point) => {
+      const sessions=await tx.query(`SELECT id,started_at,ended_at FROM rep_duty_sessions WHERE rep_user_id=$1
+        AND started_at <= $2::timestamptz + INTERVAL '10 minutes'
+        AND (ended_at IS NULL OR ended_at + INTERVAL '5 minutes' >= $2::timestamptz)
+        ORDER BY started_at DESC,id DESC`, [userId,point.updatedAt]);
+      return sessions.find((s)=>s.ended_at===null)?.id ?? sessions[0]?.id ?? null;
+    };
+    const storePoint = async (point,clientPointId,index=null) => {
+      const hash=trackingPayloadHash(point);
+      if(clientPointId) {
+        const receipt=await tx.queryOne('SELECT payload_sha256 FROM rep_gps_receipts WHERE user_id=$1 AND client_point_id=$2',[userId,clientPointId]);
+        if(receipt) { record(clientPointId,receipt.payload_sha256===hash?'duplicate':'rejected',receipt.payload_sha256===hash?null:'identity_conflict',index); return; }
+      }
+      const age=Date.now()-Date.parse(point.updatedAt);
+      if(age>90*24*60*60*1000) {record(clientPointId,'rejected','older_than_retention',index);return;}
+      if(age< -5*60*1000) {record(clientPointId,'rejected','future_timestamp',index);return;}
+      const originalSessionId=await sessionForPoint(point);
+      if(originalSessionId===null) {record(clientPointId,'rejected','no_duty_session',index);return;}
+      const workDate=businessDate(point.updatedAt);
+      const canonical=await tx.execute(`INSERT INTO rep_gps_points(user_id,duty_session_id,work_date,latitude,longitude,accuracy,speed,recorded_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,[userId,originalSessionId,workDate,point.latitude,point.longitude,point.accuracy,point.speed,point.updatedAt]);
+      const stored=await tx.queryOne(`SELECT id FROM rep_gps_points WHERE user_id=$1 AND recorded_at=$2 AND latitude=$3 AND longitude=$4 AND accuracy=$5 AND speed=$6`,
+        [userId,point.updatedAt,point.latitude,point.longitude,point.accuracy,point.speed]);
+      if(clientPointId&&stored) await tx.execute(`INSERT INTO rep_gps_receipts(user_id,client_point_id,payload_sha256,point_id)
+        VALUES($1,$2,$3,$4) ON CONFLICT(user_id,client_point_id) DO NOTHING`,[userId,clientPointId,hash,stored.id]);
+      if(Number(canonical.rowCount)>0) {
+        changedDates.add(workDate);
+        await tx.execute(`INSERT INTO rep_location_points(rep_user_id,duty_session_id,latitude,longitude,accuracy,captured_at)
+          VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(rep_user_id,captured_at) DO NOTHING`,
+        [userId,originalSessionId,point.latitude,point.longitude,point.accuracy,point.updatedAt]);
+        await tx.execute(`INSERT INTO rep_location_breadcrumbs(user_id,duty_session_id,work_date,latitude,longitude,accuracy,speed,recorded_at)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(user_id,recorded_at) DO NOTHING`,
+        [userId,originalSessionId,workDate,point.latitude,point.longitude,point.accuracy,point.speed,point.updatedAt]);
+        record(clientPointId,'accepted',null,index);
+      } else record(clientPointId,'duplicate',null,index);
+    };
+    for(const entry of trail) { if(entry.error) record(entry.clientPointId,'rejected','invalid_point',entry.index); else await storePoint(entry.point,entry.point.clientPointId,entry.index); }
+    let locationResult=null;
+    if(location) { const start=points.length; await storePoint(location,location.clientPointId??'location'); locationResult=points[start]; }
+    const latest=location??trail.filter((e)=>!e.error).map((e)=>e.point).sort((a,b)=>Date.parse(b.updatedAt)-Date.parse(a.updatedAt))[0]??null;
+    if(latest) await tx.execute(`UPDATE users SET is_online=1,last_location_json=CASE WHEN last_location_json IS NULL
+      OR (last_location_json::jsonb ->> 'updatedAt')::timestamptz <= $1::timestamptz THEN $2 ELSE last_location_json END
+      WHERE id=$3 AND role='rep' AND active=1 AND deleted_at IS NULL`,[latest.updatedAt,JSON.stringify(latest),userId]);
+    else if(transitionDuty&&!body.onDuty) await tx.execute("UPDATE users SET is_online=0 WHERE id=$1 AND role='rep'",[userId]);
+    for(const workDate of changedDates) await refreshRepStopsNeon(tx,userId,workDate);
+    return { onDuty:Boolean(session),acceptedPoints,duplicatePoints,rejectedPoints,points,locationResult,sessionId:session?Number(session.id):null };
+  });
 }
 
-export async function recordRepDeviceHeartbeatNeon(user, body = {}, executor = pgExecutor) {
+export async function syncRepLocationPingNeon(user,input,executor=pgExecutor) {
+  const body=requireObject(input);
+  allowOnlyKeys(body,['onDuty','location','trail','is_mock','mock_flag']);
+  return syncRepTrackingNeon(user,{...body,onDuty:body.onDuty??false},executor,{transitionDuty:false,restoreAttendanceDuty:true});
+}
+
+async function refreshRepStopsNeon(tx,userId,workDate) {
+  const rows=await tx.query(`SELECT id,latitude,longitude,accuracy,recorded_at FROM rep_location_breadcrumbs
+    WHERE user_id=$1 AND work_date=$2 ORDER BY recorded_at,id`,[userId,workDate]);
+  await tx.execute(`UPDATE rep_location_breadcrumbs SET is_stop=0,stop_duration_minutes=0,stop_arrived_at=NULL,stop_departed_at=NULL
+    WHERE user_id=$1 AND work_date=$2`,[userId,workDate]);
+  const segments=[]; let segment=[];
+  const finish=()=>{if(segment.length<2)return;const first=segment[0],last=segment.at(-1);
+    const minutes=Math.floor((Date.parse(last.recorded_at)-Date.parse(first.recorded_at))/60000);
+    if(minutes>=5)segments.push({ids:segment.map(p=>p.id),first,last,minutes});};
+  for(const point of rows){const anchor=segment[0],previous=segment.at(-1);
+    const gap=previous?Date.parse(point.recorded_at)-Date.parse(previous.recorded_at):0;
+    const distance=anchor?calculateDistanceMeters(Number(anchor.latitude),Number(anchor.longitude),Number(point.latitude),Number(point.longitude)):0;
+    const margin=Math.max(Number(anchor?.accuracy??0),Number(point.accuracy??0));
+    if(segment.length&&(gap>10*60*1000||Math.max(0,distance-margin)>50)){finish();segment=[];}segment.push(point);}
+  finish();
+  for(const stop of segments) for(const id of stop.ids) await tx.execute(`UPDATE rep_location_breadcrumbs SET is_stop=1,
+    stop_duration_minutes=$1,stop_arrived_at=$2,stop_departed_at=$3 WHERE id=$4`,[stop.minutes,stop.first.recorded_at,stop.last.recorded_at,id]);
+  return segments.length;
+}
+
+export async function recordRepDeviceHeartbeatNeon(rep, body, executor = pgExecutor) {
   if (executor === pgExecutor) await ensureNeonSchema();
-  const userId = Number(user.id);
-  const battery = Number.isFinite(Number(body.batteryLevel)) ? Number(body.batteryLevel) : null;
-  await executor.execute(
-    `INSERT INTO rep_device_heartbeats (rep_user_id, battery_level, network_type, app_version, payload_json, recorded_at)
-     VALUES ($1, $2, $3, $4, $5, NOW())`,
-    [
-      userId,
-      battery,
-      typeof body.networkType === 'string' ? body.networkType.slice(0, 64) : null,
-      typeof body.appVersion === 'string' ? body.appVersion.slice(0, 64) : null,
-      JSON.stringify(body ?? {}),
-    ],
-  ).catch(() => {});
-  return { success: true, ok: true, serverTime: new Date().toISOString() };
+  const { parameters, clockOffsetMs } = normalizeDeviceHeartbeat(rep, body);
+  let index = 0;
+  await executor.execute(writeHeartbeatSql.replace(/\?/g, () => "$" + (++index)), parameters);
+  const latestRelease = await executor.queryOne(latestHeartbeatReleaseSql);
+  return deviceHeartbeatResult(clockOffsetMs, latestRelease ? Number(latestRelease.version_code) : null);
 }

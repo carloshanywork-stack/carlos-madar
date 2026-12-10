@@ -76,13 +76,28 @@ function normalizeMaterialUnitKind(unit) {
   return 'piece';
 }
 
-function completeCutPlanInputs(input, database = db, clientId = null) {
-  const cutPlan = requireObject(input, 'cutPlan');
-  if (!cutPlan?.comparison) return cutPlan;
-  const materials = database.prepare(`SELECT id, code, stock, COALESCE(reserved_stock, 0) AS reserved_stock,
+export const cutPlanMaterialSql = `SELECT id, code, stock, COALESCE(reserved_stock, 0) AS reserved_stock,
       COALESCE(weighted_average_cost_cents, unit_cost_cents) AS cost_cents,
       width_mm, height_mm, thickness_mm, thickness_microns, family, type, color, finish
-    FROM materials WHERE active = 1 AND deleted_at IS NULL`).all();
+    FROM materials WHERE active = 1 AND deleted_at IS NULL`;
+export const cutPlanOffcutSql = `SELECT offcut.id, offcut.quantity, offcut.unit_cost_cents, offcut.status,
+            offcut.is_scrap, offcut.dimensions, offcut.origin_workshop_order_id,
+            offcut.material_kind, offcut.length_mm, offcut.width_mm, offcut.section_width_mm,
+            offcut.section_height_mm, offcut.thickness_microns AS offcut_thickness_microns,
+            offcut.color AS offcut_color, offcut.finish AS offcut_finish, offcut.tag_code,
+            offcut.valuation_status, offcut.valuation_reason, offcut.is_customer_owned, offcut.client_id,
+            COALESCE((SELECT SUM(reservation.reserved_quantity) FROM inventory_reservations reservation
+              WHERE reservation.offcut_id = offcut.id AND reservation.status = 'active'), 0) AS reserved_quantity,
+            origin.order_code AS origin_workshop_order_code, material.code AS material_code,
+            material.thickness_microns, material.color
+          FROM secondary_warehouse_offcuts offcut
+          LEFT JOIN materials material ON material.id = offcut.material_id
+          LEFT JOIN workshop_orders origin ON origin.id = offcut.origin_workshop_order_id
+          WHERE offcut.id = ?`;
+
+export function hydrateCutPlanInputs(input, materials, readOffcut, clientId = null) {
+  const cutPlan = requireObject(input, 'cutPlan');
+  if (!cutPlan?.comparison) return cutPlan;
   const byCode = new Map(materials.map((material) => [material.code, material]));
   const catalogSnapshot = { ...(cutPlan.catalogSnapshot ?? {}) };
   const catalogMaterials = Array.isArray(catalogSnapshot.materials) ? catalogSnapshot.materials : [];
@@ -114,20 +129,7 @@ function completeCutPlanInputs(input, database = db, clientId = null) {
       if (isOffcut) {
         const offcutId = Number(source.sourceId ?? source.id ?? /^OFFCUT-(\d+)$/.exec(String(source.barcode ?? ''))?.[1]);
         if (!Number.isSafeInteger(offcutId) || offcutId <= 0) return { ...source, _liveStatus: 'missing-identity' };
-        const liveOffcut = database.prepare(`SELECT offcut.quantity, offcut.unit_cost_cents, offcut.status,
-            offcut.is_scrap, offcut.dimensions, offcut.origin_workshop_order_id,
-            offcut.material_kind, offcut.length_mm, offcut.width_mm, offcut.section_width_mm,
-            offcut.section_height_mm, offcut.thickness_microns AS offcut_thickness_microns,
-            offcut.color AS offcut_color, offcut.finish AS offcut_finish, offcut.tag_code,
-            offcut.valuation_status, offcut.valuation_reason, offcut.is_customer_owned, offcut.client_id,
-            COALESCE((SELECT SUM(reservation.reserved_quantity) FROM inventory_reservations reservation
-              WHERE reservation.offcut_id = offcut.id AND reservation.status = 'active'), 0) AS reserved_quantity,
-            origin.order_code AS origin_workshop_order_code, material.code AS material_code,
-            material.thickness_microns, material.color
-          FROM secondary_warehouse_offcuts offcut
-          LEFT JOIN materials material ON material.id = offcut.material_id
-          LEFT JOIN workshop_orders origin ON origin.id = offcut.origin_workshop_order_id
-          WHERE offcut.id = ?`).get(offcutId);
+        const liveOffcut = readOffcut(offcutId);
         const ownerMatches = liveOffcut?.is_customer_owned !== 1
           || (clientId && Number(liveOffcut.client_id ?? 0) === Number(clientId));
         if (!liveOffcut || liveOffcut.status !== 'available' || liveOffcut.is_scrap === 1
@@ -180,6 +182,14 @@ function completeCutPlanInputs(input, database = db, clientId = null) {
   return { ...cutPlan, catalogSnapshot, stockSnapshot };
 }
 
+function completeCutPlanInputs(input, database = db, clientId = null) {
+  const cutPlan = requireObject(input, 'cutPlan');
+  if (!cutPlan.comparison) return cutPlan;
+  const materials = database.prepare(cutPlanMaterialSql).all();
+  const offcut = database.prepare(cutPlanOffcutSql);
+  return hydrateCutPlanInputs(cutPlan, materials, (id) => offcut.get(id), clientId);
+}
+
 export function calculateSignageJobEstimate(productType, specs = {}, targetMargin = 0.25, options = {}) {
   if (!PRODUCT_TYPES.includes(productType)) {
     throw new HttpError(400, `productType must be one of: ${PRODUCT_TYPES.join(', ')}.`);
@@ -199,6 +209,7 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
 
   if (productType === 'piece_calculator') {
     const estimate = calculatePieceCostEstimate(options.calculator ?? specs, {
+      ...options.pieceData,
       database,
       inventoryMode: 'catalog_only',
       pricingMode,
@@ -217,7 +228,7 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
   }
 
   if (productType === 'dimension_pricing' && options.cutPlan?.comparison) {
-    const completeCutPlan = completeCutPlanInputs(options.cutPlan, database, options.clientId);
+    const completeCutPlan = options.hydratedCutPlan ?? completeCutPlanInputs(options.cutPlan, database, options.clientId);
     const compareInput = {
       ...completeCutPlan,
       comparison: {
@@ -446,7 +457,9 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
         'cutPlan.materialCostCents',
       );
       const cutSheets = Number(activeCutPlan.sheetsRequired ?? activeCutPlan.totalSheets ?? 1);
-      const cutMat = database.prepare('SELECT id, code, name, unit, unit_cost_cents FROM materials WHERE id = ?').get(cutPlanMaterialId);
+      const cutMat = options.materialsById
+        ? options.materialsById.get(cutPlanMaterialId)
+        : database.prepare('SELECT id, code, name, unit, unit_cost_cents FROM materials WHERE id = ?').get(cutPlanMaterialId);
       materialCostCents += cutCostCents;
       seenMaterialIds.add(cutPlanMaterialId);
       breakdown.materials.push({
@@ -468,7 +481,7 @@ export function calculateSignageJobEstimate(productType, specs = {}, targetMargi
       if (seenMaterialIds.has(matId)) continue; // Prevent double-counting the same material or cut-plan material
       seenMaterialIds.add(matId);
 
-      const mat = database.prepare(`
+      const mat = options.materialsById ? options.materialsById.get(matId) : database.prepare(`
         SELECT * FROM materials WHERE id = ? AND deleted_at IS NULL
       `).get(matId);
       if (!mat) throw new HttpError(404, `الخامة رقم ${matId} غير موجودة في كتالوج المخزن.`);
@@ -607,7 +620,7 @@ const CUT_INPUT_KEYS = [
   'templateSnapshot', 'operationalReferences',
 ];
 
-function pickCutInputs(value) {
+export function pickCutInputs(value) {
   const body = requireObject(value, 'cutPlan');
   const unknown = Object.keys(body).find((key) => !CUT_INPUT_KEYS.includes(key));
   if (unknown) throw new HttpError(400, `Unsupported cut-plan field: ${unknown}.`);
@@ -622,11 +635,11 @@ function stableJson(value) {
   return JSON.stringify(value ?? null);
 }
 
-function fingerprint(value) {
+export function fingerprint(value) {
   return createHash('sha256').update(stableJson(value)).digest('hex');
 }
 
-function collectSourceEntries(stockSnapshot) {
+export function collectSourceEntries(stockSnapshot) {
   if (Array.isArray(stockSnapshot)) return stockSnapshot;
   const entries = [];
   for (const key of ['sources', 'sheets', 'remnants', 'profiles']) {
@@ -636,7 +649,7 @@ function collectSourceEntries(stockSnapshot) {
 }
 
 // What the preview saw: the price and availability of every code it consumed.
-function cutExpectations(inputs) {
+export function cutExpectations(inputs) {
   const prices = {};
   const availability = {};
   for (const material of Array.isArray(inputs.catalogSnapshot?.materials) ? inputs.catalogSnapshot.materials : []) {
@@ -677,6 +690,11 @@ function compareEstimateWithLive(database, payload) {
   const expected = payload.expectations ?? { prices: {}, availability: {} };
   const codes = [...new Set([...Object.keys(expected.prices ?? {}), ...Object.keys(expected.availability ?? {})])].sort();
   const live = liveMaterialState(database, codes);
+  return compareCutPlanExpectations(expected, live);
+}
+
+export function compareCutPlanExpectations(expected, live) {
+  const codes = [...new Set([...Object.keys(expected.prices ?? {}), ...Object.keys(expected.availability ?? {})])].sort();
   const changedPrices = [];
   const changedAvailability = [];
   const missing = [];

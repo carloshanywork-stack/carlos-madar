@@ -170,8 +170,9 @@ function materialDimensions(material) {
   return { widthMm: widthMm ? Number(widthMm) : null, heightMm: heightMm ? Number(heightMm) : null, thicknessMicrons };
 }
 
-function readConsumerReferences(material, database) {
+function readConsumerReferences(material, database, referencesByMaterial) {
   if (!material) return [];
+  if (referencesByMaterial) return referencesByMaterial.get(Number(material.id)) ?? [];
   const hasCatalogRef = Boolean(database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'material_catalog_reference_prices'").get());
   if (hasCatalogRef && material.catalog_id) {
     return database.prepare(`
@@ -247,7 +248,7 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
   let recipeSnapshot = null;
   let merged = { ...body };
   if (body.recipeCode) {
-    const recipe = getWorkshopRecipe(body.recipeCode, body.recipeVersion ?? null, database);
+    const recipe = options.recipe ?? getWorkshopRecipe(body.recipeCode, body.recipeVersion ?? null, database);
     recipeSnapshot = { code: recipe.code, version: recipe.version, label: recipe.label };
     const rp = recipe.payload ?? {};
     merged = {
@@ -319,7 +320,7 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
       continue;
     }
 
-    const mat = database.prepare(`
+    const mat = options.materialsByCode ? options.materialsByCode.get(code) : database.prepare(`
       SELECT m.*, COALESCE(m.reserved_stock, 0) AS reserved_stock
       FROM materials m
       WHERE m.code = ? AND m.active = 1 AND m.deleted_at IS NULL
@@ -349,7 +350,7 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
     const zeroStock = availableStock <= 0;
     const stockMetadata = inventoryMode === 'tracked' ? { availableStock, zeroStock } : {};
     const { unitCostCents, priceSource } = resolveMaterialCost(mat, comp.manualUnitCostCents);
-    const consumerReferences = readConsumerReferences(mat, database);
+    const consumerReferences = readConsumerReferences(mat, database, options.referencesByMaterial);
 
     if (priceSource === 'missing') {
       blockers.push({ code: 'MISSING_MATERIAL_PRICE', detail: `${mat.name} (${code})`, rowIndex: idx, fieldId: `calc-cut-cost-${idx}` });
@@ -535,9 +536,9 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
     const hasManualPrice = item.manualUnitCostCents !== undefined && item.manualUnitCostCents !== null && item.manualUnitCostCents !== '';
     if (!name && !matCode && !hasManualPrice) continue;
 
-    const mat = matCode
-      ? database.prepare('SELECT *, COALESCE(reserved_stock, 0) AS reserved_stock FROM materials WHERE code = ? AND active = 1 AND deleted_at IS NULL').get(matCode)
-      : null;
+    const mat = !matCode ? null : options.materialsByCode
+      ? options.materialsByCode.get(matCode)
+      : database.prepare('SELECT *, COALESCE(reserved_stock, 0) AS reserved_stock FROM materials WHERE code = ? AND active = 1 AND deleted_at IS NULL').get(matCode);
     if (matCode && !mat) {
       blockers.push({ code: 'MATERIAL_NOT_FOUND', detail: matCode });
       continue;
@@ -594,7 +595,7 @@ export function calculatePieceCostEstimate(input = {}, options = {}) {
       costCents: lineCostCents,
       priceSource,
       ...stockMetadata,
-      consumerReferences: mat ? readConsumerReferences(mat, database) : [],
+      consumerReferences: readConsumerReferences(mat, database, options.referencesByMaterial),
     });
   }
 

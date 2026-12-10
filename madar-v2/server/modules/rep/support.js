@@ -12,7 +12,8 @@ import { env } from '../../config/env.js';
 
 const categories = new Set(['bug', 'sync', 'location', 'camera', 'account', 'other']);
 const severities = new Set(['low', 'normal', 'high', 'critical']);
-const reportStatuses = new Set(['new', 'in_progress', 'resolved', 'closed']);
+export const REP_BUG_REPORT_STATUSES = new Set(['new', 'in_progress', 'resolved', 'closed']);
+const reportStatuses = REP_BUG_REPORT_STATUSES;
 const ATTACHMENT_PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const REDACTION_PATTERNS = [
   [/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]'],
@@ -59,6 +60,14 @@ function normalizeReport(input) {
     androidVersion: sanitizeText(body.androidVersion ?? 'unknown', 'androidVersion', 80),
     logs: sanitizeText(body.logs, 'logs', 24000),
   };
+}
+
+export function normalizeRepBugReport(input) {
+  return normalizeReport(input);
+}
+
+export function sanitizeRepSupportText(value, label, maxLength, options = {}) {
+  return sanitizeText(value, label, maxLength, options);
 }
 
 function addEvent(database, reportId, actorId, eventType, oldValues = null, newValues = null, note = null) {

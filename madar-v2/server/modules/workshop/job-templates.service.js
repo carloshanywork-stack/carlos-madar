@@ -30,7 +30,7 @@ function cleanPart(value, index) {
   return part;
 }
 
-function normalizePayload(value) {
+export function normalizePayload(value) {
   const body = requireObject(value, 'payload');
   allowOnlyKeys(body, ['family', 'kerfMm', 'rotationAllowed', 'parts']);
   const family = body.family ?? 'free';
@@ -50,7 +50,7 @@ function normalizePayload(value) {
   };
 }
 
-function rowToTemplate(row) {
+export function rowToTemplate(row) {
   const payload = JSON.parse(row.payload_json);
   if (Array.isArray(payload.parts)) {
     payload.parts = payload.parts.map((part) => {
@@ -180,7 +180,7 @@ const RECIPE_DIMENSION_UNITS = new Set(['mm', 'cm', 'm']);
 const RECIPE_CONSUMABLE_BASES = new Set(['per_product', 'per_batch', 'material_unit']);
 const RECIPE_OPERATION_MODES = new Set(['time', 'operation']);
 
-function cleanRecipePayload(value) {
+export function cleanRecipePayload(value) {
   const body = requireObject(value, 'payload');
   allowOnlyKeys(body, [
     'productCount', 'kerfMm', 'rotationAllowed',

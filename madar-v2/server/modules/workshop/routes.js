@@ -11,6 +11,7 @@ import { requestActorId } from '../actor.js';
 import { requireWorkshopMutationAccess, requireProcurementMutationAccess } from '../auth/authorization.js';
 import { financeAware as roleAware } from '../visibility.js';
 import { getInvoice } from '../finance/invoices.service.js';
+import { getInvoiceNeon } from '../finance/neon-invoices.js';
 import {
   createWorkshopOrder,
   getWorkshopDesign,
@@ -25,7 +26,49 @@ import {
   transitionWorkshopToReady,
 } from './service.js';
 import { getWorkshopOrderCosting, getWorkshopProfitabilitySummary } from './costing.js';
-import { getWorkshopProfitabilitySummaryNeon, listWorkshopOrdersNeon } from './neon-workshop.js';
+import { getWorkshopOrderCostingNeon, getWorkshopOrderTraceNeon } from './neon-costing.js';
+import {
+  createWorkshopOrderNeon,
+  createWorkshopQuotationNeon,
+  estimateWorkshopQuotationNeon,
+  approveWorkshopQuotationNeon,
+  rejectWorkshopQuotationNeon,
+  convertWorkshopQuotationToOrderNeon,
+  cancelWorkshopProductionPreparationNeon,
+  confirmWorkshopCutPlanOffcutsNeon,
+  confirmWorkshopCutPlanReturnsNeon,
+  createWorkshopJobTemplateNeon,
+  createWorkshopJobTemplateVersionNeon,
+  createWorkshopRecipeNeon,
+  createWorkshopRecipeVersionNeon,
+  deactivateWorkshopJobTemplateNeon,
+  deactivateWorkshopRecipeNeon,
+  duplicateWorkshopJobTemplateNeon,
+  duplicateWorkshopRecipeNeon,
+  deliverWorkshopOrderNeon,
+  downloadWorkshopDesignFileNeon,
+  getWorkshopCostingRatesNeon,
+  getWorkshopCutPlanOffcutStatusNeon,
+  getWorkshopOrderNeon,
+  getWorkshopOrderTravelerNeon,
+  getWorkshopProfitabilitySummaryNeon,
+  getWorkshopQuotationNeon,
+  listTechnicianJobsNeon,
+  listWorkshopJobTemplatesNeon,
+  listWorkshopOrdersNeon,
+  listWorkshopQuotationsNeon,
+  listWorkshopRecipesNeon,
+  logWorkshopStageActionNeon,
+  markWorkshopOrderReadyNeon,
+  setWorkshopArchiveMonthNeon,
+  submitWorkshopOrderForQaNeon,
+  submitWorkshopQualityInspectionNeon,
+  saveWorkshopProductionPreparationNeon,
+  startWorkshopProductionNeon,
+  updateWorkshopCostingRatesNeon,
+  uploadWorkshopDesignFileNeon,
+} from './neon-workshop.js';
+import { pgExecutor } from '../../database/neon-executor.js';
 import {
   approveQuotation,
   calculateSignageJobEstimate,
@@ -72,6 +115,18 @@ import {
   getWorkshopOrderTrace,
   cashPurchase,
 } from './procurement.service.js';
+import {
+  approvePurchaseOrderNeon,
+  cashPurchaseNeon,
+  createGoodsReceiptNeon,
+  createPurchaseOrderNeon,
+  createPurchaseRequestNeon,
+  listGoodsReceiptsNeon,
+  listPurchaseOrdersNeon,
+  listPurchaseRequestsNeon,
+  readGoodsReceiptNeon,
+  readPurchaseOrderNeon,
+} from './neon-procurement.js';
 
 export function requireWorkshopOrFinanceAccess(req, res, next) {
   if (!req.user) {
@@ -102,37 +157,43 @@ const designUpload = memoryUpload({
   { name: 'design', maxCount: 1 },
 ]);
 
-router.get('/job-templates', (req, res, next) => {
+router.get('/job-templates', asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) { res.json({ templates: await listWorkshopJobTemplatesNeon() }); return; }
   try {
     res.json({ templates: listWorkshopJobTemplates() });
   } catch (error) { next(error); }
-});
+}));
 
-router.get('/job-templates/manage', requireWorkshopMutationAccess, (req, res, next) => {
+router.get('/job-templates/manage', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) { res.json({ templates: await listWorkshopJobTemplatesNeon({ includeInactive: true }) }); return; }
   try {
     res.json({ templates: listWorkshopJobTemplates({ includeInactive: true }) });
   } catch (error) { next(error); }
-});
+}));
 
-router.post('/job-templates', requireWorkshopMutationAccess, (req, res, next) => {
+router.post('/job-templates', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) { res.status(201).json(await createWorkshopJobTemplateNeon(req.body, requestActorId(req))); return; }
   try { res.status(201).json(createWorkshopJobTemplate(req.body, requestActorId(req))); }
   catch (error) { next(error); }
-});
+}));
 
-router.post('/job-templates/:code/duplicate', requireWorkshopMutationAccess, (req, res, next) => {
+router.post('/job-templates/:code/duplicate', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) { res.status(201).json(await duplicateWorkshopJobTemplateNeon(req.params.code, req.body, requestActorId(req))); return; }
   try { res.status(201).json(duplicateWorkshopJobTemplate(req.params.code, req.body, requestActorId(req))); }
   catch (error) { next(error); }
-});
+}));
 
-router.post('/job-templates/:code/versions', requireWorkshopMutationAccess, (req, res, next) => {
+router.post('/job-templates/:code/versions', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) { res.status(201).json(await createWorkshopJobTemplateVersionNeon(req.params.code, req.body, requestActorId(req))); return; }
   try { res.status(201).json(createWorkshopJobTemplateVersion(req.params.code, req.body, requestActorId(req))); }
   catch (error) { next(error); }
-});
+}));
 
-router.post('/job-templates/:code/deactivate', requireWorkshopMutationAccess, (req, res, next) => {
+router.post('/job-templates/:code/deactivate', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) { res.json(await deactivateWorkshopJobTemplateNeon(req.params.code, requestActorId(req))); return; }
   try { res.json(deactivateWorkshopJobTemplate(req.params.code, requestActorId(req))); }
   catch (error) { next(error); }
-});
+}));
 
 const requireQuotationCreationAccess = requireRoles(
   ['admin', 'supervisor', 'operations', 'sales', 'finance', 'accountant'],
@@ -151,75 +212,86 @@ const requireWorkshopAnalyticsAccess = requireRoles(
   'صلاحية المتابعة أو الإدارة مطلوبة لعرض تقارير وتكاليف أوامر الورشة.',
 );
 
-router.get('/costing-rates', (req, res, next) => {
-  try { res.json(roleAware(getWorkshopCostingRates(), req)); }
-  catch (error) { next(error); }
-});
+router.get('/costing-rates', asyncHandler(async (req, res, next) => {
+  const rates = isNeonEnabled() ? await getWorkshopCostingRatesNeon() : getWorkshopCostingRates();
+  res.json(roleAware(rates, req));
+}));
 
-router.put('/costing-rates', requireFinanceOrAdmin, (req, res, next) => {
-  try { res.json(roleAware(updateWorkshopCostingRates(req.body, requestActorId(req)), req)); }
-  catch (error) { next(error); }
-});
+router.put('/costing-rates', requireFinanceOrAdmin, asyncHandler(async (req, res, next) => {
+  const rates = isNeonEnabled()
+    ? await updateWorkshopCostingRatesNeon(req.body, requestActorId(req))
+    : updateWorkshopCostingRates(req.body, requestActorId(req));
+  res.json(roleAware(rates, req));
+}));
 
-router.get('/recipes', (req, res, next) => {
+router.get('/recipes', asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) { res.json({ recipes: await listWorkshopRecipesNeon() }); return; }
   try { res.json({ recipes: listWorkshopRecipes() }); }
   catch (error) { next(error); }
-});
+}));
 
-router.get('/recipes/manage', requireWorkshopMutationAccess, (req, res, next) => {
+router.get('/recipes/manage', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) { res.json({ recipes: await listWorkshopRecipesNeon({ includeInactive: true }) }); return; }
   try { res.json({ recipes: listWorkshopRecipes({ includeInactive: true }) }); }
   catch (error) { next(error); }
-});
+}));
 
-router.post('/recipes', requireWorkshopMutationAccess, (req, res, next) => {
+router.post('/recipes', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) { res.status(201).json(await createWorkshopRecipeNeon(req.body, requestActorId(req))); return; }
   try { res.status(201).json(createWorkshopRecipe(req.body, requestActorId(req))); }
   catch (error) { next(error); }
-});
+}));
 
-router.post('/recipes/:code/versions', requireWorkshopMutationAccess, (req, res, next) => {
+router.post('/recipes/:code/versions', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) { res.status(201).json(await createWorkshopRecipeVersionNeon(req.params.code, req.body, requestActorId(req))); return; }
   try { res.status(201).json(createWorkshopRecipeVersion(req.params.code, req.body, requestActorId(req))); }
   catch (error) { next(error); }
-});
+}));
 
-router.post('/recipes/:code/duplicate', requireWorkshopMutationAccess, (req, res, next) => {
+router.post('/recipes/:code/duplicate', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) { res.status(201).json(await duplicateWorkshopRecipeNeon(req.params.code, req.body, requestActorId(req))); return; }
   try { res.status(201).json(duplicateWorkshopRecipe(req.params.code, req.body, requestActorId(req))); }
   catch (error) { next(error); }
-});
+}));
 
-router.post('/recipes/:code/deactivate', requireWorkshopMutationAccess, (req, res, next) => {
+router.post('/recipes/:code/deactivate', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) { res.json(await deactivateWorkshopRecipeNeon(req.params.code, requestActorId(req))); return; }
   try { res.json(deactivateWorkshopRecipe(req.params.code, requestActorId(req))); }
   catch (error) { next(error); }
-});
+}));
 
 // --- Quotations & Product Cost Calculator ---
 router.get('/quotations', (req, res, next) => {
   try {
-    res.json(roleAware(listQuotations(undefined, req.query), req));
+    const result = isNeonEnabled()
+      ? listWorkshopQuotationsNeon(req.query)
+      : listQuotations(undefined, req.query);
+    Promise.resolve(result).then((rows) => res.json(roleAware(rows, req))).catch(next);
   } catch (error) {
     next(error);
   }
 });
 
-router.post('/quotations/estimate-preview', (req, res, next) => {
-  try {
-    const result = calculateSignageJobEstimate(
-      req.body.productType,
-      req.body.specifications,
-      req.body.targetMargin,
-      {
-        pricingMode: req.body.pricingMode,
-        manualNetSalePriceCents: req.body.manualNetSalePriceCents,
-        cutPlan: req.body.cutPlan,
-        calculator: req.body.calculator,
-        salesTaxRateBps: req.body.salesTaxRateBps,
-        clientId: req.body.clientId,
-      },
-    );
-    res.json(roleAware(result, req));
-  } catch (error) {
-    next(error);
+router.post('/quotations/estimate-preview', asyncHandler(async (req, res) => {
+  if (isNeonEnabled()) {
+    res.json(roleAware(await estimateWorkshopQuotationNeon(req.body), req));
+    return;
   }
-});
+  const result = calculateSignageJobEstimate(
+    req.body.productType,
+    req.body.specifications,
+    req.body.targetMargin,
+    {
+      pricingMode: req.body.pricingMode,
+      manualNetSalePriceCents: req.body.manualNetSalePriceCents,
+      cutPlan: req.body.cutPlan,
+      calculator: req.body.calculator,
+      salesTaxRateBps: req.body.salesTaxRateBps,
+      clientId: req.body.clientId,
+    },
+  );
+  res.json(roleAware(result, req));
+}));
 
 router.post('/cut-plan/preview', (req, res, next) => {
   try {
@@ -231,6 +303,7 @@ router.post('/cut-plan/preview', (req, res, next) => {
 });
 
 router.post('/quotations', requireQuotationCreationAccess, (req, res, next) => {
+  if (isNeonEnabled()) { createWorkshopQuotationNeon(req.body, requestActorId(req)).then((value) => res.status(201).json(roleAware(value, req))).catch(next); return; }
   try {
     res.status(201).json(roleAware(createQuotation(req.body, requestActorId(req)), req));
   } catch (error) {
@@ -240,13 +313,22 @@ router.post('/quotations', requireQuotationCreationAccess, (req, res, next) => {
 
 router.get('/quotations/:id', (req, res, next) => {
   try {
-    res.json(roleAware(getQuotation(req.params.id), req));
+    const result = isNeonEnabled() ? getWorkshopQuotationNeon(req.params.id) : getQuotation(req.params.id);
+    Promise.resolve(result).then((quotation) => res.json(roleAware(quotation, req))).catch(next);
   } catch (error) {
     next(error);
   }
 });
 
 router.post('/quotations/:id/approve', requireQuotationDecisionAccess, (req, res, next) => {
+  if (isNeonEnabled()) {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const unknown = Object.keys(body).find((key) => !['cutPlan', 'overrideReason', 'cutPlanOverrideReason', 'taxRateBps'].includes(key));
+    if (unknown) { next(new HttpError(400, `Unsupported approval field: ${unknown}.`)); return; }
+    approveWorkshopQuotationNeon(req.params.id, { ...body, overrideReason: body.overrideReason ?? body.cutPlanOverrideReason }, requestActorId(req))
+      .then((value) => res.json(roleAware(value, req))).catch(next);
+    return;
+  }
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const unknown = Object.keys(body).find((key) => !['cutPlan', 'overrideReason', 'cutPlanOverrideReason', 'taxRateBps'].includes(key));
@@ -263,6 +345,14 @@ router.post('/quotations/:id/approve', requireQuotationDecisionAccess, (req, res
 });
 
 router.post('/quotations/:id/reject', requireQuotationDecisionAccess, (req, res, next) => {
+  if (isNeonEnabled()) {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const unknown = Object.keys(body).find((key) => !['reason'].includes(key));
+    if (unknown) { next(new HttpError(400, `Unsupported rejection field: ${unknown}.`)); return; }
+    rejectWorkshopQuotationNeon(req.params.id, { reason: body.reason }, requestActorId(req))
+      .then((value) => res.json(roleAware(value, req))).catch(next);
+    return;
+  }
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const unknown = Object.keys(body).find((key) => !['reason'].includes(key));
@@ -277,6 +367,11 @@ router.post('/quotations/:id/reject', requireQuotationDecisionAccess, (req, res,
 });
 
 router.post('/quotations/:id/convert-to-order', requireWorkshopMutationAccess, (req, res, next) => {
+  if (isNeonEnabled()) {
+    convertWorkshopQuotationToOrderNeon(req.params.id, req.body, requestActorId(req))
+      .then((result) => res.status(result.alreadyConverted ? 200 : 201).json(roleAware(result, req))).catch(next);
+    return;
+  }
   try {
     const result = convertQuotationToWorkshopOrder(req.params.id, req.body, requestActorId(req));
     res.status(result.alreadyConverted ? 200 : 201).json(roleAware(result, req));
@@ -286,6 +381,12 @@ router.post('/quotations/:id/convert-to-order', requireWorkshopMutationAccess, (
 });
 
 router.post('/orders/convert', requireWorkshopMutationAccess, (req, res, next) => {
+  if (isNeonEnabled()) {
+    const quotationId = req.body?.quotationId ?? req.body?.quotation_id;
+    convertWorkshopQuotationToOrderNeon(quotationId, req.body, requestActorId(req))
+      .then((result) => res.status(result.alreadyConverted ? 200 : 201).json(roleAware(result, req))).catch(next);
+    return;
+  }
   try {
     const quotationId = req.body?.quotationId ?? req.body?.quotation_id;
     const result = convertQuotationToWorkshopOrder(quotationId, req.body, requestActorId(req));
@@ -296,15 +397,30 @@ router.post('/orders/convert', requireWorkshopMutationAccess, (req, res, next) =
 });
 
 // --- Technician Workbench Endpoints ---
-router.get('/technician/jobs', (req, res, next) => {
+router.get('/technician/jobs', asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    res.json(roleAware(await listTechnicianJobsNeon(req.user), req));
+    return;
+  }
   try {
     res.json(roleAware(listTechnicianJobs(req.user), req));
   } catch (error) {
-    next(error);
+    throw error;
   }
-});
+}));
 
-router.post('/orders/:id/stage-log', requireWorkshopExecutionAccess, (req, res, next) => {
+router.post('/orders/:id/stage-log', requireWorkshopExecutionAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    if (req.user?.role === 'technician') {
+      const employee = await pgExecutor.queryOne('SELECT id FROM employees WHERE user_id = $1 AND active = 1 AND deleted_at IS NULL', [req.user.id]);
+      const assigned = employee && await pgExecutor.queryOne(
+        'SELECT 1 FROM workshop_order_technicians WHERE order_id = $1 AND employee_id = $2', [req.params.id, employee.id],
+      );
+      if (!assigned) throw new HttpError(403, 'Technicians can only log time for assigned jobs.');
+    }
+    res.status(201).json(roleAware(await logWorkshopStageActionNeon(req.params.id, req.user, req.body), req));
+    return;
+  }
   try {
     if (req.user && req.user.role === 'technician') {
       const emp = db.prepare('SELECT id FROM employees WHERE user_id = ? AND active = 1 AND deleted_at IS NULL').get(req.user.id);
@@ -320,11 +436,15 @@ router.post('/orders/:id/stage-log', requireWorkshopExecutionAccess, (req, res, 
     }
     res.status(201).json(roleAware(logStageAction(req.params.id, req.user, req.body), req));
   } catch (error) {
-    next(error);
+    throw error;
   }
-});
+}));
 
-router.post('/orders/:id/qa-submit', requireWorkshopExecutionAccess, (req, res, next) => {
+router.post('/orders/:id/qa-submit', requireWorkshopExecutionAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    res.json(await submitWorkshopOrderForQaNeon(req.params.id, req.user, req.body));
+    return;
+  }
   try {
     if (!req.user) {
       res.status(401).json({ error: 'Authentication is required.' });
@@ -395,11 +515,15 @@ router.post('/orders/:id/qa-submit', requireWorkshopExecutionAccess, (req, res, 
       message: 'تم إرسال الأمر بنجاح لمراجعة واعتماد الجودة.',
     });
   } catch (error) {
-    next(error);
+    throw error;
   }
-});
+}));
 
-router.post('/orders/:id/qa-review', requireSupervisorOrAdmin, (req, res, next) => {
+router.post('/orders/:id/qa-review', requireSupervisorOrAdmin, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    res.json(roleAware(await submitWorkshopQualityInspectionNeon(req.params.id, req.user, req.body), req));
+    return;
+  }
   try {
     if (req.user && req.user.role === 'technician') {
       res.status(403).json({ error: 'Technicians cannot approve quality inspections; supervisor or admin access required.' });
@@ -407,12 +531,12 @@ router.post('/orders/:id/qa-review', requireSupervisorOrAdmin, (req, res, next) 
     }
     res.json(roleAware(submitOrderQualityInspection(req.params.id, req.user, req.body), req));
   } catch (error) {
-    next(error);
+    throw error;
   }
-});
+}));
 
 // --- Existing Workshop Orders ---
-router.get('/orders', asyncHandler(async (req, res) => {
+router.get('/orders', asyncHandler(async (req, res, next) => {
   if (req.user && req.user.role === 'technician') {
     res.status(403).json({ error: 'Technicians can only access assigned jobs via /api/workshop/technician/jobs.' });
     return;
@@ -423,53 +547,87 @@ router.get('/orders', asyncHandler(async (req, res) => {
   res.json(roleAware(orders, req));
 }));
 
-router.patch('/orders/:id/archive-month', requireAdmin, (req, res, next) => {
+router.patch('/orders/:id/archive-month', requireAdmin, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    res.json(await setWorkshopArchiveMonthNeon(req.params.id, req.body, requestActorId(req)));
+    return;
+  }
   try { res.json(setOrderArchiveMonth('workshop', req.params.id, req.body, requestActorId(req))); }
-  catch (error) { next(error); }
-});
+  catch (error) { throw error; }
+}));
 
-router.post('/orders', requireWorkshopMutationAccess, (req, res, next) => {
+router.post('/orders', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    res.status(201).json(roleAware(await createWorkshopOrderNeon(req.body, requestActorId(req)), req));
+    return;
+  }
   try {
     res.status(201).json(roleAware(createWorkshopOrder(req.body, requestActorId(req)), req));
   } catch (error) {
-    next(error);
+    throw error;
   }
-});
+}));
 
-router.post('/orders/:id/designs', requireWorkshopMutationAccess, designUpload, asyncHandler(async (req, res) => {
+router.post('/orders/:id/designs', requireWorkshopMutationAccess, designUpload, asyncHandler(async (req, res, next) => {
   const files = [...(req.files?.file ?? []), ...(req.files?.design ?? [])];
   if (files.length !== 1) {
     res.status(400).json({ error: 'Upload exactly one vector file using the file field.' });
     return;
   }
-  res.status(201).json(await saveWorkshopDesign(req.params.id, files[0], requestActorId(req)));
+  const result = isNeonEnabled()
+    ? await uploadWorkshopDesignFileNeon(req.params.id, files[0], requestActorId(req))
+    : await saveWorkshopDesign(req.params.id, files[0], requestActorId(req));
+  res.status(201).json(result);
 }));
 
-router.put('/orders/:id/production-preparation', requireWorkshopMutationAccess, (req, res, next) => {
+router.put('/orders/:id/production-preparation', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    res.json(roleAware(await saveWorkshopProductionPreparationNeon(req.params.id, req.body, requestActorId(req)), req));
+    return;
+  }
   try {
     res.json(roleAware(saveProductionPreparation(req.params.id, req.body, requestActorId(req)), req));
   } catch (error) {
-    next(error);
+    throw error;
   }
-});
+}));
 
-router.post('/orders/:id/start-production', requireWorkshopMutationAccess, (req, res, next) => {
+router.post('/orders/:id/start-production', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    res.json(roleAware(await startWorkshopProductionNeon(req.params.id, requestActorId(req)), req));
+    return;
+  }
   try {
     res.json(roleAware(startWorkshopProduction(req.params.id, requestActorId(req)), req));
   } catch (error) {
-    next(error);
+    throw error;
   }
-});
+}));
 
-router.post('/orders/:id/cancel-production-preparation', requireWorkshopMutationAccess, (req, res, next) => {
+router.post('/orders/:id/cancel-production-preparation', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    res.json(roleAware(await cancelWorkshopProductionPreparationNeon(req.params.id, requestActorId(req)), req));
+    return;
+  }
   try {
     res.json(roleAware(cancelProductionPreparation(req.params.id, requestActorId(req)), req));
   } catch (error) {
-    next(error);
+    throw error;
   }
-});
+}));
 
-router.get('/orders/:id/cut-plan-offcuts', (req, res, next) => {
+router.get('/orders/:id/cut-plan-offcuts', asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    if (req.user?.role === 'technician') {
+      const employee = await pgExecutor.queryOne('SELECT id FROM employees WHERE user_id = $1 AND active = 1 AND deleted_at IS NULL', [req.user.id]);
+      const assigned = employee && await pgExecutor.queryOne(
+        'SELECT 1 FROM workshop_order_technicians WHERE order_id = $1 AND employee_id = $2', [req.params.id, employee.id],
+      );
+      if (!assigned) throw new HttpError(403, 'Technicians can only access their assigned jobs.');
+    }
+    res.json(await getWorkshopCutPlanOffcutStatusNeon(req.params.id));
+    return;
+  }
   try {
     if (req.user?.role === 'technician') {
       const employee = db.prepare('SELECT id FROM employees WHERE user_id = ? AND active = 1 AND deleted_at IS NULL').get(req.user.id);
@@ -482,19 +640,24 @@ router.get('/orders/:id/cut-plan-offcuts', (req, res, next) => {
     }
     res.json(getWorkshopCutPlanOffcutStatus(req.params.id));
   } catch (error) {
-    next(error);
+    throw error;
   }
-});
+}));
 
-router.post('/orders/:id/confirm-cut-plan-offcuts', requireWorkshopMutationAccess, (req, res, next) => {
+router.post('/orders/:id/confirm-cut-plan-offcuts', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    res.json(await confirmWorkshopCutPlanOffcutsNeon(req.params.id, requestActorId(req)));
+    return;
+  }
   try {
     res.json(confirmWorkshopCutPlanOffcuts(req.params.id, requestActorId(req)));
   } catch (error) {
-    next(error);
+    throw error;
   }
-});
+}));
 
 router.post('/orders/:id/confirm-cut-plan-returns', requireWorkshopMutationAccess, (req, res, next) => {
+  if (isNeonEnabled()) { confirmWorkshopCutPlanReturnsNeon(req.params.id, req.body, requestActorId(req)).then((value) => res.json(value)).catch(next); return; }
   try {
     res.json(roleAware(confirmWorkshopCutPlanReturns(req.params.id, req.body, requestActorId(req)), req));
   } catch (error) {
@@ -502,25 +665,51 @@ router.post('/orders/:id/confirm-cut-plan-returns', requireWorkshopMutationAcces
   }
 });
 
-router.post('/orders/:id/ready', requireWorkshopMutationAccess, (req, res, next) => {
+router.post('/orders/:id/ready', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    res.json(roleAware(await markWorkshopOrderReadyNeon(req.params.id, req.body, requestActorId(req)), req));
+    return;
+  }
   try {
     res.json(roleAware(transitionWorkshopToReady(req.params.id, req.body, requestActorId(req)), req));
   } catch (error) {
-    next(error);
+    throw error;
   }
-});
+}));
 
-router.post('/orders/:id/deliver', requireWorkshopMutationAccess, (req, res, next) => {
+router.post('/orders/:id/deliver', requireWorkshopMutationAccess, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    res.json(roleAware(await deliverWorkshopOrderNeon(req.params.id, req.body, requestActorId(req)), req));
+    return;
+  }
   try {
     res.json(roleAware(transitionWorkshopToDelivered(req.params.id, req.body, requestActorId(req)), req));
   } catch (error) {
-    next(error);
+    throw error;
   }
-});
+}));
 
 router.get('/designs/:fileId/download', asyncHandler(async (req, res, next) => {
   if (!req.user) {
     res.status(401).json({ error: 'Authentication is required to download design files.' });
+    return;
+  }
+  if (isNeonEnabled()) {
+    const metadata = await pgExecutor.queryOne('SELECT id, order_id, original_name FROM workshop_design_files WHERE id = $1', [req.params.fileId]);
+    if (!metadata) throw new HttpError(404, 'Design file was not found.');
+    if (req.user.role === 'technician') {
+      const employee = await pgExecutor.queryOne(
+        'SELECT id FROM employees WHERE user_id = $1 AND active = 1 AND deleted_at IS NULL', [req.user.id],
+      );
+      const assigned = employee && await pgExecutor.queryOne(
+        'SELECT 1 FROM workshop_order_technicians WHERE order_id = $1 AND employee_id = $2', [metadata.order_id, employee.id],
+      );
+      if (!assigned) throw new HttpError(403, 'Technicians can only download drawings for assigned jobs.');
+    }
+    const file = await downloadWorkshopDesignFileNeon(req.params.fileId);
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.attachment(safeOriginalName(file.original_name));
+    res.send(file.buffer);
     return;
   }
   const file = getWorkshopDesign(req.params.fileId);
@@ -543,31 +732,39 @@ router.get('/designs/:fileId/download', asyncHandler(async (req, res, next) => {
   });
 }));
 
-router.get('/profitability', requireWorkshopAnalyticsAccess, asyncHandler(async (req, res) => {
+router.get('/profitability', requireWorkshopAnalyticsAccess, asyncHandler(async (req, res, next) => {
   const summary = isNeonEnabled()
     ? await getWorkshopProfitabilitySummaryNeon()
     : getWorkshopProfitabilitySummary();
   res.json(roleAware(summary, req));
 }));
 
-router.get('/orders/:id/costing', requireWorkshopAnalyticsAccess, (req, res, next) => {
-  try {
-    res.json(roleAware(getWorkshopOrderCosting(req.params.id), req));
-  } catch (error) {
-    next(error);
-  }
-});
+router.get('/orders/:id/costing', requireWorkshopAnalyticsAccess, asyncHandler(async (req, res) => {
+  const result = isNeonEnabled() ? await getWorkshopOrderCostingNeon(req.params.id) : getWorkshopOrderCosting(req.params.id);
+  res.json(roleAware(result, req));
+}));
 
-router.get('/orders/:id/trace', requireWorkshopAnalyticsAccess, (req, res, next) => {
-  try {
-    res.json(roleAware(getWorkshopOrderTrace(req.params.id), req));
-  } catch (error) {
-    next(error);
-  }
-});
+router.get('/orders/:id/trace', requireWorkshopAnalyticsAccess, asyncHandler(async (req, res) => {
+  const result = isNeonEnabled() ? await getWorkshopOrderTraceNeon(req.params.id) : getWorkshopOrderTrace(req.params.id);
+  res.json(roleAware(result, req));
+}));
 
 router.get('/orders/:id/traveler', (req, res, next) => {
   try {
+    if (isNeonEnabled()) {
+      getWorkshopOrderTravelerNeon(req.params.id).then((traveler) => {
+        if (req.user?.role === 'technician') {
+          return pgExecutor.queryOne('SELECT id FROM employees WHERE user_id=$1 AND active=1 AND deleted_at IS NULL', [req.user.id])
+            .then((employee) => employee && pgExecutor.queryOne('SELECT 1 FROM workshop_order_technicians WHERE order_id=$1 AND employee_id=$2', [req.params.id, employee.id]))
+            .then((assigned) => {
+              if (!assigned) return res.status(403).json({ error: 'Technicians can only access the traveler for their assigned jobs.' });
+              return res.json(traveler);
+            });
+        }
+        return res.json(traveler);
+      }).catch(next);
+      return;
+    }
     if (req.user?.role === 'technician') {
       const employee = db.prepare('SELECT id FROM employees WHERE user_id = ? AND active = 1 AND deleted_at IS NULL').get(req.user.id);
       const assigned = employee && db.prepare('SELECT 1 FROM workshop_order_technicians WHERE order_id = ? AND employee_id = ?')
@@ -585,6 +782,7 @@ router.get('/orders/:id/traveler', (req, res, next) => {
 
 // --- Procurement & Goods Receipts ---
 router.post('/procurement/requests', requireProcurementMutationAccess, (req, res, next) => {
+  if (isNeonEnabled()) { createPurchaseRequestNeon(req.body, requestActorId(req)).then((value) => res.status(201).json(value)).catch(next); return; }
   try {
     res.status(201).json(createPurchaseRequest(req.body, requestActorId(req)));
   } catch (error) {
@@ -593,6 +791,7 @@ router.post('/procurement/requests', requireProcurementMutationAccess, (req, res
 });
 
 router.get('/procurement/requests', (req, res, next) => {
+  if (isNeonEnabled()) { listPurchaseRequestsNeon(req.query).then((value) => res.json(value)).catch(next); return; }
   try {
     res.json(listPurchaseRequests(req.query));
   } catch (error) {
@@ -601,6 +800,7 @@ router.get('/procurement/requests', (req, res, next) => {
 });
 
 router.post('/procurement/orders', requireProcurementMutationAccess, (req, res, next) => {
+  if (isNeonEnabled()) { createPurchaseOrderNeon(req.body, requestActorId(req)).then((value) => res.status(201).json(value)).catch(next); return; }
   try {
     res.status(201).json(createPurchaseOrder(req.body, requestActorId(req)));
   } catch (error) {
@@ -609,6 +809,7 @@ router.post('/procurement/orders', requireProcurementMutationAccess, (req, res, 
 });
 
 router.get('/procurement/orders', (req, res, next) => {
+  if (isNeonEnabled()) { listPurchaseOrdersNeon(req.query).then((value) => res.json(value)).catch(next); return; }
   try {
     res.json(listPurchaseOrders(req.query));
   } catch (error) {
@@ -617,6 +818,7 @@ router.get('/procurement/orders', (req, res, next) => {
 });
 
 router.get('/procurement/orders/:id', (req, res, next) => {
+  if (isNeonEnabled()) { readPurchaseOrderNeon(req.params.id).then((value) => res.json(value)).catch(next); return; }
   try {
     res.json(readPurchaseOrder(req.params.id));
   } catch (error) {
@@ -625,6 +827,7 @@ router.get('/procurement/orders/:id', (req, res, next) => {
 });
 
 router.post('/procurement/orders/:id/approve', requireProcurementMutationAccess, (req, res, next) => {
+  if (isNeonEnabled()) { approvePurchaseOrderNeon(req.params.id, requestActorId(req)).then((value) => res.json(value)).catch(next); return; }
   try {
     res.json(approvePurchaseOrder(req.params.id, requestActorId(req)));
   } catch (error) {
@@ -633,6 +836,7 @@ router.post('/procurement/orders/:id/approve', requireProcurementMutationAccess,
 });
 
 router.post('/procurement/receipts', requireProcurementMutationAccess, (req, res, next) => {
+  if (isNeonEnabled()) { createGoodsReceiptNeon(req.body, requestActorId(req)).then((value) => res.status(201).json(value)).catch(next); return; }
   try {
     res.status(201).json(createGoodsReceipt(req.body, requestActorId(req)));
   } catch (error) {
@@ -641,6 +845,7 @@ router.post('/procurement/receipts', requireProcurementMutationAccess, (req, res
 });
 
 router.get('/procurement/receipts', (req, res, next) => {
+  if (isNeonEnabled()) { listGoodsReceiptsNeon(req.query).then((value) => res.json(value)).catch(next); return; }
   try {
     res.json(listGoodsReceipts(req.query));
   } catch (error) {
@@ -649,6 +854,7 @@ router.get('/procurement/receipts', (req, res, next) => {
 });
 
 router.get('/procurement/receipts/:id', (req, res, next) => {
+  if (isNeonEnabled()) { readGoodsReceiptNeon(req.params.id).then((value) => res.json(value)).catch(next); return; }
   try {
     res.json(readGoodsReceipt(req.params.id));
   } catch (error) {
@@ -657,6 +863,7 @@ router.get('/procurement/receipts/:id', (req, res, next) => {
 });
 
 router.post('/procurement/cash-purchase', requireWorkshopOrFinanceAccess, (req, res, next) => {
+  if (isNeonEnabled()) { cashPurchaseNeon(req.body, requestActorId(req)).then((value) => res.status(201).json(value)).catch(next); return; }
   try {
     res.status(201).json(cashPurchase(req.body, requestActorId(req)));
   } catch (error) {
@@ -664,16 +871,36 @@ router.post('/procurement/cash-purchase', requireWorkshopOrFinanceAccess, (req, 
   }
 });
 
-router.get('/orders/:id/invoice', requireFinanceOrAdmin, (req, res, next) => {
+router.get('/orders/:id/invoice', requireFinanceOrAdmin, asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    const order = await pgExecutor.queryOne('SELECT sales_invoice_id FROM workshop_orders WHERE id = $1 AND deleted_at IS NULL', [req.params.id]);
+    if (!order) throw new HttpError(404, 'Workshop order was not found.');
+    if (!order.sales_invoice_id) throw new HttpError(404, 'No invoice is linked to this workshop order.');
+    res.json(await getInvoiceNeon(order.sales_invoice_id));
+    return;
+  }
   try {
     const order = db.prepare('SELECT sales_invoice_id FROM workshop_orders WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
     if (!order) throw new HttpError(404, 'Workshop order was not found.');
     if (!order.sales_invoice_id) throw new HttpError(404, 'No invoice is linked to this workshop order.');
     res.json(getInvoice(order.sales_invoice_id));
-  } catch (error) { next(error); }
-});
+  } catch (error) { throw error; }
+}));
 
-router.get('/orders/:id', (req, res, next) => {
+router.get('/orders/:id', asyncHandler(async (req, res, next) => {
+  if (isNeonEnabled()) {
+    if (req.user?.role === 'technician') {
+      const employee = await pgExecutor.queryOne(
+        'SELECT id FROM employees WHERE user_id = $1 AND active = 1 AND deleted_at IS NULL', [req.user.id],
+      );
+      const assigned = employee && await pgExecutor.queryOne(
+        'SELECT 1 FROM workshop_order_technicians WHERE order_id = $1 AND employee_id = $2', [req.params.id, employee.id],
+      );
+      if (!assigned) throw new HttpError(403, 'Technicians can only access their assigned jobs.');
+    }
+    res.json(roleAware(await getWorkshopOrderNeon(req.params.id), req));
+    return;
+  }
   try {
     if (req.user && req.user.role === 'technician') {
       const emp = db.prepare('SELECT id FROM employees WHERE user_id = ? AND active = 1 AND deleted_at IS NULL').get(req.user.id);
@@ -691,6 +918,6 @@ router.get('/orders/:id', (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+}));
 
 export default router;

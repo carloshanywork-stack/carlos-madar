@@ -211,7 +211,12 @@ function extractZipEntry(zipfile, entry, destinationPath) {
   });
 }
 
-export async function readTripZip(zipPath, { tempDirectory, onProgress } = {}) {
+export async function readTripZip(zipPath, {
+  tempDirectory,
+  onProgress,
+  maxUncompressedBytes = MAX_ZIP_UNCOMPRESSED_BYTES,
+  maxFileBytes = MAX_ZIP_FILE_BYTES,
+} = {}) {
   if (typeof zipPath !== 'string' || !zipPath || typeof tempDirectory !== 'string' || !tempDirectory) {
     throw new HttpError(400, 'A trip ZIP file and a temporary processing directory are required.');
   }
@@ -272,7 +277,7 @@ export async function readTripZip(zipPath, { tempDirectory, onProgress } = {}) {
 
         const extension = extname(path.clean).toLowerCase();
         uncompressedBytes += entry.uncompressedSize;
-        if (uncompressedBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+        if (uncompressedBytes > maxUncompressedBytes) {
           return fail(new HttpError(413, 'The trip ZIP expands beyond the 20 GB processing limit.'));
         }
         if (path.segments.some((segment) => segment.toLocaleLowerCase('en') === '.incoming')) {
@@ -285,7 +290,7 @@ export async function readTripZip(zipPath, { tempDirectory, onProgress } = {}) {
           zipfile.readEntry();
           return;
         }
-        if (entry.uncompressedSize > MAX_ZIP_FILE_BYTES) {
+        if (entry.uncompressedSize > maxFileBytes) {
           return fail(new HttpError(413, 'A photo in the trip ZIP exceeds the 200 MB limit.'));
         }
 
@@ -380,6 +385,7 @@ function filenameTimestamp(filename) {
 }
 
 export async function photoTimestamp(photo) {
+  if (Number.isFinite(photo?.resolvedTimestamp)) return photo.resolvedTimestamp;
   let exifTimestamp = null;
   try {
     const metadata = await sharp(photo.sourceAbsolutePath ?? photo.buffer, { failOn: 'none' }).metadata();

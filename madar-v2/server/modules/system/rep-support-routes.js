@@ -5,6 +5,7 @@ import { stat } from 'node:fs/promises';
 import rateLimit from 'express-rate-limit';
 import XLSX from 'xlsx';
 import { db } from '../../database/connection.js';
+import { isNeonEnabled } from '../../database/neon-init.js';
 import { requireAdmin, requireSupervisorOrAdmin } from '../auth/authorization.js';
 import { asyncHandler, HttpError } from '../http.js';
 import {
@@ -17,6 +18,11 @@ import {
   updateRepBugReport,
 } from '../rep/support.js';
 import { downloadAutomaticDiagnostic, listAutomaticDiagnostics } from '../rep/automatic-diagnostics.js';
+import { getRepMachineLocationChangeEvidenceNeon, listRepMachineLocationChangeRequestsNeon,
+  reviewRepMachineLocationChangeNeon } from '../rep/neon-location.js';
+import { createGitHubIssueForRepBugReportNeon, diagnoseAndHealBugReportNeon, downloadAutomaticDiagnosticNeon,
+  downloadRepBugAttachmentNeon, exportRepBugReportsNeon, getRepBugReportNeon, listAutomaticDiagnosticsNeon,
+  listRepBugReportsNeon, listRepSupportDevicesNeon, updateRepBugReportNeon } from '../rep/neon-support.js';
 import {
   getRepMachineLocationChangeEvidence,
   listRepMachineLocationChangeRequests,
@@ -48,23 +54,27 @@ const locationDecisionLimiter = rateLimit({
   message: { error: 'تم تجاوز الحد المسموح لقرارات الموقع. حاول مرة أخرى بعد دقيقة.' },
 });
 
-router.get('/rep-support/diagnostics', requireAdmin, (_req, res) => {
-  res.set('Cache-Control', 'private, no-store').json({ success: true, reports: listAutomaticDiagnostics() });
-});
+router.get('/rep-support/diagnostics', requireAdmin, asyncHandler(async (_req, res) => {
+  res.set('Cache-Control', 'private, no-store').json({ success: true, reports: isNeonEnabled()
+    ? await listAutomaticDiagnosticsNeon() : listAutomaticDiagnostics() });
+}));
 
 router.get('/rep-support/diagnostics/:reportId/report.json', requireAdmin, reportExportLimiter, asyncHandler(async (req, res) => {
-  const { bytes, filename } = await downloadAutomaticDiagnostic(req.params.reportId);
+  const { bytes, filename } = isNeonEnabled()
+    ? await downloadAutomaticDiagnosticNeon(req.params.reportId)
+    : await downloadAutomaticDiagnostic(req.params.reportId);
   res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' })
     .attachment(filename).type('application/json').send(bytes);
 }));
 
-router.get('/rep-support/reports/export.xlsx', reportExportLimiter, (req, res) => {
+router.get('/rep-support/reports/export.xlsx', reportExportLimiter, asyncHandler(async (req, res) => {
   const status = typeof req.query.status === 'string' ? req.query.status : 'all';
   const category = typeof req.query.category === 'string' ? req.query.category : undefined;
   const severity = typeof req.query.severity === 'string' ? req.query.severity : undefined;
   const from = typeof req.query.from === 'string' ? req.query.from : undefined;
   const to = typeof req.query.to === 'string' ? req.query.to : undefined;
-  const reports = exportRepBugReports({ status, category, severity, from, to });
+  const filters = { status, category, severity, from, to };
+  const reports = isNeonEnabled() ? await exportRepBugReportsNeon(filters) : exportRepBugReports(filters);
   const headers = [
     'id', 'uuid', 'representative', 'category', 'severity', 'description', 'screen',
     'appVersion', 'device', 'androidVersion', 'status', 'githubIssueUrl', 'createdAt', 'updatedAt',
@@ -102,14 +112,18 @@ router.get('/rep-support/reports/export.xlsx', reportExportLimiter, (req, res) =
     'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     'Content-Disposition': 'attachment; filename="rep-support-reports.xlsx"',
   }).send(bytes);
-});
+}));
 
 router.get('/rep-support/reports/:reportId/package.zip', reportExportLimiter, asyncHandler(async (req, res, next) => {
-  const report = getRepBugReport(req.params.reportId);
+  const report = isNeonEnabled() ? await getRepBugReportNeon(req.params.reportId) : getRepBugReport(req.params.reportId);
   const files = [];
   for (const attachment of report.attachments.filter((item) => !item.purged)) {
-    const file = await downloadRepBugAttachment(report.id, attachment.id);
-    files.push({ path: file.absolutePath, name: `attachments/attachment-${attachment.id}.jpg` });
+    const file = isNeonEnabled()
+      ? await downloadRepBugAttachmentNeon(report.id, attachment.id)
+      : await downloadRepBugAttachment(report.id, attachment.id);
+    files.push(isNeonEnabled()
+      ? { bytes: file.bytes, name: `attachments/attachment-${attachment.id}.jpg` }
+      : { path: file.absolutePath, name: `attachments/attachment-${attachment.id}.jpg` });
   }
   const summary = [
     `MADAR representative bug report #${report.id}`,
@@ -137,41 +151,60 @@ router.get('/rep-support/reports/:reportId/package.zip', reportExportLimiter, as
   archive.pipe(res);
   archive.append(`${JSON.stringify(report, null, 2)}\n`, { name: 'report.json' });
   archive.append(`${summary}\n`, { name: 'summary.txt' });
-  for (const file of files) archive.file(file.path, { name: file.name });
+  for (const file of files) {
+    if (file.bytes) archive.append(file.bytes, { name: file.name });
+    else archive.file(file.path, { name: file.name });
+  }
   await archive.finalize();
 }));
 
-router.get('/rep-support/reports', (req, res) => {
+router.get('/rep-support/reports', asyncHandler(async (req, res) => {
   const status = typeof req.query.status === 'string' ? req.query.status : 'all';
   const requestedLimit = req.query.limit === undefined ? 100 : Number(req.query.limit);
   if (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 200) {
     throw new HttpError(400, 'limit must be an integer from 1 to 200.');
   }
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-  res.json({ success: true, reports: listRepBugReports({ status, limit: requestedLimit }) });
-});
+  res.json({ success: true, reports: isNeonEnabled()
+    ? await listRepBugReportsNeon({ status, limit: requestedLimit })
+    : listRepBugReports({ status, limit: requestedLimit }) });
+}));
 
-router.get('/rep-support/reports/:reportId', (req, res) => {
+router.get('/rep-support/reports/:reportId', asyncHandler(async (req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-  res.json({ success: true, report: getRepBugReport(req.params.reportId) });
-});
+  res.json({ success: true, report: isNeonEnabled()
+    ? await getRepBugReportNeon(req.params.reportId) : getRepBugReport(req.params.reportId) });
+}));
 
-router.patch('/rep-support/reports/:reportId', (req, res) => {
+router.patch('/rep-support/reports/:reportId', asyncHandler(async (req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-  res.json({ success: true, report: updateRepBugReport(req.params.reportId, req.body, req.user.id) });
-});
+  res.json({ success: true, report: isNeonEnabled()
+    ? await updateRepBugReportNeon(req.params.reportId, req.body, req.user.id)
+    : updateRepBugReport(req.params.reportId, req.body, req.user.id) });
+}));
 
 router.post('/rep-support/reports/:reportId/github-issue', githubIssueLimiter, asyncHandler(async (req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-  res.json({ success: true, report: await createGitHubIssueForRepBugReport(req.params.reportId, req.user.id) });
+  res.json({ success: true, report: isNeonEnabled()
+    ? await createGitHubIssueForRepBugReportNeon(req.params.reportId, req.user.id)
+    : await createGitHubIssueForRepBugReport(req.params.reportId, req.user.id) });
 }));
 
 router.post('/rep-support/reports/:reportId/diagnose', asyncHandler(async (req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-  res.json({ success: true, diagnosis: await diagnoseAndHealBugReport(req.params.reportId) });
+  res.json({ success: true, diagnosis: isNeonEnabled()
+    ? await diagnoseAndHealBugReportNeon(req.params.reportId) : await diagnoseAndHealBugReport(req.params.reportId) });
 }));
 
 router.get('/rep-support/:reportId/attachments/:attachmentId', asyncHandler(async (req, res) => {
+  if (isNeonEnabled()) {
+    const file = await downloadRepBugAttachmentNeon(req.params.reportId, req.params.attachmentId);
+    const etag = `"${createHash('sha256').update(file.bytes).digest('hex')}"`;
+    if (req.headers['if-none-match'] === etag) return res.status(304).end();
+    return res.set({ 'Cache-Control': 'private, no-cache, must-revalidate', ETag: etag,
+      'X-Content-Type-Options': 'nosniff', 'Content-Type': file.content_type,
+      'Content-Length': String(file.byte_size) }).attachment(file.original_name).send(file.bytes);
+  }
   const file = await downloadRepBugAttachment(req.params.reportId, req.params.attachmentId);
   const fileStat = await stat(file.absolutePath);
   const etag = `"${createHash('sha256').update(`${file.absolutePath}\0${fileStat.size}\0${fileStat.mtimeMs}`).digest('hex')}"`;
@@ -188,13 +221,26 @@ router.get('/rep-support/:reportId/attachments/:attachmentId', asyncHandler(asyn
   }).attachment(file.original_name).sendFile(file.absolutePath);
 }));
 
-router.get('/rep-location-changes', (req, res) => {
+router.get('/rep-location-changes', asyncHandler(async (req, res) => {
   const status = typeof req.query.status === 'string' ? req.query.status : 'pending';
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-  res.json({ success: true, requests: listRepMachineLocationChangeRequests({ status }) });
-});
+  const requests = isNeonEnabled()
+    ? await listRepMachineLocationChangeRequestsNeon({ status })
+    : listRepMachineLocationChangeRequests({ status });
+  res.json({ success: true, requests });
+}));
 
 router.get('/rep-location-changes/:requestId/evidence', asyncHandler(async (req, res) => {
+  if (isNeonEnabled()) {
+    const file = await getRepMachineLocationChangeEvidenceNeon(req.params.requestId);
+    const etag = `"${createHash('sha256').update(file.bytes).digest('hex')}"`;
+    if (req.headers['if-none-match'] === etag) return res.status(304).end();
+    return res.set({
+      'Cache-Control': 'private, no-cache, must-revalidate', ETag: etag,
+      'X-Content-Type-Options': 'nosniff', 'Content-Type': file.contentType,
+      'Content-Length': String(file.bytes.length),
+    }).send(file.bytes);
+  }
   const file = await getRepMachineLocationChangeEvidence(req.params.requestId);
   const fileStat = await stat(file.absolutePath);
   const etag = `"${createHash('sha256').update(`${file.absolutePath}\0${fileStat.size}\0${fileStat.mtimeMs}`).digest('hex')}"`;
@@ -211,12 +257,18 @@ router.get('/rep-location-changes/:requestId/evidence', asyncHandler(async (req,
 }));
 
 router.post('/rep-location-changes/:requestId/:decision', locationDecisionLimiter, asyncHandler(async (req, res) => {
-  const result = await reviewRepMachineLocationChange(req.params.requestId, req.body, req.user.id, req.params.decision);
+  const result = isNeonEnabled()
+    ? await reviewRepMachineLocationChangeNeon(req.params.requestId, req.body, req.user.id, req.params.decision)
+    : await reviewRepMachineLocationChange(req.params.requestId, req.body, req.user.id, req.params.decision);
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
   res.json({ success: true, ...result });
 }));
 
 router.get('/rep-support/devices', asyncHandler(async (req, res) => {
+  if (isNeonEnabled()) {
+    const result = await listRepSupportDevicesNeon();
+    return res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' }).json(result);
+  }
   const latestRelease = db.prepare(`SELECT version_code, version_name FROM apk_releases
     WHERE status = 'available' AND artifact_path = 'madar-rep-release.apk'
     ORDER BY version_code DESC LIMIT 1`).get();
