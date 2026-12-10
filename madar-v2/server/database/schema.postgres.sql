@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   deleted_at TIMESTAMPTZ,
   assigned_regions_json TEXT NOT NULL DEFAULT '[]',
+  can_self_approve_visits INTEGER NOT NULL DEFAULT 0 CHECK (can_self_approve_visits IN (0, 1)),
   is_online INTEGER NOT NULL DEFAULT 0 CHECK (is_online IN (0, 1)),
   last_location_json TEXT
 );
@@ -31,6 +32,17 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE INDEX IF NOT EXISTS idx_sessions_user_expiry
   ON sessions(user_id, expires_at);
+
+CREATE TABLE IF NOT EXISTS native_device_sessions (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users(id),
+  device_id TEXT NOT NULL,
+  refresh_token_hash TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  revoked_at TIMESTAMPTZ,
+  revocation_reason TEXT
+);
 
 CREATE TABLE IF NOT EXISTS employees (
   id BIGSERIAL PRIMARY KEY,
@@ -678,3 +690,20 @@ CREATE INDEX IF NOT EXISTS idx_treasury_entries_created ON treasury_entries(crea
 CREATE INDEX IF NOT EXISTS idx_treasury_entries_invoice ON treasury_entries(invoice_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_log_entity ON audit_log(entity_type, entity_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_users_role_presence ON users(role, is_online, active, deleted_at);
+
+CREATE TABLE IF NOT EXISTS user_notifications (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  event_id BIGINT,
+  event_type TEXT NOT NULL,
+  message TEXT NOT NULL,
+  href TEXT NOT NULL,
+  occurred_at TIMESTAMPTZ NOT NULL,
+  read_at TIMESTAMPTZ,
+  dismissed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(user_id, event_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_notifications_inbox
+  ON user_notifications(user_id, dismissed_at, read_at, occurred_at, id);

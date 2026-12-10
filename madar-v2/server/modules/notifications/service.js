@@ -1,4 +1,6 @@
 import { db } from '../../database/connection.js';
+import { execute, query, queryOne } from '../../database/neon-connection.js';
+import { ensureNeonSchema } from '../../database/neon-init.js';
 import { HttpError } from '../http.js';
 import { operationNotification } from '../../../shared/operation-notifications.js';
 
@@ -201,5 +203,96 @@ export function dismissNotification(userIdValue, notificationIdValue, database =
     id,
     dismissed: true,
     unreadCount: unreadNotificationCount(userId, database),
+  };
+}
+
+export async function unreadNotificationCountNeon(userIdValue) {
+  await ensureNeonSchema();
+  const userId = positiveNotificationId(userIdValue);
+  const row = await queryOne(
+    `SELECT COUNT(*)::int AS count FROM user_notifications
+     WHERE user_id = $1 AND read_at IS NULL AND dismissed_at IS NULL`,
+    [userId],
+  );
+  return Number(row?.count ?? 0);
+}
+
+export async function listNotificationsForUserNeon(userIdValue) {
+  await ensureNeonSchema();
+  const userId = positiveNotificationId(userIdValue);
+  const rows = await query(
+    `SELECT id, event_id, event_type, message, href, occurred_at, read_at, created_at
+     FROM user_notifications
+     WHERE user_id = $1 AND dismissed_at IS NULL
+     ORDER BY occurred_at DESC, id DESC`,
+    [userId],
+  );
+  const notifications = rows.map(serializeNotification);
+  return {
+    notifications,
+    unreadCount: await unreadNotificationCountNeon(userId),
+    total: notifications.length,
+    timeZone: DEFAULT_TIME_ZONE,
+  };
+}
+
+async function getNotificationForUserNeon(userId, id) {
+  const row = await queryOne(
+    `SELECT id, event_id, event_type, message, href, occurred_at, read_at, created_at, dismissed_at
+     FROM user_notifications WHERE id = $1 AND user_id = $2`,
+    [id, userId],
+  );
+  if (!row) throw new HttpError(404, 'Notification was not found.');
+  return row;
+}
+
+export async function markNotificationReadNeon(userIdValue, notificationIdValue) {
+  await ensureNeonSchema();
+  const userId = positiveNotificationId(userIdValue);
+  const id = positiveNotificationId(notificationIdValue);
+  const row = await getNotificationForUserNeon(userId, id);
+  if (!row.dismissed_at && !row.read_at) {
+    await execute(
+      `UPDATE user_notifications SET read_at = NOW()
+       WHERE id = $1 AND user_id = $2 AND read_at IS NULL`,
+      [id, userId],
+    );
+  }
+  return {
+    notification: serializeNotification(await getNotificationForUserNeon(userId, id)),
+    unreadCount: await unreadNotificationCountNeon(userId),
+  };
+}
+
+export async function markAllNotificationsReadNeon(userIdValue) {
+  await ensureNeonSchema();
+  const userId = positiveNotificationId(userIdValue);
+  const result = await execute(
+    `UPDATE user_notifications SET read_at = NOW()
+     WHERE user_id = $1 AND read_at IS NULL AND dismissed_at IS NULL`,
+    [userId],
+  );
+  return {
+    updated: Number(result.rowCount) || 0,
+    unreadCount: await unreadNotificationCountNeon(userId),
+  };
+}
+
+export async function dismissNotificationNeon(userIdValue, notificationIdValue) {
+  await ensureNeonSchema();
+  const userId = positiveNotificationId(userIdValue);
+  const id = positiveNotificationId(notificationIdValue);
+  const row = await getNotificationForUserNeon(userId, id);
+  if (!row.dismissed_at) {
+    await execute(
+      `UPDATE user_notifications SET dismissed_at = NOW()
+       WHERE id = $1 AND user_id = $2 AND dismissed_at IS NULL`,
+      [id, userId],
+    );
+  }
+  return {
+    id,
+    dismissed: true,
+    unreadCount: await unreadNotificationCountNeon(userId),
   };
 }
