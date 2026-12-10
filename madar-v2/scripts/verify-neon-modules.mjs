@@ -705,7 +705,7 @@ async function main() {
     const wOrders = await workshopMod.listWorkshopOrdersNeon('in_production', executor);
     assert(Array.isArray(wOrders), 'workshop orders listed');
     const wProf = await workshopMod.getWorkshopProfitabilitySummaryNeon(executor);
-    assert(typeof wProf.orderCount === 'number', 'workshop profitability summary returned');
+    assert(typeof wProf.totalOrders === 'number' && 'percent' in wProf.productionMetrics.onTimeReadiness, 'workshop profitability summary matches OverviewPage shape');
 
     const maintMod = await import('../server/modules/maintenance/neon-maintenance.js');
     const mOrders = await maintMod.listMaintenanceOrdersNeon('in_progress', executor);

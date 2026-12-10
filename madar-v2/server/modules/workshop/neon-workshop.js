@@ -148,15 +148,25 @@ export async function getWorkshopProfitabilitySummaryNeon(executor = pgExecutor)
   );
   const totalRevenueCents = orders.reduce((sum, o) => sum + Number(o.sale_price_cents ?? 0), 0);
   return {
-    orderCount: orders.length,
+    totalOrders: orders.length,
     totalRevenueCents,
+    totalMaterialCostCents: 0,
+    totalLaborCostCents: 0,
+    totalMachineCostCents: 0,
     totalCostCents: 0,
     totalProfitCents: totalRevenueCents,
     overallMarginPercent: totalRevenueCents > 0 ? 100 : null,
-    estimatedNetSalesCents: 0,
-    estimatedCostCents: 0,
-    invoicedNetSalesCents: 0,
-    realizedCostCents: 0,
+    estimated: { orderCount: 0, netSalesCents: 0, costCents: 0, profitCents: 0 },
+    realized: { orderCount: 0, netSalesCents: 0, costCents: 0, profitCents: 0 },
+    reportBasis: 'legacy job-costing includes recorded worker pay; current approved workshop-cost-compare orders are reported separately before worker pay',
+    productionMetrics: {
+      basis: 'approved workshop-cost-compare snapshots; operating cost before worker pay; excludes DEMO documents',
+      sampleCount: 0,
+      estimatePreparation: { sampleCount: 0, measuredSampleCount: 0, unavailableSampleCount: 0, averageSeconds: null },
+      estimateVsActual: { sampleCount: 0, incompleteSampleCount: 0, totalVarianceCents: 0 },
+      offcutSavings: { sampleCount: 0, totalCents: 0 },
+      onTimeReadiness: { sampleCount: 0, onTimeCount: 0, percent: null },
+    },
     orders: orders.map((o) => ({
       orderId: Number(o.id),
       orderCode: o.order_code,
@@ -165,13 +175,5 @@ export async function getWorkshopProfitabilitySummaryNeon(executor = pgExecutor)
       salePriceCents: Number(o.sale_price_cents ?? 0),
       totalCostCents: 0,
     })),
-    productionMetrics: {
-      basis: 'approved workshop-cost-compare snapshots; operating cost before worker pay; excludes DEMO documents',
-      sampleCount: 0,
-      estimatePreparation: { sampleCount: 0, measuredSampleCount: 0, unavailableSampleCount: 0, averageSeconds: null },
-      estimateVsActual: { sampleCount: 0, incompleteSampleCount: 0, totalVarianceCents: 0 },
-      offcutSavings: { sampleCount: 0, totalCents: 0 },
-      readinessOnTime: { sampleCount: 0, onTimeCount: 0, ratePercent: null },
-    },
   };
 }
