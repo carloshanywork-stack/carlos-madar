@@ -2,6 +2,8 @@ import {randomUUID} from 'node:crypto';
 import {mkdirSync,writeFileSync,renameSync,readdirSync,readFileSync,unlinkSync,openSync,fsyncSync,closeSync} from 'node:fs';
 import {dirname,join,resolve} from 'node:path';
 import { db } from '../database/connection.js';
+import { queryOne } from '../database/neon-connection.js';
+import { isNeonEnabled } from '../database/neon-init.js';
 import { materializeNotificationsForEvent } from './notifications/service.js';
 
 /** Durable SQLite event log with in-process fan-out for the single-process deployment. */
@@ -130,6 +132,20 @@ export function startOperationsOutboxScheduler(database=db) {
 export function publishOperationsEvent(type, details = {}, database = db) {
   if(typeof type!=='string'||!type.trim())throw new TypeError('An event type is required.');
   const publication={key:randomUUID(),type,details,occurredAt:new Date().toISOString()};
+  if (isNeonEnabled() && database === db) {
+    queryOne(
+      `INSERT INTO operations_events(event_type, payload_json, occurred_at, publication_key)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (publication_key) DO NOTHING
+       RETURNING event_id, event_type, payload_json, occurred_at`,
+      [publication.type, JSON.stringify(publication.details), publication.occurredAt, publication.key],
+    ).then((row) => {
+      if (row) dispatch(deserializeEvent(row));
+    }).catch((err) => {
+      console.error('Neon operations event publication failed:', err.message);
+    });
+    return dispatch(Object.freeze({ ...details, id: null, type, occurredAt: publication.occurredAt, transient: true }));
+  }
   try {
     const event=persistPublication(database,publication);
     if(event.id%250===0)database.prepare(`DELETE FROM operations_events WHERE event_id < (SELECT event_id FROM operations_events ORDER BY event_id DESC LIMIT 1 OFFSET ?)`).run(MAX_REPLAY_EVENTS-1);

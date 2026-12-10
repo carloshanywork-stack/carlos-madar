@@ -15,8 +15,8 @@ const STATUS_STYLES = {
   late: { fill: { fgColor: { rgb: 'FEF3C7' } }, font: { color: { rgb: '92400E' }, bold: true } },
 };
 
-export function buildMonthlyAttendanceWorkbook(month, database) {
-  const data = getMonthlyAttendance(month, database);
+export function buildMonthlyAttendanceWorkbook(month, database, preloadedData = null) {
+  const data = preloadedData ?? getMonthlyAttendance(month, database);
   const recordsByKey = new Map(data.records.map((record) => [`${record.employee_id}:${record.date}`, record]));
   const days = Array.from({ length: data.daysInMonth }, (_, index) => {
     const date = `${month}-${String(index + 1).padStart(2, '0')}`;

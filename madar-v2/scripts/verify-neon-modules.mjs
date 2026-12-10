@@ -602,6 +602,72 @@ async function main() {
     );
     assert(configuration.readyToEnable === true, 'all event mappings are approved');
 
+    // ------------------------------------------------------- employees, attendance, staff, payroll
+
+    const employeesMod = await import('../server/modules/employees/neon-employees.js');
+    const staffMod = await import('../server/modules/employees/neon-staff.js');
+
+    const emp = await employeesMod.createEmployeeNeon({
+      name: 'Ahmed Technician',
+      department: 'Maintenance',
+      monthlySalaryCents: 260000,
+    }, 901, executor);
+    assert(emp.id > 0 && emp.monthly_salary_cents === 260000, 'employee created in PostgreSQL');
+
+    const empList = await employeesMod.listEmployeesNeon('Maintenance', executor);
+    assert(empList.some((e) => e.id === emp.id), 'employee appears in department list');
+
+    const staffMember = await staffMod.createStaffMemberNeon({
+      classification: 'worker',
+      name: 'Workshop Worker',
+      department: 'Workshop',
+      monthlySalaryCents: 180000,
+    }, 901, executor);
+    assert(staffMember.classification === 'worker' && staffMember.id > 0, 'staff worker created via neon-staff');
+    const staffRows = await staffMod.listStaffNeon('workers', executor);
+    assert(staffRows.some((s) => s.id === staffMember.id), 'staff list filters workers');
+
+    const attDay = await employeesMod.saveAttendanceNeon({
+      date: '2026-07-05',
+      records: [{ employeeId: emp.id, status: 'present', overtimeHours: 2, notes: 'on site' }],
+    }, 901, executor);
+    assert(attDay.employees.some((r) => r.employee_id === emp.id && r.status === 'present'), 'daily attendance saved');
+    const monthlyAtt = await employeesMod.getMonthlyAttendanceNeon('2026-07', executor);
+    assert(monthlyAtt.records.some((r) => r.employee_id === emp.id && r.overtime_hours === 2), 'monthly attendance reads overtime');
+
+    const tool = await employeesMod.issueEmployeeToolNeon(emp.id, { toolName: 'Drill', serialNumber: 'DR-10' }, 901, executor);
+    assert(tool.id > 0 && tool.returned_at === null, 'tool issued to employee');
+    const returnedTool = await employeesMod.returnEmployeeToolNeon(tool.id, 901, executor);
+    assert(returnedTool.returned_at !== null, 'tool returned');
+
+    const salAdvance = await employeesMod.createEmployeeAdvanceNeon(emp.id, {
+      month: '2026-07',
+      amountCents: 5000,
+      notes: 'mid-month',
+    }, 901, executor);
+    assert(salAdvance.id > 0 && salAdvance.amount_cents === 5000, 'salary advance created and posted');
+
+    const bonus = await employeesMod.createPayrollAdjustmentNeon(emp.id, {
+      month: '2026-07',
+      kind: 'bonus',
+      amountCents: 2500,
+      description: 'performance',
+    }, 901, executor);
+    assert(bonus.id > 0 && bonus.amount_cents === 2500, 'payroll adjustment created');
+
+    const finalized = await employeesMod.finalizePayrollNeon({ month: '2026-07' }, 901, executor);
+    assert(finalized.finalized === true && finalized.lines.length >= 2, 'payroll finalized with lines');
+
+    await treasury.createTreasuryEntryNeon({
+      kind: 'income',
+      category: 'إيراد',
+      amountCents: finalized.totals.net_total_cents + 10000,
+      reference: 'Payroll test funding',
+    }, 901, executor);
+
+    const disbursed = await employeesMod.disbursePayrollNeon({ month: '2026-07' }, 901, executor);
+    assert(disbursed.disbursed === true && disbursed.treasuryEntryId > 0, 'payroll disbursed and advances settled');
+
     console.log(`[verify-neon] all ${passed} assertions passed`);
   } finally {
     await database.close();
