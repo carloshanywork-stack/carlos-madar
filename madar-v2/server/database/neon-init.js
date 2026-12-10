@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getPgPool } from './neon-connection.js';
+import { POSTGRES_SCHEMA_VERSION } from './postgres-schema.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 let initPromise = null;
@@ -12,47 +13,26 @@ export function isNeonEnabled() {
 
 /**
  * Idempotently ensure the PostgreSQL schema exists on Neon.
- * Runs once per process/cold-start when `DATABASE_URL` is configured.
+ *
+ * `schema.postgres.sql` is generated from the SQLite schema (121 tables, all
+ * indexes, foreign keys, triggers, and views) and records
+ * POSTGRES_SCHEMA_VERSION in `schema_migrations` when it completes. Runs once
+ * per process/cold start when `DATABASE_URL` is configured.
  */
 export async function ensureNeonSchema() {
   if (!isNeonEnabled()) return false;
   if (!initPromise) {
     initPromise = (async () => {
       const pool = getPgPool();
-      const check = await pool.query(
-        "SELECT to_regclass('public.users') AS users_table",
+      const migrations = await pool.query(
+        "SELECT to_regclass('public.schema_migrations') AS table_name",
       );
-      if (check.rows[0]?.users_table) {
-        await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS department_label TEXT');
-        await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS can_self_approve_visits INTEGER NOT NULL DEFAULT 0');
-        await pool.query(`
-          CREATE TABLE IF NOT EXISTS native_device_sessions (
-            id BIGSERIAL PRIMARY KEY,
-            user_id BIGINT NOT NULL REFERENCES users(id),
-            device_id TEXT NOT NULL,
-            refresh_token_hash TEXT NOT NULL UNIQUE,
-            expires_at TIMESTAMPTZ NOT NULL,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            revoked_at TIMESTAMPTZ,
-            revocation_reason TEXT
-          )
-        `);
-        await pool.query(`
-          CREATE TABLE IF NOT EXISTS user_notifications (
-            id BIGSERIAL PRIMARY KEY,
-            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            event_id BIGINT,
-            event_type TEXT NOT NULL,
-            message TEXT NOT NULL,
-            href TEXT NOT NULL,
-            occurred_at TIMESTAMPTZ NOT NULL,
-            read_at TIMESTAMPTZ,
-            dismissed_at TIMESTAMPTZ,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            UNIQUE(user_id, event_id)
-          )
-        `);
-        return true;
+      if (migrations.rows[0]?.table_name) {
+        const applied = await pool.query(
+          'SELECT 1 FROM schema_migrations WHERE version = $1',
+          [POSTGRES_SCHEMA_VERSION],
+        );
+        if (applied.rowCount > 0) return false;
       }
       const schemaSql = readFileSync(join(__dirname, 'schema.postgres.sql'), 'utf8');
       await pool.query(schemaSql);

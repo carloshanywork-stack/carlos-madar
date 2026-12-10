@@ -261,7 +261,7 @@ export async function authenticateUserNeon(username, password, { allowedRoles } 
     `SELECT id, username, password_hash, full_name, role,
        assigned_regions_json, is_online, last_location_json, failed_login_attempts, locked_until
      FROM users
-     WHERE username = $1 ${accountStateClause}
+     WHERE lower(username) = lower($1) ${accountStateClause}
        ${roleClause}
      LIMIT 1`,
     params,
@@ -282,7 +282,7 @@ export async function authenticateRepUserNeon(username, password) {
     `SELECT id, username, password_hash, full_name, role, active,
        assigned_regions_json, is_online, last_location_json, failed_login_attempts, locked_until
      FROM users
-     WHERE username = $1 AND role = 'rep' AND deleted_at IS NULL
+     WHERE lower(username) = lower($1) AND role = 'rep' AND deleted_at IS NULL
      LIMIT 1`,
     [username.trim()],
   );
