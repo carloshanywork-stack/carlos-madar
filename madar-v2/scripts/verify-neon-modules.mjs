@@ -848,6 +848,63 @@ async function main() {
     }, 901, executor);
     assert(scrapSale.treasuryEntry.id > 0 && scrapSale.offcuts[0].status === 'scrapped_sold', 'scrap sold');
 
+    // Batch 5: Maintenance machines, reasons, orders, cards, follow-ups, archive
+    const machineCreated = await maintMod.createMachineNeon({
+      code: 'MCH-TEST-5',
+      name_ar: 'ماكينة اختبار',
+      area: 'Cairo-East',
+    }, 901, executor);
+    assert(machineCreated.id > 0 && machineCreated.code === 'MCH-TEST-5', 'maintenance machine created');
+    const dir = await maintMod.listMachinesNeon({ area: 'Cairo-East' }, executor);
+    assert(dir.total >= 1 && dir.areas.includes('Cairo-East'), 'machines listed by area');
+
+    const reasonCreated = await maintMod.createMaintenanceReasonNeon({
+      name: 'تنظيف شاشة',
+      category: 'وقائي',
+      actionMeaning: 'تنظيف',
+    }, 901, executor);
+    assert(reasonCreated.id > 0, 'maintenance reason created');
+
+    const mOrderCreated = await maintMod.createMaintenanceOrderNeon({
+      clientId: Number(anyClient.id),
+      areas: ['Cairo-East'],
+      employeeIds: [],
+      repUserIds: [repUserId],
+      autoPopulateAreaMachines: true,
+      notes: 'Batch 5 order',
+    }, 901, executor);
+    assert(mOrderCreated.id > 0 && mOrderCreated.cards.length === 1, 'maintenance order created with auto-populated card');
+    const firstCard = mOrderCreated.cards[0];
+    const updatedCard = await maintMod.updateMaintenanceCardNeon(mOrderCreated.id, firstCard.id, {
+      notes: 'Checked OK',
+      reasonIds: [reasonCreated.id],
+    }, 901, executor);
+    assert(updatedCard.notes === 'Checked OK' && updatedCard.reason_ids.includes(reasonCreated.id), 'maintenance card updated');
+
+    const followUpMod = await import('../server/modules/maintenance/neon-follow-ups.js');
+    const fuEmp = await empMod.createEmployeeNeon({
+      name: 'FollowUp Tech',
+      department: 'Maintenance',
+    }, 901, executor);
+    await executor.execute('UPDATE employees SET user_id = $1 WHERE id = $2', [repUserId, fuEmp.id]);
+    const fuCreated = await followUpMod.createMaintenanceCardFollowUpNeon(mOrderCreated.id, firstCard.id, {
+      employeeId: fuEmp.id,
+      note: 'Re-check cable',
+      dueDate: '2026-12-20',
+    }, 901, { role: 'admin', executor });
+    assert(fuCreated.id > 0 && fuCreated.status === 'open', 'maintenance follow-up created');
+    const fuDone = await followUpMod.completeMaintenanceCardFollowUpNeon(mOrderCreated.id, firstCard.id, fuCreated.id, 901, { role: 'admin', executor });
+    assert(fuDone.status === 'completed', 'maintenance follow-up completed');
+
+    const inReview = await maintMod.transitionMaintenanceToReviewNeon(mOrderCreated.id, 901, executor);
+    assert(inReview.status === 'review', 'maintenance order moved to review');
+    const archivedOrder = await maintMod.archiveMaintenanceOrderNeon(mOrderCreated.id, {
+      warrantyPeriodMonths: 3,
+      actualExpensesCents: 0,
+      archiveMonth: '2026-12',
+    }, 901, executor);
+    assert(archivedOrder.status === 'archived', 'maintenance order archived');
+
     console.log(`[verify-neon] all ${passed} assertions passed`);
   } finally {
     await database.close();
