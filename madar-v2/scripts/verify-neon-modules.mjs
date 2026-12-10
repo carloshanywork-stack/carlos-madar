@@ -78,6 +78,7 @@ async function main() {
   const { PGlite } = await import('@electric-sql/pglite');
   const { getOperationsTasksNeon } = await import('../server/modules/operations/neon-tasks.js');
   const treasury = await import('../server/modules/finance/neon-treasury.js');
+  const invoices = await import('../server/modules/finance/neon-invoices.js');
   const ledger = await import('../server/modules/finance/neon-ledger.js');
   const operationalLedger = await import('../server/modules/finance/neon-operational-ledger.js');
   const { OPERATIONAL_LEDGER_EVENTS } = await import('../server/modules/finance/operational-ledger.service.js');
@@ -114,8 +115,9 @@ async function main() {
       VALUES (20, 'M-20', 1, 'review', '2026-12-05T09:00:00Z'),
              (21, 'M-21', 1, 'in_progress', '2026-12-06T09:00:00Z');
 
-      INSERT INTO invoices (id, code, kind, status, payment_status, remaining_cents, created_at)
-      VALUES (30, 'INV-30', 'sales', 'approved', 'partial', 5000, '2026-12-07T09:00:00Z');
+      INSERT INTO invoices
+        (id, code, kind, status, payment_status, subtotal_cents, total_cents, paid_total_cents, remaining_cents, created_at)
+      VALUES (30, 'INV-30', 'sales', 'approved', 'partial', 10000, 10000, 5000, 5000, '2026-12-07T09:00:00Z');
 
       INSERT INTO payroll_runs (id, month_year, status, finalized_at)
       VALUES (40, '2026-11', 'finalized', '2026-12-08T09:00:00Z');
@@ -127,7 +129,11 @@ async function main() {
       VALUES (60, 'PR-60', 90, 2, 'draft');
 
       INSERT INTO purchase_orders (id, po_code, supplier, status)
-      VALUES (70, 'PO-70', 'Supplier', 'draft');
+      VALUES (70, 'PO-70', 'Supplier', 'draft'),
+             (71, 'PO-71', 'Supplier', 'approved');
+      INSERT INTO purchase_order_items
+        (purchase_order_id, material_id, quantity, unit_cost_cents, line_total_cents, received_quantity)
+      VALUES (71, 90, 3, 500, 1500, 2.5);
 
       INSERT INTO accounts (id, code, name, account_type) VALUES
         (1000, '1010', 'Cash', 'asset'),
@@ -221,6 +227,58 @@ async function main() {
         && operations.some((task) => task.source === 'maintenance_active'),
       'operations queue covers workshop delivery and active maintenance',
     );
+
+    // ------------------------------------------------------------- invoices
+    const listedInvoices = await invoices.listInvoicesNeon('sales', executor);
+    assert(listedInvoices.length === 1 && listedInvoices[0].code === 'INV-30', 'invoice list filters kind and omits deleted rows');
+    const loadedInvoice = await invoices.getInvoiceNeon(30, executor);
+    assert(loadedInvoice.total_cents === 10000 && Array.isArray(loadedInvoice.items), 'invoice detail includes line collections');
+    const purchaseBody = {
+      supplier: 'Test supplier',
+      items: [{ materialId: 90, quantity: 2, unitCostCents: 1250 }],
+      operationId: '123e4567-e89b-42d3-a456-426614174000',
+      notes: 'invoice fixture',
+    };
+    const purchaseInvoice = await invoices.createPurchaseInvoiceNeon(purchaseBody, 901, executor);
+    assert(
+      purchaseInvoice.kind === 'purchase'
+        && purchaseInvoice.total_cents === 2500
+        && purchaseInvoice.items.length === 1,
+      'purchase invoice creates a snapshot line and total',
+    );
+    const purchaseReplay = await invoices.createPurchaseInvoiceNeon(purchaseBody, 901, executor);
+    assert(purchaseReplay.id === purchaseInvoice.id && purchaseReplay.idempotent === true, 'purchase invoice retry is idempotent');
+    await expectHttpError(
+      invoices.createPurchaseInvoiceNeon({
+        ...purchaseBody,
+        items: [{ materialId: 90, quantity: 2, unitCostCents: 1300 }],
+      }, 901, executor),
+      409,
+      'FINANCE_OPERATION_ID_CONFLICT',
+      'purchase operation id cannot be reused with different contents',
+    );
+    const receivedMaterial = await executor.queryOne('SELECT stock, unit_cost_cents FROM materials WHERE id = 90');
+    assert(Number(receivedMaterial.stock) === 2 && Number(receivedMaterial.unit_cost_cents) === 1250, 'purchase updates main stock and material cost');
+    const purchaseMovements = await executor.queryOne(
+      "SELECT COUNT(*)::int AS count FROM inventory_movements WHERE source_type = 'manual' AND source_id = $1",
+      [purchaseInvoice.id],
+    );
+    assert(purchaseMovements.count === 1, 'purchase invoice writes one inventory movement per line');
+    const purchaseOperation = await invoices.getPurchaseInvoiceOperationNeon(purchaseBody.operationId, 901, executor);
+    assert(purchaseOperation.invoice.id === purchaseInvoice.id, 'purchase operation readback is actor-scoped');
+    const matchedPurchase = await invoices.createMatchedPurchaseInvoiceNeon({
+      purchaseOrderId: 71,
+      goodsReceiptId: null,
+      notes: 'matched PO',
+    }, 901, executor);
+    assert(
+      matchedPurchase.purchase_order_id === 71
+        && matchedPurchase.items[0].quantity === 2.5
+        && matchedPurchase.total_cents === 1250,
+      'matched purchase invoice bills received quantity with rounded cents',
+    );
+    const matchedReplay = await invoices.createMatchedPurchaseInvoiceNeon({ purchaseOrderId: 71 }, 901, executor);
+    assert(matchedReplay.id === matchedPurchase.id, 'matched purchase invoice retry returns the existing invoice');
 
     // ------------------------------------------------------------------ treasury
 
@@ -440,6 +498,45 @@ async function main() {
     assert(
       advanceEntry.lines[1].accountId === 1000 && advanceEntry.lines[1].creditCents === 2000,
       'salary advance credits the approved treasury cash mapping',
+    );
+    const receipt = await invoices.recordSalesReceiptNeon(30, {
+      amountCents: 1000,
+      operationId: '123e4567-e89b-42d3-a456-426614174001',
+      notes: 'partial collection',
+    }, 901, executor);
+    assert(
+      receipt.invoice.paid_total_cents === 6000
+        && receipt.invoice.remaining_cents === 4000
+        && receipt.invoice.payment_status === 'partial',
+      'sales receipt updates paid, remaining, and payment status without invoice-time cash movement',
+    );
+    const receiptReplay = await invoices.recordSalesReceiptNeon(30, {
+      amountCents: 1000,
+      operationId: '123e4567-e89b-42d3-a456-426614174001',
+      notes: 'partial collection',
+    }, 901, executor);
+    assert(receiptReplay.idempotent === true, 'sales receipt retry does not move cash twice');
+    const settlementReadback = await invoices.getSettlementOperationNeon('123e4567-e89b-42d3-a456-426614174001', 901, executor);
+    assert(settlementReadback.invoice.id === 30 && settlementReadback.amountCents === 1000, 'settlement lookup returns actor-owned receipt');
+    await expectHttpError(
+      invoices.recordSalesReceiptNeon(30, {
+        amountCents: 1200,
+        operationId: '123e4567-e89b-42d3-a456-426614174001',
+        notes: 'conflict',
+      }, 901, executor),
+      409,
+      'FINANCE_OPERATION_ID_CONFLICT',
+      'settlement operation id cannot be reused with different contents',
+    );
+    const paidPurchase = await invoices.recordPurchasePaymentNeon(purchaseInvoice.id, {
+      amountCents: 1000,
+      operationId: '123e4567-e89b-42d3-a456-426614174002',
+    }, 901, executor);
+    assert(
+      paidPurchase.invoice.paid_total_cents === 1000
+        && paidPurchase.invoice.remaining_cents === 1500
+        && paidPurchase.treasuryEntry.kind === 'expense',
+      'purchase payment records treasury expense and partial balance',
     );
 
     // ------------------------------------------------------- workshop material cost

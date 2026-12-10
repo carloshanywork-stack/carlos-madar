@@ -21,6 +21,7 @@ Branch: `feat/cloud-neon-vercel`. `main` stays on SQLite until the cutover is si
 | Client directory and logos | `modules/clients/neon-service.js` | `modules/clients/routes.js` |
 | Operations work queue | `modules/operations/neon-tasks.js` | `modules/operations/routes.js` |
 | Treasury | `modules/finance/neon-treasury.js` | `modules/finance/routes.js` |
+| Purchase invoices and settlements (sales receipts, supplier payments, operation readback) | `modules/finance/neon-invoices.js` | `modules/finance/routes.js` |
 | Double-entry journal, accounting periods, reconciliation | `modules/finance/neon-ledger.js` | `modules/finance/routes.js` |
 | Operational ledger configuration and production-cost release | `modules/finance/neon-operational-ledger.js` | `modules/finance/routes.js` |
 | Audit browsing | `modules/auth/neon-service.js` | `modules/system/audit-routes.js` |
@@ -29,17 +30,21 @@ Branch: `feat/cloud-neon-vercel`. `main` stays on SQLite until the cutover is si
 ## Not yet ported (still SQLite-only)
 
 `maintenance`, `workshop`, `warehouse`, `employees`, `rep`, `supervisor`, `notifications`,
-`finance/invoices.service.js`, `finance/business-targets.service.js`,
+`finance/business-targets.service.js`,
 `finance/workshop-service-expenses.service.js`, `system/backup.js`, and the APK release lookups in
 `server/app.js`. Calling them with `DATABASE_URL` set returns the "SQLite is not installed" error.
+Sales invoice creation tied to workshop quotation approval/delivery is still part of the pending
+workshop port; invoices already created in PostgreSQL can be listed, read, and settled.
 
 Order for the remaining ports (dependency first):
 
 1. `employees` + `employees/attendance.js` + `employees/staff-service.js`
-2. `finance/invoices.service.js` (uses the already-ported treasury and journal primitives)
-3. `maintenance` (largest module; consumes workshop, inventory, and rep tables)
-4. `rep` + `rep/support.js` (depends on attendance, machines, custody, notifications)
-5. `workshop`, `warehouse`, `supervisor`, `notifications`, `system/backup.js`
+2. Payroll port in `employees/service.js` (uses the Neon treasury and operational ledger)
+3. Workshop sales invoice creation (quotation approval and delivery paths; uses the Neon invoice,
+   treasury, and journal primitives)
+4. `maintenance` (largest module; consumes workshop, inventory, and rep tables)
+5. `rep` + `rep/support.js` (depends on attendance, machines, custody, notifications)
+6. `workshop`, `warehouse`, `supervisor`, `notifications`, `system/backup.js`
 
 ## Schema generation
 
@@ -50,7 +55,7 @@ Order for the remaining ports (dependency first):
 MADAR_V2_DATABASE_PATH=/tmp/madar-schema/schema.sqlite node server/database/init.js
 node scripts/generate-postgres-schema.mjs /tmp/madar-schema/schema.sqlite
 npm run db:postgres:verify          # PGlite: schema + triggers + 20 assertions
-npm run db:postgres:verify:modules  # PGlite: real Neon service SQL, 60 assertions
+npm run db:postgres:verify:modules  # PGlite: real Neon service SQL, 77 assertions
 ```
 
 Generator rules that matter when adding a table or column:

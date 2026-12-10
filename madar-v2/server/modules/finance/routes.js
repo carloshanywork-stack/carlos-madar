@@ -41,6 +41,16 @@ import {
 import { createTreasuryEntry, getTreasury } from './treasury.service.js';
 import { createTreasuryEntryNeon, getTreasuryNeon } from './neon-treasury.js';
 import {
+  createPurchaseInvoiceNeon,
+  createMatchedPurchaseInvoiceNeon,
+  getInvoiceNeon,
+  getPurchaseInvoiceOperationNeon,
+  getSettlementOperationNeon,
+  listInvoicesNeon,
+  recordPurchasePaymentNeon,
+  recordSalesReceiptNeon,
+} from './neon-invoices.js';
+import {
   confirmNoWorkshopServiceExpense,
   createWorkshopServiceExpense,
   getWorkshopServiceExpenseOperation,
@@ -99,39 +109,51 @@ router.post('/workshop-service-expenses/no-expense/:id/revoke', requireFinanceOr
   res.status(201).json(revokeNoWorkshopServiceExpenseConfirmation(req.params.id, req.body, requestActorId(req)));
 });
 
-router.get('/invoices', requireFinanceOrAdmin, (req, res) => {
-  res.json(listInvoices(req.query.kind));
-});
+router.get('/invoices', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled() ? await listInvoicesNeon(req.query.kind) : listInvoices(req.query.kind));
+}));
 
-router.get('/invoices/:id', requireFinanceOrAdmin, (req, res) => {
-  res.json(getInvoice(req.params.id));
-});
+router.get('/invoices/:id', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled() ? await getInvoiceNeon(req.params.id) : getInvoice(req.params.id));
+}));
 
 // Verification path for a client that lost the response of a settlement: it
 // proves whether the money moved before a new attempt is started.
-router.get('/settlement-operations/:operationId', requireFinanceOrAdmin, (req, res) => {
-  res.json(getSettlementOperation(req.params.operationId, requestActorId(req)));
-});
+router.get('/settlement-operations/:operationId', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled()
+    ? await getSettlementOperationNeon(req.params.operationId, requestActorId(req))
+    : getSettlementOperation(req.params.operationId, requestActorId(req)));
+}));
 
-router.get('/purchase-invoice-operations/:operationId', requireFinanceOrAdmin, (req, res) => {
-  res.json(getPurchaseInvoiceOperation(req.params.operationId, requestActorId(req)));
-});
+router.get('/purchase-invoice-operations/:operationId', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled()
+    ? await getPurchaseInvoiceOperationNeon(req.params.operationId, requestActorId(req))
+    : getPurchaseInvoiceOperation(req.params.operationId, requestActorId(req)));
+}));
 
-router.post('/invoices/purchase', requireFinanceOrAdmin, (req, res) => {
-  res.status(201).json(createPurchaseInvoice(req.body, requestActorId(req)));
-});
+router.post('/invoices/purchase', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.status(201).json(isNeonEnabled()
+    ? await createPurchaseInvoiceNeon(req.body, requestActorId(req))
+    : createPurchaseInvoice(req.body, requestActorId(req)));
+}));
 
-router.post('/invoices/purchase/matched', requireFinanceOrAdmin, (req, res) => {
-  res.status(201).json(createMatchedPurchaseInvoice(req.body, requestActorId(req)));
-});
+router.post('/invoices/purchase/matched', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.status(201).json(isNeonEnabled()
+    ? await createMatchedPurchaseInvoiceNeon(req.body, requestActorId(req))
+    : createMatchedPurchaseInvoice(req.body, requestActorId(req)));
+}));
 
-router.post('/invoices/:id/receipt', requireFinanceOrAdmin, (req, res) => {
-  res.status(201).json(recordSalesReceipt(req.params.id, req.body, requestActorId(req)));
-});
+router.post('/invoices/:id/receipt', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.status(201).json(isNeonEnabled()
+    ? await recordSalesReceiptNeon(req.params.id, req.body, requestActorId(req))
+    : recordSalesReceipt(req.params.id, req.body, requestActorId(req)));
+}));
 
-router.post('/invoices/:id/payment', requireFinanceOrAdmin, (req, res) => {
-  res.status(201).json(recordPurchasePayment(req.params.id, req.body, requestActorId(req)));
-});
+router.post('/invoices/:id/payment', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.status(201).json(isNeonEnabled()
+    ? await recordPurchasePaymentNeon(req.params.id, req.body, requestActorId(req))
+    : recordPurchasePayment(req.params.id, req.body, requestActorId(req)));
+}));
 
 // ---- Accounting periods and the double-entry ledger (finance or admin only) ----
 
