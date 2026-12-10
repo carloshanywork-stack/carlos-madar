@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import Database from 'better-sqlite3';
+import { loadSqliteDriver } from '../../database/connection.js';
+const Database = loadSqliteDriver();
 import { lstatSync } from 'node:fs';
 import { offlineMapPath } from '../../config/paths.js';
 import { HttpError } from '../http.js';

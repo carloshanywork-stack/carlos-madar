@@ -31,8 +31,14 @@ dist-desktop/
 key.properties
 /data/
 .env
+.env.local
+.env.*.local
 desktop-build/*.env
-desktop-build/.env*
+.env.local
+.env.*.local
+desktop-build/.env
+.env.local
+.env.*.local*
 npm-debug.log*
 
 logs/
