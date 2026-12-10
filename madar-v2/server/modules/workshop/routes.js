@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { db } from '../../database/connection.js';
+import { isNeonEnabled } from '../../database/neon-init.js';
 import { recordAudit } from '../audit.js';
 import { setOrderArchiveMonth } from '../archive-period.js';
 import { requireAdmin, requireFinanceOrAdmin, requireRoles, requireSupervisorOrAdmin, isFinanceOrAdmin } from '../auth/authorization.js';
@@ -24,6 +25,7 @@ import {
   transitionWorkshopToReady,
 } from './service.js';
 import { getWorkshopOrderCosting, getWorkshopProfitabilitySummary } from './costing.js';
+import { getWorkshopProfitabilitySummaryNeon, listWorkshopOrdersNeon } from './neon-workshop.js';
 import {
   approveQuotation,
   calculateSignageJobEstimate,
@@ -410,18 +412,16 @@ router.post('/orders/:id/qa-review', requireSupervisorOrAdmin, (req, res, next) 
 });
 
 // --- Existing Workshop Orders ---
-router.get('/orders', (req, res, next) => {
-  try {
-    if (req.user && req.user.role === 'technician') {
-      res.status(403).json({ error: 'Technicians can only access assigned jobs via /api/workshop/technician/jobs.' });
-      return;
-    }
-    const orders = listWorkshopOrders(req.query.status, undefined, { month: req.query.month });
-    res.json(roleAware(orders, req));
-  } catch (error) {
-    next(error);
+router.get('/orders', asyncHandler(async (req, res) => {
+  if (req.user && req.user.role === 'technician') {
+    res.status(403).json({ error: 'Technicians can only access assigned jobs via /api/workshop/technician/jobs.' });
+    return;
   }
-});
+  const orders = isNeonEnabled()
+    ? await listWorkshopOrdersNeon(req.query.status, undefined, { month: req.query.month })
+    : listWorkshopOrders(req.query.status, undefined, { month: req.query.month });
+  res.json(roleAware(orders, req));
+}));
 
 router.patch('/orders/:id/archive-month', requireAdmin, (req, res, next) => {
   try { res.json(setOrderArchiveMonth('workshop', req.params.id, req.body, requestActorId(req))); }
@@ -543,13 +543,12 @@ router.get('/designs/:fileId/download', asyncHandler(async (req, res, next) => {
   });
 }));
 
-router.get('/profitability', requireWorkshopAnalyticsAccess, (req, res, next) => {
-  try {
-    res.json(roleAware(getWorkshopProfitabilitySummary(), req));
-  } catch (error) {
-    next(error);
-  }
-});
+router.get('/profitability', requireWorkshopAnalyticsAccess, asyncHandler(async (req, res) => {
+  const summary = isNeonEnabled()
+    ? await getWorkshopProfitabilitySummaryNeon()
+    : getWorkshopProfitabilitySummary();
+  res.json(roleAware(summary, req));
+}));
 
 router.get('/orders/:id/costing', requireWorkshopAnalyticsAccess, (req, res, next) => {
   try {

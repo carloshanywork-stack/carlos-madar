@@ -151,12 +151,29 @@ app.get('/api/health', async (req, res) => {
   res.json({ status, service: 'madar-v2', database: databaseStatus, storage, ...runtimeIdentity });
 });
 
-app.get('/api/app-version', (req, res) => {
+app.get('/api/app-version', async (req, res) => {
   const target = req.query.target === 'system' ? 'system' : 'rep';
   const artifactName = target === 'system' ? 'madar-manager-release.apk' : 'madar-rep-release.apk';
-  const latest = db.prepare(`SELECT version_code AS versionCode, version_name AS versionName,
-      apk_sha256 AS sha256, notes AS releaseNotes
-    FROM apk_releases WHERE status = 'available' AND artifact_path = ? ORDER BY version_code DESC, id DESC LIMIT 1`).get(artifactName);
+  let latest = null;
+  if (isNeonEnabled()) {
+    try {
+      await ensureNeonSchema();
+      const { queryOne } = await import('./database/neon-connection.js');
+      latest = await queryOne(
+        `SELECT version_code AS "versionCode", version_name AS "versionName",
+           apk_sha256 AS sha256, notes AS "releaseNotes"
+         FROM apk_releases WHERE status = 'available' AND artifact_path = $1
+         ORDER BY version_code DESC, id DESC LIMIT 1`,
+        [artifactName],
+      );
+    } catch {
+      latest = null;
+    }
+  } else {
+    latest = db.prepare(`SELECT version_code AS versionCode, version_name AS versionName,
+        apk_sha256 AS sha256, notes AS releaseNotes
+      FROM apk_releases WHERE status = 'available' AND artifact_path = ? ORDER BY version_code DESC, id DESC LIMIT 1`).get(artifactName);
+  }
   const latestVersionCode = latest ? Number(latest.versionCode) : 0;
   res.set({ 'Cache-Control': 'no-store', Pragma: 'no-cache' }).json({
     success: true,

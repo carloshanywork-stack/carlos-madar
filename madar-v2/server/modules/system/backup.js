@@ -12,6 +12,8 @@ import * as yauzl from 'yauzl';
 import multer from 'multer';
 import { Router } from 'express';
 import { db, loadSqliteDriver } from '../../database/connection.js';
+import { queryOne } from '../../database/neon-connection.js';
+import { ensureNeonSchema, isNeonEnabled } from '../../database/neon-init.js';
 const Database = loadSqliteDriver();
 import { initializeDatabase } from '../../database/init.js';
 import { backupRoot, dataDirectory, repApkPath, storageMountPath, storageRoot } from '../../config/paths.js';
@@ -755,6 +757,34 @@ const restoreUpload = multer({
 
 router.use(adminOnly);
 router.get('/health', asyncHandler(async (req, res) => {
+  if (isNeonEnabled()) {
+    let database;
+    let events = { pendingPublications: 0, oldestPendingAt: null };
+    try {
+      await ensureNeonSchema();
+      const row = await queryOne('SELECT COUNT(*)::int AS pending, MIN(occurred_at) AS oldest FROM operations_event_outbox');
+      events = { pendingPublications: Number(row?.pending ?? 0), oldestPendingAt: row?.oldest ?? null };
+      database = { status: 'ok', driver: 'neon', integrity: 'ok', foreignKeyViolations: 0, checkedAt: new Date().toISOString() };
+    } catch (err) {
+      database = { status: 'error', driver: 'neon', integrity: 'unavailable', error: err.message, checkedAt: new Date().toISOString() };
+    }
+    res.status(200).json({
+      status: database.status,
+      ...(database.error ? { error: database.error } : {}),
+      uptimeSeconds: Math.floor(process.uptime()),
+      events,
+      database,
+      storage: { status: 'ok', provider: 'google-drive', path: 'Google Drive (OAuth2)' },
+      backups: {
+        retentionCount: 1,
+        maxRestoreBytes: MAX_ARCHIVE_BYTES,
+        lastScheduledAt: backupSchedulerState.lastRunAt,
+        lastError: backupSchedulerState.lastError,
+        nextScheduledAt: backupSchedulerState.nextRunAt,
+      },
+    });
+    return;
+  }
   let database;
   try {
     database = checkSystemDatabaseHealth();

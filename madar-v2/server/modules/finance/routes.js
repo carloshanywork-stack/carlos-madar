@@ -60,6 +60,11 @@ import {
   revokeNoWorkshopServiceExpenseConfirmation,
 } from './workshop-service-expenses.service.js';
 import { getBusinessTargets, listBusinessTargetHistory, recordBusinessTargets } from './business-targets.service.js';
+import {
+  getBusinessTargetsNeon,
+  listBusinessTargetHistoryNeon,
+  recordBusinessTargetsNeon,
+} from './neon-business-targets.js';
 
 const router = Router();
 
@@ -67,13 +72,23 @@ router.get('/treasury', requireFinanceOrAdmin, asyncHandler(async (req, res) => 
   res.json(isNeonEnabled() ? await getTreasuryNeon() : getTreasury());
 }));
 
-router.get('/business-targets', requireFinanceOrAdmin, (req, res) => {
+router.get('/business-targets', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  if (isNeonEnabled()) {
+    const [current, history] = await Promise.all([
+      getBusinessTargetsNeon(req.query.month),
+      listBusinessTargetHistoryNeon(),
+    ]);
+    res.json({ current, history });
+    return;
+  }
   res.json({ current: getBusinessTargets(req.query.month), history: listBusinessTargetHistory() });
-});
+}));
 
-router.post('/business-targets', requireFinanceOrAdmin, (req, res) => {
-  res.status(201).json(recordBusinessTargets(req.body, requestActorId(req)));
-});
+router.post('/business-targets', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.status(201).json(isNeonEnabled()
+    ? await recordBusinessTargetsNeon(req.body, requestActorId(req))
+    : recordBusinessTargets(req.body, requestActorId(req)));
+}));
 
 router.post('/treasury/entries', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
   res.status(201).json(isNeonEnabled()

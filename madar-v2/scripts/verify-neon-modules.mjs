@@ -668,6 +668,49 @@ async function main() {
     const disbursed = await employeesMod.disbursePayrollNeon({ month: '2026-07' }, 901, executor);
     assert(disbursed.disbursed === true && disbursed.treasuryEntryId > 0, 'payroll disbursed and advances settled');
 
+    // ------------------------------------------------------- warehouse, targets, workshop, maintenance reads
+
+    const targetsMod = await import('../server/modules/finance/neon-business-targets.js');
+    const savedTarget = await targetsMod.recordBusinessTargetsNeon({
+      month: '2026-07',
+      salesTargetCents: 1000000,
+      fixedExpenseBudgetCents: 250000,
+    }, 901, executor);
+    assert(savedTarget.salesTargetCents === 1000000, 'business target saved and read back');
+
+    const warehouseMod = await import('../server/modules/warehouse/neon-warehouse.js');
+    const stockCountMod = await import('../server/modules/warehouse/neon-stock-count.js');
+    const cat = await warehouseMod.createMaterialCategoryNeon({
+      name: 'Acrylic Sheets',
+      itemKind: 'panel',
+      stockUnit: 'sheet',
+    }, 901, executor);
+    assert(cat.id > 0 && cat.name === 'Acrylic Sheets', 'material category created');
+    const mat = await warehouseMod.createMaterialNeon({
+      code: 'MAT-ACR-3',
+      name: 'Clear Acrylic 3mm',
+      unit: 'sheet',
+      stock: 10,
+      minStock: 2,
+      unitCostCents: 5000,
+    }, 901, executor);
+    assert(mat.id > 0 && mat.stock === 10, 'material created in PostgreSQL');
+    const mats = await warehouseMod.listMaterialsNeon(executor);
+    assert(mats.some((m) => m.id === mat.id), 'material listed with neon-warehouse');
+
+    const sc = await stockCountMod.startStockCountNeon({ notes: 'july count' }, 901, executor);
+    assert(sc.id > 0 && sc.lines.main.length >= 1, 'stock count started');
+
+    const workshopMod = await import('../server/modules/workshop/neon-workshop.js');
+    const wOrders = await workshopMod.listWorkshopOrdersNeon('in_production', executor);
+    assert(Array.isArray(wOrders), 'workshop orders listed');
+    const wProf = await workshopMod.getWorkshopProfitabilitySummaryNeon(executor);
+    assert(typeof wProf.orderCount === 'number', 'workshop profitability summary returned');
+
+    const maintMod = await import('../server/modules/maintenance/neon-maintenance.js');
+    const mOrders = await maintMod.listMaintenanceOrdersNeon('in_progress', executor);
+    assert(Array.isArray(mOrders), 'maintenance orders listed');
+
     console.log(`[verify-neon] all ${passed} assertions passed`);
   } finally {
     await database.close();

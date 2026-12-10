@@ -1,5 +1,7 @@
 import { db } from '../../database/connection.js';
+import { isNeonEnabled } from '../../database/neon-init.js';
 import { Router } from 'express';
+import { getMaintenanceOrderNeon, listMaintenanceOrdersNeon } from './neon-maintenance.js';
 import { setOrderArchiveMonth } from '../archive-period.js';
 import { readFile, stat } from 'node:fs/promises';
 import { extname } from 'node:path';
@@ -545,14 +547,13 @@ router.get('/analysis/export.xlsx', (req, res, next) => {
   }
 });
 
-router.get('/orders', (req, res, next) => {
-  try {
-    res.set(NO_CACHE_HEADERS);
-    res.json(listMaintenanceOrders(req.query.status, undefined, { month: req.query.month }));
-  } catch (error) {
-    next(error);
-  }
-});
+router.get('/orders', asyncHandler(async (req, res) => {
+  res.set(NO_CACHE_HEADERS);
+  const orders = isNeonEnabled()
+    ? await listMaintenanceOrdersNeon(req.query.status, undefined, { month: req.query.month })
+    : listMaintenanceOrders(req.query.status, undefined, { month: req.query.month });
+  res.json(orders);
+}));
 
 router.post('/orders', requireAdminOrOperations, (req, res, next) => {
   try {
@@ -1018,37 +1019,35 @@ router.patch('/orders/:id/archive-month', requireRole('admin'), (req, res, next)
   catch (error) { next(error); }
 });
 
-router.get('/orders/:id', (req, res, next) => {
-  try {
-    res.set(NO_CACHE_HEADERS);
-    const order = getMaintenanceOrder(req.params.id);
-    const actorId = requestActorId(req);
-    const cards = order.cards.map((card) => ({
-      ...card,
-      follow_ups: decorateMaintenanceCardFollowUps(card.follow_ups, {
-        actorId,
-        role: req.user?.role,
-        orderStatus: order.status,
-        cardArchivedAt: card.archived_at,
-      }),
-    }));
-    res.json({
-      ...order,
-      cards,
-      canAssignRepresentatives: req.user?.role === 'admin',
-      canPurgeTestMock: req.user?.role === 'admin' && order.order_code.startsWith('MN-TEST-'),
-      canDelete: req.user?.role === 'admin' && order.status === 'review',
-      canEditReasons: ['admin', 'operations'].includes(req.user?.role)
-        && (order.status !== 'archived' || req.user?.role === 'admin'),
-      canManageMaintenanceCatalog: req.user?.role === 'admin',
-      canManageFollowUps: ['admin', 'operations'].includes(req.user?.role)
-        && (order.status !== 'archived' || req.user?.role === 'admin'),
-      canRotatePhotos: ['admin', 'operations'].includes(req.user?.role)
-        && (order.status !== 'archived' || req.user?.role === 'admin'),
-    });
-  } catch (error) {
-    next(error);
-  }
-});
+router.get('/orders/:id', asyncHandler(async (req, res) => {
+  res.set(NO_CACHE_HEADERS);
+  const order = isNeonEnabled()
+    ? await getMaintenanceOrderNeon(req.params.id)
+    : getMaintenanceOrder(req.params.id);
+  const actorId = requestActorId(req);
+  const cards = order.cards.map((card) => ({
+    ...card,
+    follow_ups: decorateMaintenanceCardFollowUps(card.follow_ups ?? [], {
+      actorId,
+      role: req.user?.role,
+      orderStatus: order.status,
+      cardArchivedAt: card.archived_at,
+    }),
+  }));
+  res.json({
+    ...order,
+    cards,
+    canAssignRepresentatives: req.user?.role === 'admin',
+    canPurgeTestMock: req.user?.role === 'admin' && order.order_code.startsWith('MN-TEST-'),
+    canDelete: req.user?.role === 'admin' && order.status === 'review',
+    canEditReasons: ['admin', 'operations'].includes(req.user?.role)
+      && (order.status !== 'archived' || req.user?.role === 'admin'),
+    canManageMaintenanceCatalog: req.user?.role === 'admin',
+    canManageFollowUps: ['admin', 'operations'].includes(req.user?.role)
+      && (order.status !== 'archived' || req.user?.role === 'admin'),
+    canRotatePhotos: ['admin', 'operations'].includes(req.user?.role)
+      && (order.status !== 'archived' || req.user?.role === 'admin'),
+  });
+}));
 
 export default router;

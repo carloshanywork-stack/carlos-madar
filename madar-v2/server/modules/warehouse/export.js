@@ -1,9 +1,10 @@
 import * as XLSX from 'xlsx';
 import { listMaterials, listOffcuts } from './service.js';
 
-export function buildWarehouseWorkbook(database) {
+export function buildWarehouseWorkbook(database, preloaded = null) {
   const workbook = XLSX.utils.book_new();
-  const materials = listMaterials(database).map((item) => ({
+  const sourceMaterials = preloaded?.materials ?? listMaterials(database);
+  const materials = sourceMaterials.map((item) => ({
     'كود الصنف': item.code,
     'المجموعة': item.catalog_name ?? item.name,
     'الفئة': item.catalog_category ?? item.family ?? '',
