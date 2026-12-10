@@ -8,11 +8,11 @@ import { cp, lstat, mkdir, mkdtemp, open, readdir, readFile, readlink, realpath,
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import Database from 'better-sqlite3';
 import * as yauzl from 'yauzl';
 import multer from 'multer';
 import { Router } from 'express';
-import { db } from '../../database/connection.js';
+import { db, loadSqliteDriver } from '../../database/connection.js';
+const Database = loadSqliteDriver();
 import { initializeDatabase } from '../../database/init.js';
 import { backupRoot, dataDirectory, repApkPath, storageMountPath, storageRoot } from '../../config/paths.js';
 import { recordAudit } from '../audit.js';

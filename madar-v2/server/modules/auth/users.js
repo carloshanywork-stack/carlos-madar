@@ -1,10 +1,12 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { db } from '../../database/connection.js';
-import { recordAudit } from '../audit.js';
+import { pgTransaction, query } from '../../database/neon-connection.js';
+import { ensureNeonSchema, isNeonEnabled } from '../../database/neon-init.js';
+import { recordAudit, recordAuditAsync } from '../audit.js';
 import { requestActorId } from '../actor.js';
 import { asyncHandler, allowOnlyKeys, HttpError, requireObject, requireText } from '../http.js';
-import { syncEmployeeForUser } from '../employees/user-sync.js';
+import { syncEmployeeForUser, syncEmployeeForUserNeon } from '../employees/user-sync.js';
 import { USER_ROLES } from './roles.js';
 
 const router = Router();
@@ -99,11 +101,19 @@ function normalizeUsername(value) {
   return username;
 }
 
-router.get('/', (req, res) => {
+router.get('/', asyncHandler(async (req, res) => {
+  if (isNeonEnabled()) {
+    await ensureNeonSchema();
+    const rows = await query(`SELECT id, username, full_name, role, active, created_at,
+        assigned_regions_json, is_online, last_location_json, can_self_approve_visits FROM users
+      WHERE deleted_at IS NULL ORDER BY active DESC, LOWER(username), id`);
+    res.json(rows.map(serializeUser));
+    return;
+  }
   res.json(db.prepare(`SELECT id, username, full_name, role, active, created_at,
       assigned_regions_json, is_online, last_location_json, can_self_approve_visits FROM users
     WHERE deleted_at IS NULL ORDER BY active DESC, username COLLATE NOCASE, id`).all().map(serializeUser));
-});
+}));
 
 router.post('/', asyncHandler(async (req, res) => {
   const body = requireObject(req.body);
@@ -128,6 +138,38 @@ router.post('/', asyncHandler(async (req, res) => {
   }
   const passwordHash = await bcrypt.hash(body.password, 12);
   try {
+    if (isNeonEnabled()) {
+      await ensureNeonSchema();
+      const created = await pgTransaction(async (tx) => {
+        const user = await tx.queryOne(
+          `INSERT INTO users
+            (username, password_hash, full_name, role, active, assigned_regions_json, can_self_approve_visits)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           RETURNING id, username, full_name, role, active, deleted_at, created_at,
+             assigned_regions_json, is_online, last_location_json, can_self_approve_visits`,
+          [username, passwordHash, fullName, role, active, JSON.stringify(assignedRegions), canSelfApproveVisits],
+        );
+        await syncEmployeeForUserNeon(tx, user, { actorId: requestActorId(req), audit: true });
+        await recordAuditAsync({
+          tx,
+          actorId: requestActorId(req),
+          action: 'create',
+          entityType: 'user',
+          entityId: user.id,
+          newValues: {
+            username,
+            full_name: fullName,
+            role,
+            active,
+            assigned_regions: assignedRegions,
+            can_self_approve_visits: Boolean(canSelfApproveVisits),
+          },
+        });
+        return user;
+      });
+      res.status(201).json(serializeUser(created));
+      return;
+    }
     const created = db.transaction(() => {
       const result = db.prepare(`INSERT INTO users
         (username, password_hash, full_name, role, active, assigned_regions_json, can_self_approve_visits)
@@ -144,7 +186,9 @@ router.post('/', asyncHandler(async (req, res) => {
     }).immediate();
     res.status(201).json(serializeUser(created));
   } catch (error) {
-    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw new HttpError(409, 'That username is already in use.');
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE' || error.code === '23505') {
+      throw new HttpError(409, 'That username is already in use.');
+    }
     throw error;
   }
 }));
@@ -156,8 +200,15 @@ const updateUser = asyncHandler(async (req, res) => {
   allowOnlyKeys(body, ['username', 'full_name', 'fullName', 'role', 'password', 'active', 'isActive', 'assignedRegions', 'canSelfApproveVisits']);
   if (body.active !== undefined && body.isActive !== undefined) throw new HttpError(400, 'Provide either active or isActive, not both.');
   if (!Object.keys(body).length) throw new HttpError(400, 'At least one user field must be provided.');
-  const current = db.prepare(`SELECT id, username, full_name, role, active, created_at,
-    assigned_regions_json, is_online, last_location_json, can_self_approve_visits FROM users WHERE id = ? AND deleted_at IS NULL`).get(id);
+  const current = isNeonEnabled()
+    ? await (async () => {
+      await ensureNeonSchema();
+      const rows = await query(`SELECT id, username, full_name, role, active, created_at,
+        assigned_regions_json, is_online, last_location_json, can_self_approve_visits FROM users WHERE id = $1 AND deleted_at IS NULL`, [id]);
+      return rows[0] ?? null;
+    })()
+    : db.prepare(`SELECT id, username, full_name, role, active, created_at,
+      assigned_regions_json, is_online, last_location_json, can_self_approve_visits FROM users WHERE id = ? AND deleted_at IS NULL`).get(id);
   if (!current) throw new HttpError(404, 'User was not found.');
   if (body.role !== undefined && !USER_ROLES.includes(body.role)) throw new HttpError(400, `role must be one of: ${USER_ROLES.join(', ')}.`);
   const requestedRegions = body.assignedRegions === undefined ? null : normalizeAssignedRegions(body.assignedRegions);
@@ -189,11 +240,44 @@ const updateUser = asyncHandler(async (req, res) => {
   if (current.id === requestActorId(req) && (nextActive === 0 || nextRole !== 'admin')) {
     throw new HttpError(409, 'You cannot deactivate or demote your own administrator account.');
   }
-  const remainingAdmin = db.prepare(`SELECT COUNT(*) AS count FROM users WHERE role = 'admin' AND active = 1 AND deleted_at IS NULL AND id != ?`).get(id).count;
+  const remainingAdmin = isNeonEnabled()
+    ? Number((await query(`SELECT COUNT(*)::int AS count FROM users WHERE role = 'admin' AND active = 1 AND deleted_at IS NULL AND id != $1`, [id]))[0]?.count ?? 0)
+    : db.prepare(`SELECT COUNT(*) AS count FROM users WHERE role = 'admin' AND active = 1 AND deleted_at IS NULL AND id != ?`).get(id).count;
   if (current.role === 'admin' && current.active === 1 && (nextRole !== 'admin' || nextActive === 0) && remainingAdmin === 0) {
     throw new HttpError(409, 'At least one active administrator must remain.');
   }
   const passwordHash = body.password === undefined ? null : await bcrypt.hash(body.password, 12);
+  if (isNeonEnabled()) {
+    const updatedRow = await pgTransaction(async (tx) => {
+      const updatedUser = await tx.queryOne(
+        `UPDATE users SET username = $1, full_name = $2, role = $3, active = $4, password_hash = COALESCE($5, password_hash),
+          assigned_regions_json = $6, is_online = $7, can_self_approve_visits = $8 WHERE id = $9
+         RETURNING id, username, full_name, role, active, deleted_at, created_at,
+           assigned_regions_json, is_online, last_location_json, can_self_approve_visits`,
+        [nextUsername, nextFullName, nextRole, nextActive, passwordHash, JSON.stringify(nextRegions), nextOnline, nextCanSelfApproveVisits, id],
+      );
+      await syncEmployeeForUserNeon(tx, updatedUser, { actorId: requestActorId(req), audit: true });
+      if (nextActive === 0 || identityChanged) {
+        await tx.execute('UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL', [id]);
+        await tx.execute("UPDATE native_device_sessions SET revoked_at = NOW(), revocation_reason = 'user_updated' WHERE user_id = $1 AND revoked_at IS NULL", [id]);
+      }
+      if (nextActive === 0) {
+        await tx.execute('UPDATE rep_duty_sessions SET ended_at = NOW(), updated_at = NOW() WHERE rep_user_id = $1 AND ended_at IS NULL', [id]);
+      }
+      await recordAuditAsync({
+        tx,
+        actorId: requestActorId(req),
+        action: 'update',
+        entityType: 'user',
+        entityId: id,
+        oldValues: { username: current.username, full_name: current.full_name, role: current.role, active: current.active, assigned_regions: parseAssignedRegions(current.assigned_regions_json), is_online: Boolean(current.is_online), can_self_approve_visits: Number(current.can_self_approve_visits) === 1 },
+        newValues: { username: nextUsername, full_name: nextFullName, role: nextRole, active: nextActive, assigned_regions: nextRegions, is_online: Boolean(nextOnline), can_self_approve_visits: Boolean(nextCanSelfApproveVisits), password_changed: Boolean(passwordHash) },
+      });
+      return updatedUser;
+    });
+    res.json(serializeUser(updatedRow));
+    return;
+  }
   db.transaction(() => {
     db.prepare(`UPDATE users SET username = ?, full_name = ?, role = ?, active = ?, password_hash = COALESCE(?, password_hash),
       assigned_regions_json = ?, is_online = ?, can_self_approve_visits = ? WHERE id = ?`)
@@ -219,10 +303,28 @@ const updateUser = asyncHandler(async (req, res) => {
 router.patch('/:id', updateUser);
 router.put('/:id', updateUser);
 
-router.delete('/:id', (req, res) => {
+router.delete('/:id', asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id < 1) throw new HttpError(400, 'id must be a positive integer.');
   if (id === requestActorId(req)) throw new HttpError(409, 'You cannot deactivate your own account.');
+  if (isNeonEnabled()) {
+    await ensureNeonSchema();
+    const currentRows = await query('SELECT id, username, full_name, role, active, deleted_at, created_at FROM users WHERE id = $1 AND deleted_at IS NULL', [id]);
+    const current = currentRows[0];
+    if (!current) throw new HttpError(404, 'User was not found.');
+    const remainingAdmin = Number((await query(`SELECT COUNT(*)::int AS count FROM users WHERE role = 'admin' AND active = 1 AND deleted_at IS NULL AND id != $1`, [id]))[0]?.count ?? 0);
+    if (current.role === 'admin' && current.active === 1 && remainingAdmin === 0) throw new HttpError(409, 'At least one active administrator must remain.');
+    await pgTransaction(async (tx) => {
+      const deletedUser = await tx.queryOne('UPDATE users SET active = 0, is_online = 0, deleted_at = NOW() WHERE id = $1 RETURNING id, full_name, role, active, deleted_at, created_at', [id]);
+      await syncEmployeeForUserNeon(tx, deletedUser, { actorId: requestActorId(req), audit: true });
+      await tx.execute('UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL', [id]);
+      await tx.execute('UPDATE rep_duty_sessions SET ended_at = NOW(), updated_at = NOW() WHERE rep_user_id = $1 AND ended_at IS NULL', [id]);
+      await recordAuditAsync({ tx, actorId: requestActorId(req), action: 'deactivate', entityType: 'user', entityId: id,
+        oldValues: current, newValues: { active: 0, deleted_at: deletedUser.deleted_at } });
+    });
+    res.json({ id, active: 0 });
+    return;
+  }
   const current = db.prepare('SELECT id, username, full_name, role, active, deleted_at, created_at FROM users WHERE id = ? AND deleted_at IS NULL').get(id);
   if (!current) throw new HttpError(404, 'User was not found.');
   const remainingAdmin = db.prepare(`SELECT COUNT(*) AS count FROM users WHERE role = 'admin' AND active = 1 AND deleted_at IS NULL AND id != ?`).get(id).count;
@@ -238,6 +340,6 @@ router.delete('/:id', (req, res) => {
       oldValues: current, newValues: { active: 0, deleted_at: 'CURRENT_TIMESTAMP' } });
   }).immediate();
   res.json({ id, active: 0 });
-});
+}));
 
 export default router;

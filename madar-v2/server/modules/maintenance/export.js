@@ -1,6 +1,8 @@
 import { maintenanceLineText } from './line-text.js';
 import { archiveMonth } from '../archive-period.js';
-import PptxGenJS from 'pptxgenjs';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
 import {
   AlignmentType,
   Document,
@@ -662,6 +664,7 @@ async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo,
 }
 
 function pptxDocument(title, subject) {
+  const PptxGenJS = require('pptxgenjs');
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_WIDE';
   pptx.author = 'MADAR';

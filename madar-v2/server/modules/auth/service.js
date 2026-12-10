@@ -3,6 +3,11 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { env } from '../../config/env.js';
 import { db } from '../../database/connection.js';
+import { isNeonEnabled } from '../../database/neon-init.js';
+import {
+  getRepSessionStateFromRequestNeon,
+  getSessionUserFromRequestNeon,
+} from './neon-service.js';
 import { HttpError, allowOnlyKeys, requireObject, requireText } from '../http.js';
 import { recordAudit } from '../audit.js';
 import { syncEmployeeForUser } from '../employees/user-sync.js';
@@ -323,28 +328,34 @@ export function getRepSessionStateFromRequest(req, database = db) {
   return getRepSessionState(getTokenFromRequest(req), database);
 }
 
-/** Check role and current account state from SQLite on every representative API request. */
-export function requireActiveRep(req, res, next) {
-  const session = getRepSessionStateFromRequest(req);
-  if (!session) {
-    res.status(401).json({ error: 'Authentication required.' });
-    return;
+/** Check role and current account state from SQLite or Neon on every representative API request. */
+export async function requireActiveRep(req, res, next) {
+  try {
+    const session = isNeonEnabled()
+      ? await getRepSessionStateFromRequestNeon(req)
+      : getRepSessionStateFromRequest(req);
+    if (!session) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (session.role !== 'rep') {
+      res.status(403).json({ error: 'Field representative access is required.' });
+      return;
+    }
+    if (session.active !== 1 || session.deletedAt) {
+      res.clearCookie(env.authCookieName, authCookieOptions(req));
+      res.status(403).json({ success: false, message: REP_ACCOUNT_DISABLED_MESSAGE });
+      return;
+    }
+    if (session.revokedAt) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    req.user = session.user;
+    next();
+  } catch (error) {
+    next(error);
   }
-  if (session.role !== 'rep') {
-    res.status(403).json({ error: 'Field representative access is required.' });
-    return;
-  }
-  if (session.active !== 1 || session.deletedAt) {
-    res.clearCookie(env.authCookieName, authCookieOptions(req));
-    res.status(403).json({ success: false, message: REP_ACCOUNT_DISABLED_MESSAGE });
-    return;
-  }
-  if (session.revokedAt) {
-    res.status(401).json({ error: 'Authentication required.' });
-    return;
-  }
-  req.user = session.user;
-  next();
 }
 
 export function isDisabledRepSessionFromRequest(req, database = db) {
@@ -373,14 +384,20 @@ export function refreshRepPresence(userId, database = db) {
   `).run(userId);
 }
 
-export function requireAuthentication(req, res, next) {
-  const user = getSessionUserFromRequest(req);
-  if (!user) {
-    res.status(401).json({ error: 'Authentication required.' });
-    return;
+export async function requireAuthentication(req, res, next) {
+  try {
+    const user = isNeonEnabled()
+      ? await getSessionUserFromRequestNeon(req)
+      : getSessionUserFromRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    req.user = user;
+    next();
+  } catch (error) {
+    next(error);
   }
-  req.user = user;
-  next();
 }
 
 export function authCookieOptions(req) {

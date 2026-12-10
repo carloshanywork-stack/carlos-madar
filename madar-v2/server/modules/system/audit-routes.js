@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import { db } from '../../database/connection.js';
+import { query, queryOne } from '../../database/neon-connection.js';
+import { ensureNeonSchema, isNeonEnabled } from '../../database/neon-init.js';
 import { requireAdmin } from '../auth/authorization.js';
-import { HttpError } from '../http.js';
+import { asyncHandler, HttpError } from '../http.js';
 import { generateDailyDigest } from './daily-digest.js';
 
 const router = Router();
@@ -63,14 +65,16 @@ function parseJson(value) {
 
 function timestampIso(value) {
   if (!value) return null;
-  const normalized = value.includes('T')
-    ? (/([zZ]|[+-]\d{2}:?\d{2})$/.test(value) ? value : `${value}Z`)
-    : `${value.replace(' ', 'T')}Z`;
+  if (value instanceof Date) return Number.isNaN(value.valueOf()) ? null : value.toISOString();
+  const str = String(value);
+  const normalized = str.includes('T')
+    ? (/([zZ]|[+-]\d{2}:?\d{2})$/.test(str) ? str : `${str}Z`)
+    : `${str.replace(' ', 'T')}Z`;
   const timestamp = new Date(normalized);
   return Number.isNaN(timestamp.valueOf()) ? null : timestamp.toISOString();
 }
 
-router.get('/audit-log', requireAdmin, (req, res) => {
+router.get('/audit-log', requireAdmin, asyncHandler(async (req, res) => {
   const page = positiveInteger(req.query.page, 'page', 1);
   const requestedLimit = positiveInteger(req.query.limit, 'limit', 50);
   const limit = Math.min(requestedLimit, 200);
@@ -113,18 +117,46 @@ router.get('/audit-log', requireAdmin, (req, res) => {
   const offset = (page - 1) * limit;
   if (!Number.isSafeInteger(offset)) throw new HttpError(400, 'page is too large.');
 
-  const total = db.prepare(`SELECT COUNT(*) AS total FROM audit_log log ${where}`).get(...parameters).total;
-  const rows = db.prepare(`
-    SELECT log.id, log.actor_id, actor.username AS actor_username,
-      actor.full_name AS actor_name, actor.role AS actor_role,
-      log.action, log.entity_type, log.entity_id,
-      log.old_values_json, log.new_values_json, log.created_at
-    FROM audit_log log
-    LEFT JOIN users actor ON actor.id = log.actor_id
-    ${where}
-    ORDER BY log.created_at DESC, log.id DESC
-    LIMIT ? OFFSET ?
-  `).all(...parameters, limit, offset);
+  let total;
+  let rows;
+  if (isNeonEnabled()) {
+    await ensureNeonSchema();
+    let idx = 0;
+    const pgClauses = clauses.map((c) => {
+      idx += 1;
+      if (c.includes('datetime(log.created_at) >=')) return `log.created_at >= $${idx}::timestamptz`;
+      if (c.includes('datetime(log.created_at) <')) return `log.created_at < $${idx}::timestamptz`;
+      return c.replace('?', `$${idx}`);
+    });
+    const pgWhere = pgClauses.length ? `WHERE ${pgClauses.join(' AND ')}` : '';
+    const countRow = await queryOne(`SELECT COUNT(*)::int AS total FROM audit_log log ${pgWhere}`, parameters);
+    total = Number(countRow?.total ?? 0);
+    rows = await query(
+      `SELECT log.id, log.actor_id, actor.username AS actor_username,
+         actor.full_name AS actor_name, actor.role AS actor_role,
+         log.action, log.entity_type, log.entity_id,
+         log.old_values_json, log.new_values_json, log.created_at
+       FROM audit_log log
+       LEFT JOIN users actor ON actor.id = log.actor_id
+       ${pgWhere}
+       ORDER BY log.created_at DESC, log.id DESC
+       LIMIT $${parameters.length + 1} OFFSET $${parameters.length + 2}`,
+      [...parameters, limit, offset],
+    );
+  } else {
+    total = db.prepare(`SELECT COUNT(*) AS total FROM audit_log log ${where}`).get(...parameters).total;
+    rows = db.prepare(`
+      SELECT log.id, log.actor_id, actor.username AS actor_username,
+        actor.full_name AS actor_name, actor.role AS actor_role,
+        log.action, log.entity_type, log.entity_id,
+        log.old_values_json, log.new_values_json, log.created_at
+      FROM audit_log log
+      LEFT JOIN users actor ON actor.id = log.actor_id
+      ${where}
+      ORDER BY log.created_at DESC, log.id DESC
+      LIMIT ? OFFSET ?
+    `).all(...parameters, limit, offset);
+  }
 
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' }).json({
     items: rows.map((row) => ({
@@ -145,7 +177,7 @@ router.get('/audit-log', requireAdmin, (req, res) => {
     limit,
     pages: total ? Math.ceil(total / limit) : 0,
   });
-});
+}));
 
 router.get('/daily-digest', requireAdmin, (req, res) => {
   const date = typeof req.query.date === 'string' && DATE_ONLY.test(req.query.date) ? req.query.date : null;

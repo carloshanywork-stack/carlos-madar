@@ -1,10 +1,42 @@
-import {securePrivateFile} from '../config/private-files.js';
-import Database from 'better-sqlite3';
+import { securePrivateFile } from '../config/private-files.js';
+import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { databasePath } from '../config/paths.js';
 
+const require = createRequire(import.meta.url);
+
+export function loadSqliteDriver() {
+  try {
+    return require('better-sqlite3');
+  } catch {
+    return null;
+  }
+}
+
+function createUnavailableSqliteProxy() {
+  const err = () => {
+    throw new Error(
+      'SQLite (better-sqlite3) is not installed in this environment. Use neon-connection.js (Neon PostgreSQL) instead.',
+    );
+  };
+  return new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        if (prop === 'then') return undefined;
+        return err;
+      },
+    },
+  );
+}
+
 export function createConnection(filePath = databasePath) {
+  const Database = loadSqliteDriver();
+  if (!Database) {
+    return createUnavailableSqliteProxy();
+  }
+
   if (filePath !== ':memory:' && !filePath.startsWith('file:')) {
     const directory = isAbsolute(filePath) ? dirname(filePath) : dirname(resolve(filePath));
     mkdirSync(directory, { recursive: true });
