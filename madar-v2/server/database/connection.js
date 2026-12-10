@@ -31,7 +31,10 @@ function createUnavailableSqliteProxy() {
   );
 }
 
-export function createConnection(filePath = databasePath) {
+export function createConnection(filePath = databasePath, { allowWhenNeonEnabled = false } = {}) {
+  if (!allowWhenNeonEnabled && (process.env.DATABASE_URL?.trim() || process.env.VERCEL)) {
+    return createUnavailableSqliteProxy();
+  }
   const Database = loadSqliteDriver();
   if (!Database) {
     return createUnavailableSqliteProxy();
