@@ -12,7 +12,12 @@ import {
   requireText,
 } from '../http.js';
 import { storageDirectory, writeStorageFile, removeStorageFile } from '../storage.js';
-import { isR2Configured, uploadToR2, deleteFromR2 } from '../storage-r2.js';
+import {
+  deleteFromGDrive,
+  gdriveMimeTypeForPath,
+  isGDriveConfigured,
+  uploadToGDrive,
+} from '../gdrive-storage.js';
 
 const clientColumns = `
   id, code, name, COALESCE(name_ar, name) AS name_ar, name_en,
@@ -394,14 +399,8 @@ export async function saveClientLogoNeon(clientId, file, actorId = null) {
   const storedPath = `${storageDirectory('clients', client.storage_code, 'logo')}/${randomUUID()}${extension}`;
 
   let savedLocal = null;
-  if (isR2Configured()) {
-    const contentType = {
-      '.jpg': 'image/jpeg',
-      '.jpeg': 'image/jpeg',
-      '.png': 'image/png',
-      '.webp': 'image/webp',
-    }[extension] || 'application/octet-stream';
-    await uploadToR2(storedPath, file.buffer, contentType);
+  if (isGDriveConfigured()) {
+    await uploadToGDrive(storedPath, file.buffer, gdriveMimeTypeForPath(storedPath));
   } else {
     savedLocal = await writeStorageFile(storedPath, file.buffer);
   }
@@ -420,8 +419,8 @@ export async function saveClientLogoNeon(clientId, file, actorId = null) {
       });
     });
   } catch (error) {
-    if (isR2Configured()) {
-      await deleteFromR2(storedPath).catch(() => {});
+    if (isGDriveConfigured()) {
+      await deleteFromGDrive(storedPath).catch(() => {});
     } else if (savedLocal) {
       await removeStorageFile(savedLocal.absolutePath).catch(() => {});
     }

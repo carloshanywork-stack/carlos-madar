@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { asyncHandler, positiveId } from '../http.js';
 import { resolveStorageFile } from '../storage.js';
 import { memoryUpload } from '../upload.js';
 import { requestActorId } from '../actor.js';
 import { requireFinanceOrAdmin, requireRoles } from '../auth/authorization.js';
 import { isNeonEnabled } from '../../database/neon-init.js';
-import { getFromR2, isR2Configured } from '../storage-r2.js';
+import { getFromGDrive, isGDriveConfigured } from '../gdrive-storage.js';
 import {
   createClient,
   deactivateClient,
@@ -74,11 +75,16 @@ router.get('/:id/logo', asyncHandler(async (req, res) => {
     '.png': 'image/png',
     '.webp': 'image/webp',
   }[extname(storedPath).toLowerCase()];
-  res.set({ 'Content-Type': type, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
-  if (isR2Configured()) {
-    const obj = await getFromR2(storedPath);
-    const bytes = await obj.Body.transformToByteArray();
-    res.send(Buffer.from(bytes));
+  res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+  if (isGDriveConfigured()) {
+    const file = await getFromGDrive(storedPath);
+    res.set({
+      'Content-Type': file.mimeType || type,
+      'Cache-Control': 'private, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+      ...(Number.isFinite(file.size) && file.size > 0 ? { 'Content-Length': String(file.size) } : {}),
+    });
+    await pipeline(file.stream, res);
     return;
   }
   const absolutePath = await resolveStorageFile(storedPath);
