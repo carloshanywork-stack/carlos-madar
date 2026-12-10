@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS employees (
   id BIGSERIAL PRIMARY KEY,
   name TEXT NOT NULL,
   department TEXT NOT NULL CHECK (department IN ('Maintenance', 'Workshop', 'Warehouse', 'Finance', 'Administration')),
+  department_label TEXT,
   job_title TEXT,
   phone TEXT,
   national_id TEXT,

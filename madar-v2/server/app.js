@@ -9,6 +9,8 @@ import { basename, join, resolve } from 'node:path';
 import { env } from './config/env.js';
 import { clientDistPath, desktopDistDir, desktopWindowsDir, managerApkPath, projectRoot, repApkPath, repTransitionApkPath, storageMountPath, storageRoot } from './config/paths.js';
 import { db } from './database/connection.js';
+import { ensureNeonSchema, isNeonEnabled } from './database/neon-init.js';
+import { getSessionUserFromRequestNeon } from './modules/auth/neon-service.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { getSessionUserFromRequest, requireAuthentication } from './modules/auth/service.js';
 import authRouter from './modules/auth/routes.js';
@@ -129,6 +131,14 @@ app.use('/api', (req, res, next) => {
 });
 
 app.get('/api/health', async (req, res) => {
+  let databaseStatus = { driver: isNeonEnabled() ? 'neon' : 'sqlite', connected: true };
+  if (isNeonEnabled()) {
+    try {
+      await ensureNeonSchema();
+    } catch (err) {
+      databaseStatus = { driver: 'neon', connected: false, error: err.message };
+    }
+  }
   const storage = await getStorageHealth({
     storagePath: storageMountPath ?? storageRoot,
     mountRequired: Boolean(storageMountPath),
@@ -138,7 +148,7 @@ app.get('/api/health', async (req, res) => {
     console.error(`URGENT: MADAR storage free space is ${storage.freePercent}% (threshold ${storage.thresholdPercent}%).`);
   }
   const status = storage.status === 'error' ? 'warning' : storage.status;
-  res.json({ status, service: 'madar-v2', storage, ...runtimeIdentity });
+  res.json({ status, service: 'madar-v2', database: databaseStatus, storage, ...runtimeIdentity });
 });
 
 app.get('/api/app-version', (req, res) => {
@@ -415,8 +425,15 @@ function apkTarget(req, res) {
   return target;
 }
 
-app.get('/download/apk', apkDownloadLimiter, (req, res, next) => {
-  req.user = getSessionUserFromRequest(req) ?? undefined;
+app.get('/download/apk', apkDownloadLimiter, async (req, res, next) => {
+  try {
+    req.user = (isNeonEnabled()
+      ? await getSessionUserFromRequestNeon(req)
+      : getSessionUserFromRequest(req)) ?? undefined;
+  } catch (err) {
+    next(err);
+    return;
+  }
   const target = apkTarget(req, res);
   if (!target) return;
   if (target === 'system') {
@@ -441,8 +458,15 @@ app.get('/download/apk/debug-transition', requireAuthentication, (req, res, next
   downloadApkArtifact(req, res, next, repTransitionApkPath, 'madar-rep-debug-transition.apk');
 });
 
-app.get('/download/apk/status', apkDownloadLimiter, (req, res) => {
-  req.user = getSessionUserFromRequest(req) ?? undefined;
+app.get('/download/apk/status', apkDownloadLimiter, async (req, res, next) => {
+  try {
+    req.user = (isNeonEnabled()
+      ? await getSessionUserFromRequestNeon(req)
+      : getSessionUserFromRequest(req)) ?? undefined;
+  } catch (err) {
+    next(err);
+    return;
+  }
   const target = apkTarget(req, res);
   if (!target) return;
   const artifactPath = target === 'system' ? managerApkPath : repApkPath;
