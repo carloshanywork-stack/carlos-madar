@@ -46,6 +46,7 @@ import {
   updateEmployeeNeon,
 } from './neon-employees.js';
 import { revokeDailyAttendance } from './attendance.js';
+import { getEmployeeLinkedUserIdNeon, revokeDailyAttendanceNeon } from './neon-attendance.js';
 
 const router = Router();
 
@@ -135,9 +136,13 @@ router.post('/attendance', requireAttendanceMutationAccess, asyncHandler(async (
   res.json(result);
 }));
 
-router.post('/:id/attendance/revoke', requireAdmin, (req, res) => {
-  const attendance = revokeDailyAttendance(req.params.id, requestActorId(req));
-  const linkedUserId = db.prepare('SELECT user_id FROM employees WHERE id = ?').get(attendance.employee_id)?.user_id;
+router.post('/:id/attendance/revoke', requireAdmin, asyncHandler(async (req, res) => {
+  const attendance = isNeonEnabled()
+    ? await revokeDailyAttendanceNeon(req.params.id, requestActorId(req))
+    : revokeDailyAttendance(req.params.id, requestActorId(req));
+  const linkedUserId = isNeonEnabled()
+    ? await getEmployeeLinkedUserIdNeon(attendance.employee_id)
+    : db.prepare('SELECT user_id FROM employees WHERE id = ?').get(attendance.employee_id)?.user_id;
   publishOperationsEvent('attendance.changed', {
     employeeId: attendance.employee_id,
     workDate: attendance.work_date,
@@ -146,7 +151,7 @@ router.post('/:id/attendance/revoke', requireAdmin, (req, res) => {
     ...(linkedUserId ? { userId: Number(linkedUserId), recipientUserIds: [Number(linkedUserId)] } : {}),
   });
   res.set({ 'Cache-Control': 'private, no-store' }).json({ success: true, attendance });
-});
+}));
 
 router.get('/payroll', requireAdmin, asyncHandler(async (req, res) => {
   res.json(isNeonEnabled() ? await getPayrollNeon(req.query.month) : getPayroll(req.query.month));

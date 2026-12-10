@@ -719,6 +719,135 @@ async function main() {
     const locConfs = await supMod.listLocationConfirmationsNeon({ status: 'pending' }, executor);
     assert(Array.isArray(locConfs), 'supervisor location confirmations listed');
 
+    // Batch 4a: Device sessions + Rep routes
+    const repUserRow = await executor.queryOne(
+      `INSERT INTO users (username, password_hash, role, full_name, active)
+       VALUES ('rep_verify', 'hash', 'rep', 'Verify Rep', 1) RETURNING id`,
+    );
+    const repUserId = Number(repUserRow.id);
+    const devMod = await import('../server/modules/auth/neon-device-session.js');
+    const enrolled = await devMod.enrollNativeDeviceSessionNeon({
+      user: { id: repUserId, username: 'rep_verify', role: 'rep', full_name: 'Verify Rep' },
+      deviceId: 'dev-verify-1',
+      deviceName: 'Pixel 8',
+      appVersion: '2.0.0',
+      serverOrigin: 'https://madar.test',
+      executor,
+    });
+    assert(enrolled.deviceSessionId && enrolled.refreshToken && enrolled.token, 'device session enrolled in PostgreSQL');
+    const rotated = await devMod.rotateNativeDeviceSessionNeon({
+      deviceId: 'dev-verify-1',
+      refreshToken: enrolled.refreshToken,
+      serverOrigin: 'https://madar.test',
+      executor,
+    });
+    assert(rotated.refreshToken && rotated.refreshToken !== enrolled.refreshToken, 'device session rotated');
+    await devMod.revokeDeviceSessionNeon({ deviceSessionId: enrolled.deviceSessionId, userId: repUserId, reason: 'test', executor });
+
+    const repMod = await import('../server/modules/rep/neon-rep.js');
+    const faultReasons = await repMod.getRepFaultReasonsNeon(executor);
+    assert(Array.isArray(faultReasons), 'rep fault reasons listed');
+    const repRoute = await repMod.getRepTodayRouteNeon({ id: repUserId, username: 'rep_verify', full_name: 'Verify Rep' }, executor);
+    assert(Array.isArray(repRoute.regions), 'rep today route built');
+    const hb = await repMod.recordRepDeviceHeartbeatNeon({ id: repUserId }, { deviceId: 'dev-verify-1', batteryPct: 88 }, executor);
+    assert(hb.success === true, 'rep device heartbeat recorded');
+
+    // Batch 4b: Employee & Rep Attendance
+    const attMod = await import('../server/modules/employees/neon-attendance.js');
+    const empMod = await import('../server/modules/employees/neon-employees.js');
+    const attEmp = await empMod.createEmployeeNeon({
+      name: 'Attendance Test Tech',
+      department: 'Workshop',
+      monthlySalaryCents: 600000,
+    }, 901, executor);
+    const clockedIn = await attMod.clockInForEmployeeNeon(attEmp.id, 901, executor);
+    assert(clockedIn.employee_id === attEmp.id && clockedIn.clock_in_time, 'employee clocked in');
+    const clockedOut = await attMod.clockOutForEmployeeNeon(attEmp.id, 901, executor, { adminNote: 'end shift' });
+    assert(clockedOut.clock_out_time && clockedOut.total_hours >= 0, 'employee clocked out');
+    const overdueList = await attMod.getOverdueAttendanceNeon(executor);
+    assert(Array.isArray(overdueList), 'overdue attendance listed');
+    const pendingOt = await attMod.listPendingOvertimeNeon(executor);
+    assert(Array.isArray(pendingOt), 'pending overtime listed');
+    const otReqs = await attMod.listOvertimeRequestsNeon('all', executor);
+    assert(Array.isArray(otReqs), 'overtime requests listed');
+    const cancelledAtt = await attMod.cancelDailyAttendanceNeon(attEmp.id, clockedIn.work_date, 901, executor);
+    assert(cancelledAtt.status === 'cancelled', 'daily attendance cancelled');
+
+    // Batch 4c: Warehouse mutations (catalog, grade, reserve, issue, return, offcut, scrap sale)
+    const catalogRes = await warehouseMod.createMaterialCatalogNeon({
+      name: 'PVC Foam',
+      itemKind: 'panel',
+      stockUnit: 'sheet',
+      hasGrades: true,
+      tracksLength: true,
+      tracksWidth: true,
+      tracksThickness: false,
+      tracksColor: false,
+      tracksFinish: false,
+      dimensionUnit: 'mm',
+      variants: [
+        { code: 'PVC-G1', gradeLabel: 'Grade A', length: 2440, width: 1220, minStock: 1 },
+      ],
+    }, 901, executor);
+    assert(catalogRes.catalog.id > 0 && catalogRes.variants.length === 1, 'material catalog created');
+    const gradeAdded = await warehouseMod.addMaterialGradeNeon(catalogRes.catalog.id, {
+      code: 'PVC-G2',
+      gradeLabel: 'Grade B',
+      length: 2440,
+      width: 1220,
+      minStock: 1,
+    }, 901, executor);
+    assert(gradeAdded.id > 0 && gradeAdded.code === 'PVC-G2', 'material grade added');
+
+    const anyClient = await executor.queryOne('SELECT id FROM clients LIMIT 1');
+    const woInserted = await executor.queryOne(
+      `INSERT INTO workshop_orders (order_code, product_name, machine_type, client_id, status, created_by)
+       VALUES ('WO-TEST-4C', 'Test Fabrication', 'cnc_router', $1, 'in_production', 901) RETURNING id`,
+      [Number(anyClient.id)],
+    );
+    const woId = Number(woInserted.id);
+    const resMain = await warehouseMod.reserveMaterialNeon({
+      workshopOrderId: woId,
+      materialId: mat.id,
+      warehouse: 'main',
+      quantity: 2,
+    }, 901, executor);
+    assert(resMain.id > 0 && resMain.reservedQuantity === 2, 'main material reserved');
+    const relRes = await warehouseMod.releaseReservationNeon(resMain.id, 901, executor);
+    assert(relRes.released === true, 'reservation released');
+
+    const issued = await warehouseMod.issueMaterialNeon({
+      workshopOrderId: woId,
+      sourceWarehouse: 'main',
+      materialId: mat.id,
+      quantity: 2,
+      notes: 'batch 4c issue',
+    }, 901, executor);
+    assert(issued.success === true && issued.movementId > 0, 'material issued to workshop order');
+    const returned = await warehouseMod.returnMaterialNeon({
+      workshopOrderId: woId,
+      targetWarehouse: 'main',
+      materialId: mat.id,
+      quantity: 1,
+    }, 901, executor);
+    assert(returned.movementId > 0, 'material returned from workshop order');
+
+    const scrapOffcut = await warehouseMod.createOffcutNeon({
+      name: 'Acrylic Scrap',
+      dimensions: '50x40cm',
+      quantity: 1,
+      unit: 'piece',
+      materialId: mat.id,
+      isScrap: true,
+    }, 901, executor);
+    assert(scrapOffcut.id > 0 && scrapOffcut.is_scrap === 1, 'scrap offcut registered');
+    const scrapSale = await warehouseMod.sellScrapNeon({
+      offcutIds: [scrapOffcut.id],
+      totalSaleAmountCents: 15000,
+      buyerName: 'Scrap Buyer',
+    }, 901, executor);
+    assert(scrapSale.treasuryEntry.id > 0 && scrapSale.offcuts[0].status === 'scrapped_sold', 'scrap sold');
+
     console.log(`[verify-neon] all ${passed} assertions passed`);
   } finally {
     await database.close();
@@ -726,6 +855,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error('[verify-neon] failed:', error.message, '\nSQL:\n' + (error.sql ?? '(none)'));
+  console.error('[verify-neon] failed:', error.stack || error.message, '\nSQL:\n' + (error.sql ?? '(none)'));
   process.exitCode = 1;
 });

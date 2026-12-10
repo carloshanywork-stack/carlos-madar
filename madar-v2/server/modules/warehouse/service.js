@@ -628,7 +628,7 @@ function catalogDimension(value, unit, label, multiplier = 1) {
   return canonical;
 }
 
-function normalizeCatalogConfig(input) {
+export function normalizeCatalogConfig(input) {
   const body = requireObject(input, 'catalog');
   allowOnlyKeys(body, [
     'name', 'category', 'categoryId', 'itemKind', 'stockUnit', 'hasGrades', 'tracksLength', 'tracksWidth',
@@ -686,7 +686,7 @@ function normalizeCatalogConfig(input) {
   return config;
 }
 
-function normalizeCatalogVariant(input, config, index) {
+export function normalizeCatalogVariant(input, config, index) {
   const variant = requireObject(input, `variants[${index}]`);
   allowOnlyKeys(variant, [
     'code', 'gradeLabel', 'sku', 'barcode', 'specification', 'color', 'finish',

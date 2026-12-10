@@ -28,14 +28,22 @@ import {
 import { reconcileStockCount, startStockCount } from './stock-count.service.js';
 import { reconcileStockCountNeon, startStockCountNeon } from './neon-stock-count.js';
 import {
+  addMaterialGradeNeon,
+  createMaterialCatalogNeon,
   createMaterialCategoryNeon,
   createMaterialNeon,
+  createOffcutNeon,
   getLowStockMaterialsNeon,
   getMaterialCostFiguresNeon,
+  issueMaterialNeon,
   listMaterialCategoriesNeon,
   listMaterialsNeon,
   listMovementsNeon,
   listOffcutsNeon,
+  releaseReservationNeon,
+  reserveMaterialNeon,
+  returnMaterialNeon,
+  sellScrapNeon,
   updateMaterialCategoryNeon,
   updateMaterialReplacementCostNeon,
 } from './neon-warehouse.js';
@@ -114,17 +122,19 @@ router.post('/materials', requireWarehouseMutationAccess, requireMaterialReferen
   res.status(201).json(roleAware(created, req));
 }));
 
-router.post('/materials/catalogs', requireWarehouseMutationAccess, requireMaterialReferencePriceAccess, (req, res) => {
-  res.status(201).json(roleAware(createMaterialCatalog(req.body, requestActorId(req)), req));
-});
+router.post('/materials/catalogs', requireWarehouseMutationAccess, requireMaterialReferencePriceAccess, asyncHandler(async (req, res) => {
+  const created = isNeonEnabled()
+    ? await createMaterialCatalogNeon(req.body, requestActorId(req))
+    : createMaterialCatalog(req.body, requestActorId(req));
+  res.status(201).json(roleAware(created, req));
+}));
 
-router.post('/materials/catalogs/:catalogId/grades', requireWarehouseMutationAccess, requireMaterialReferencePriceAccess, (req, res, next) => {
-  try {
-    res.status(201).json(roleAware(addMaterialGrade(req.params.catalogId, req.body, requestActorId(req)), req));
-  } catch (error) {
-    next(error);
-  }
-});
+router.post('/materials/catalogs/:catalogId/grades', requireWarehouseMutationAccess, requireMaterialReferencePriceAccess, asyncHandler(async (req, res) => {
+  const created = isNeonEnabled()
+    ? await addMaterialGradeNeon(req.params.catalogId, req.body, requestActorId(req))
+    : addMaterialGrade(req.params.catalogId, req.body, requestActorId(req));
+  res.status(201).json(roleAware(created, req));
+}));
 
 router.post('/materials/:id/replacement-cost', requireWarehouseMutationAccess, asyncHandler(async (req, res) => {
   const costCents = req.body?.replacementCostCents ?? req.body?.replacement_cost_cents;
@@ -146,9 +156,12 @@ router.get('/movements', asyncHandler(async (req, res) => {
   res.json(roleAware(rows, req));
 }));
 
-router.post('/issue', requireWarehouseMutationAccess, (req, res, next) => {
+router.post('/issue', requireWarehouseMutationAccess, asyncHandler(async (req, res) => {
   try {
-    res.status(201).json(roleAware(issueMaterial(req.body, requestActorId(req)), req));
+    const result = isNeonEnabled()
+      ? await issueMaterialNeon(req.body, requestActorId(req))
+      : issueMaterial(req.body, requestActorId(req));
+    res.status(201).json(roleAware(result, req));
   } catch (error) {
     if (error.apiCode === 'OFFCUT_DIMENSION_MISMATCH') {
       res.status(409).json({
@@ -158,21 +171,30 @@ router.post('/issue', requireWarehouseMutationAccess, (req, res, next) => {
       });
       return;
     }
-    next(error);
+    throw error;
   }
-});
+}));
 
-router.post('/return', requireWarehouseMutationAccess, (req, res) => {
-  res.status(201).json(roleAware(returnMaterial(req.body, requestActorId(req)), req));
-});
+router.post('/return', requireWarehouseMutationAccess, asyncHandler(async (req, res) => {
+  const result = isNeonEnabled()
+    ? await returnMaterialNeon(req.body, requestActorId(req))
+    : returnMaterial(req.body, requestActorId(req));
+  res.status(201).json(roleAware(result, req));
+}));
 
-router.post('/reservations', requireWarehouseMutationAccess, (req, res) => {
-  res.status(201).json(roleAware(reserveMaterial(req.body, requestActorId(req)), req));
-});
+router.post('/reservations', requireWarehouseMutationAccess, asyncHandler(async (req, res) => {
+  const result = isNeonEnabled()
+    ? await reserveMaterialNeon(req.body, requestActorId(req))
+    : reserveMaterial(req.body, requestActorId(req));
+  res.status(201).json(roleAware(result, req));
+}));
 
-router.post('/reservations/:id/release', requireWarehouseMutationAccess, (req, res) => {
-  res.json(roleAware(releaseReservation(req.params.id, requestActorId(req)), req));
-});
+router.post('/reservations/:id/release', requireWarehouseMutationAccess, asyncHandler(async (req, res) => {
+  const result = isNeonEnabled()
+    ? await releaseReservationNeon(req.params.id, requestActorId(req))
+    : releaseReservation(req.params.id, requestActorId(req));
+  res.json(roleAware(result, req));
+}));
 
 router.get('/offcuts', asyncHandler(async (req, res) => {
   const status = req.query.status ?? 'available';
@@ -180,13 +202,19 @@ router.get('/offcuts', asyncHandler(async (req, res) => {
   res.json(roleAware(offcuts, req));
 }));
 
-router.post('/offcuts', requireWarehouseMutationAccess, (req, res) => {
-  res.status(201).json(roleAware(createOffcut(req.body, requestActorId(req)), req));
-});
+router.post('/offcuts', requireWarehouseMutationAccess, asyncHandler(async (req, res) => {
+  const result = isNeonEnabled()
+    ? await createOffcutNeon(req.body, requestActorId(req))
+    : createOffcut(req.body, requestActorId(req));
+  res.status(201).json(roleAware(result, req));
+}));
 
-router.post('/offcuts/scrap-sales', requireFinanceOrAdmin, (req, res) => {
-  res.status(201).json(roleAware(sellScrap(req.body, requestActorId(req)), req));
-});
+router.post('/offcuts/scrap-sales', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  const result = isNeonEnabled()
+    ? await sellScrapNeon(req.body, requestActorId(req))
+    : sellScrap(req.body, requestActorId(req));
+  res.status(201).json(roleAware(result, req));
+}));
 
 router.post('/stock-counts/start', requireWarehouseMutationAccess, asyncHandler(async (req, res) => {
   const session = isNeonEnabled()

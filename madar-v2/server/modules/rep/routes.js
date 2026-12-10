@@ -5,7 +5,8 @@ import { db } from '../../database/connection.js';
 import { asyncHandler, allowOnlyKeys, HttpError, requireObject, requireText } from '../http.js';
 import { diskUploadMany, memoryUpload } from '../upload.js';
 import { ensureStorageDirectory, removeStorageFile } from '../storage.js';
-import { getOperationsReplayCursor, getOperationsEventsAfter, publishOperationsEvent, subscribeOperationsEvents } from '../operations-events.js';
+import { getOperationsReplayCursor, getOperationsReplayCursorNeon, getOperationsEventsAfter, getOperationsEventsAfterNeon, publishOperationsEvent, subscribeOperationsEvents } from '../operations-events.js';
+import { isNeonEnabled } from '../../database/neon-init.js';
 import { loginRateLimiter } from '../auth/login-rate-limit.js';
 import { getOfflineMapPackCatalog, getOfflineMapPackManifest, readOfflineMapPackTile } from '../supervisor/offline-map-packs.js';
 import {
@@ -18,10 +19,24 @@ import {
   syncRepAttendanceAction,
 } from '../employees/attendance.js';
 import {
+  clockInForRepNeon,
+  clockOutForRepNeon,
+  getTodayAttendanceForRepNeon,
+  recordRepMockLocationAttemptNeon,
+  requestOvertimeForRepNeon,
+  cancelOvertimeRequestForRepNeon,
+  syncRepAttendanceActionNeon,
+} from '../employees/neon-attendance.js';
+import {
   enrollNativeDeviceSession,
   rotateNativeDeviceSession,
   revokeDeviceSession,
 } from '../auth/device-session.js';
+import {
+  enrollNativeDeviceSessionNeon,
+  rotateNativeDeviceSessionNeon,
+  revokeDeviceSessionNeon,
+} from '../auth/neon-device-session.js';
 import {
   authenticateRepUser,
   authCookieOptions,
@@ -29,6 +44,7 @@ import {
   requireActiveRep,
   requireAuthentication,
 } from '../auth/service.js';
+import { authenticateRepUserNeon } from '../auth/neon-service.js';
 import {
   claimRepMachineWork,
   releaseRepMachineWork,
@@ -47,6 +63,12 @@ import {
   syncRepTracking,
   syncRepVisit,
 } from './service.js';
+import {
+  getRepFaultReasonsNeon,
+  getRepTodayRouteNeon,
+  syncRepTrackingNeon,
+  recordRepDeviceHeartbeatNeon,
+} from './neon-rep.js';
 import { createRepBugReport, downloadRepBugAttachment, listMyRepBugReports } from './support.js';
 import { recordAutomaticDiagnostic } from './automatic-diagnostics.js';
 import { getRepMaintenanceCustody, syncRepMaintenanceCustody } from './custody.js';
@@ -104,7 +126,9 @@ router.post('/login', loginRateLimiter, asyncHandler(async (req, res) => {
     throw new HttpError(400, 'Username and password are required.');
   }
 
-  const result = authenticateRepUser(username, body.password, db);
+  const result = isNeonEnabled()
+    ? await authenticateRepUserNeon(username, body.password)
+    : authenticateRepUser(username, body.password, db);
   if (result?.disabled) {
     res.clearCookie(env.authCookieName, authCookieOptions(req));
     res.status(403).json({ success: false, message: REP_ACCOUNT_DISABLED_MESSAGE });
@@ -122,14 +146,22 @@ router.post('/login', loginRateLimiter, asyncHandler(async (req, res) => {
     response.token = result.token;
     if (body.deviceId && typeof body.deviceId === 'string') {
       const serverOrigin = `${req.protocol}://${req.get('host') || 'localhost'}`;
-      const enrollment = enrollNativeDeviceSession({
-        user: result.user,
-        deviceId: body.deviceId,
-        deviceName: body.deviceName,
-        appVersion: body.appVersion,
-        serverOrigin,
-        database: db,
-      });
+      const enrollment = isNeonEnabled()
+        ? await enrollNativeDeviceSessionNeon({
+            user: result.user,
+            deviceId: body.deviceId,
+            deviceName: body.deviceName,
+            appVersion: body.appVersion,
+            serverOrigin,
+          })
+        : enrollNativeDeviceSession({
+            user: result.user,
+            deviceId: body.deviceId,
+            deviceName: body.deviceName,
+            appVersion: body.appVersion,
+            serverOrigin,
+            database: db,
+          });
       response.token = enrollment.token;
       response.refreshToken = enrollment.refreshToken;
       response.offlineLease = enrollment.offlineLease;
@@ -155,12 +187,18 @@ router.post('/refresh', refreshRateLimiter, asyncHandler(async (req, res) => {
   const refreshToken = requireText(body.refreshToken, 'refreshToken', { minLength: 16, maxLength: 128 });
 
   const serverOrigin = `${req.protocol}://${req.get('host') || 'localhost'}`;
-  const rotation = rotateNativeDeviceSession({
-    deviceId,
-    refreshToken,
-    serverOrigin,
-    database: db,
-  });
+  const rotation = isNeonEnabled()
+    ? await rotateNativeDeviceSessionNeon({
+        deviceId,
+        refreshToken,
+        serverOrigin,
+      })
+    : rotateNativeDeviceSession({
+        deviceId,
+        refreshToken,
+        serverOrigin,
+        database: db,
+      });
 
   setSessionCookie(req, res, rotation.token);
   res.json(rotation);
@@ -169,17 +207,29 @@ router.post('/refresh', refreshRateLimiter, asyncHandler(async (req, res) => {
 router.post('/device/revoke', requireAuthentication, asyncHandler(async (req, res) => {
   const body = req.body ? requireObject(req.body) : {};
   const deviceSessionId = body.deviceSessionId || req.get('x-device-session-id') || null;
-  revokeDeviceSession({
-    deviceSessionId,
-    userId: req.user?.id ? Number(req.user.id) : null,
-    reason: 'rep_logout',
-    database: db,
-  });
+  if (isNeonEnabled()) {
+    await revokeDeviceSessionNeon({
+      deviceSessionId,
+      userId: req.user?.id ? Number(req.user.id) : null,
+      reason: 'rep_logout',
+    });
+  } else {
+    revokeDeviceSession({
+      deviceSessionId,
+      userId: req.user?.id ? Number(req.user.id) : null,
+      reason: 'rep_logout',
+      database: db,
+    });
+  }
   res.json({ success: true, message: 'Device session revoked.' });
 }));
 
 router.get('/map/packs', requireAuthentication, (_req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+  if (isNeonEnabled()) {
+    res.json({ success: true, packs: [] });
+    return;
+  }
   res.json({ success: true, packs: getOfflineMapPackCatalog() });
 });
 
@@ -222,10 +272,12 @@ router.post('/custody/sync', asyncHandler(async (req, res) => {
   res.status(result.idempotent ? 200 : 201).json(result);
 }));
 
-router.get('/events', (req, res) => {
+router.get('/events', asyncHandler(async (req, res) => {
   const repId = Number(req.user.id);
   const cursor = Number(req.get('Last-Event-ID') ?? req.query.lastEventId ?? 0);
-  const replay = getOperationsReplayCursor(cursor);
+  const replay = isNeonEnabled()
+    ? await getOperationsReplayCursorNeon(cursor)
+    : getOperationsReplayCursor(cursor);
   const safeCursor = replay.cursor;
   res.status(200).set({
     'Cache-Control': 'private, no-cache, no-transform',
@@ -251,7 +303,10 @@ router.get('/events', (req, res) => {
     if (!recipients.includes(repId) && !isDirectRecipient) return;
     res.write(`${Number.isSafeInteger(eventId) ? `id: ${eventId}\n` : ''}event: operations\ndata: ${JSON.stringify(event)}\n\n`);
   };
-  for (const event of getOperationsEventsAfter(safeCursor, { limit: 10_000 })) dispatch(event);
+  const backlog = isNeonEnabled()
+    ? await getOperationsEventsAfterNeon(safeCursor, { limit: 10_000 })
+    : getOperationsEventsAfter(safeCursor, { limit: 10_000 });
+  for (const event of backlog) dispatch(event);
   const unsubscribe = subscribeOperationsEvents((event) => {
     dispatch(event);
   });
@@ -263,20 +318,27 @@ router.get('/events', (req, res) => {
   };
   res.once('close', close);
   res.once('error', close);
-});
+}));
 
-router.post('/device-heartbeat', (req, res) => {
-  const result = recordRepDeviceHeartbeat(req.user, req.body, db);
+router.post('/device-heartbeat', asyncHandler(async (req, res) => {
+  const result = isNeonEnabled()
+    ? await recordRepDeviceHeartbeatNeon(req.user, req.body)
+    : recordRepDeviceHeartbeat(req.user, req.body, db);
   res.json(result);
-});
+}));
 
-router.get('/attendance/today', (req, res) => {
+router.get('/attendance/today', asyncHandler(async (req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-  res.json({ success: true, ...getTodayAttendanceForRep(req.user.id) });
-});
+  const data = isNeonEnabled()
+    ? await getTodayAttendanceForRepNeon(req.user.id)
+    : getTodayAttendanceForRep(req.user.id);
+  res.json({ success: true, ...data });
+}));
 
-router.post('/attendance/overtime-request', (req, res) => {
-  const request = requestOvertimeForRep(req.user.id, req.body);
+router.post('/attendance/overtime-request', asyncHandler(async (req, res) => {
+  const request = isNeonEnabled()
+    ? await requestOvertimeForRepNeon(req.user.id, req.body)
+    : requestOvertimeForRep(req.user.id, req.body);
   publishOperationsEvent('overtime.requested', {
     requestId: request.id,
     employeeId: request.employee_id,
@@ -286,10 +348,12 @@ router.post('/attendance/overtime-request', (req, res) => {
     recipientUserIds: [req.user.id],
   });
   res.status(201).json({ success: true, request });
-});
+}));
 
-router.post('/attendance/overtime-request/cancel', (req, res) => {
-  const request = cancelOvertimeRequestForRep(req.user.id);
+router.post('/attendance/overtime-request/cancel', asyncHandler(async (req, res) => {
+  const request = isNeonEnabled()
+    ? await cancelOvertimeRequestForRepNeon(req.user.id)
+    : cancelOvertimeRequestForRep(req.user.id);
   publishOperationsEvent('overtime.reviewed', {
     requestId: request.id,
     employeeId: request.employee_id,
@@ -299,10 +363,12 @@ router.post('/attendance/overtime-request/cancel', (req, res) => {
     recipientUserIds: [req.user.id],
   });
   res.json({ success: true, request });
-});
+}));
 
-router.post('/attendance/clock-in', (req, res) => {
-  const attendance = clockInForRep(req.user.id, req.body);
+router.post('/attendance/clock-in', asyncHandler(async (req, res) => {
+  const attendance = isNeonEnabled()
+    ? await clockInForRepNeon(req.user.id, req.body)
+    : clockInForRep(req.user.id, req.body);
   publishOperationsEvent('attendance.changed', {
     userId: req.user.id,
     action: attendance.clock_out_time ? 'out' : 'in',
@@ -310,10 +376,12 @@ router.post('/attendance/clock-in', (req, res) => {
     workDate: attendance.work_date,
   });
   res.status(201).json({ success: true, attendance });
-});
+}));
 
-router.post('/attendance/clock-out', (req, res) => {
-  const attendance = clockOutForRep(req.user.id, req.body);
+router.post('/attendance/clock-out', asyncHandler(async (req, res) => {
+  const attendance = isNeonEnabled()
+    ? await clockOutForRepNeon(req.user.id, req.body)
+    : clockOutForRep(req.user.id, req.body);
   publishOperationsEvent('attendance.changed', {
     userId: req.user.id,
     action: attendance.clock_out_time ? 'out' : 'in',
@@ -330,39 +398,32 @@ router.post('/attendance/clock-out', (req, res) => {
     });
   }
   res.json({ success: true, attendance });
-});
+}));
 
-router.post('/attendance/sync', (req, res, next) => {
-  try {
-    const result = syncRepAttendanceAction(req.user.id, req.body);
-    res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-    res.json(result);
-  } catch (error) {
-    next(error);
-  }
-});
+router.post('/attendance/sync', asyncHandler(async (req, res) => {
+  const result = isNeonEnabled()
+    ? await syncRepAttendanceActionNeon(req.user.id, req.body)
+    : syncRepAttendanceAction(req.user.id, req.body);
+  res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+  res.json(result);
+}));
 
-router.post('/attendance/mock-location', (req, res, next) => {
-  try {
-    res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-    res.json(recordRepMockLocationAttempt(req.user.id, req.body));
-  } catch (error) {
-    next(error);
-  }
-});
+router.post('/attendance/mock-location', asyncHandler(async (req, res) => {
+  res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+  const result = isNeonEnabled()
+    ? await recordRepMockLocationAttemptNeon(req.user.id, req.body)
+    : recordRepMockLocationAttempt(req.user.id, req.body);
+  res.json(result);
+}));
 
-router.get('/today-route', (req, res, next) => {
-  try {
-    // Native clients already authenticate this request with the active rep
-    // session. Keep the legacy query parameter optional for older web clients,
-    // but never let it select another user's route.
-    if (req.query.username !== undefined) requireRepUsername(req.query.username, req.user.username);
-    res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-    res.json(getRepTodayRoute(req.user));
-  } catch (error) {
-    next(error);
-  }
-});
+router.get('/today-route', asyncHandler(async (req, res) => {
+  // Native clients already authenticate this request with the active rep
+  // session. Keep the legacy query parameter optional for older web clients,
+  // but never let it select another user's route.
+  if (req.query.username !== undefined) requireRepUsername(req.query.username, req.user.username);
+  res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+  res.json(isNeonEnabled() ? await getRepTodayRouteNeon(req.user) : getRepTodayRoute(req.user));
+}));
 
 router.post('/machines/:cardId/start-work', (req, res, next) => {
   try {
@@ -475,13 +536,13 @@ router.post('/machines/:machineId/corrections', machineCorrectionUpload, asyncHa
   res.status(result.idempotent ? 200 : 201).json(result);
 }));
 
-router.get('/fault-reasons', (_req, res) => {
+router.get('/fault-reasons', asyncHandler(async (_req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-  res.json(getRepFaultReasons());
-});
+  res.json(isNeonEnabled() ? await getRepFaultReasonsNeon() : getRepFaultReasons());
+}));
 
-router.get('/map/points', (req, res) => {
-  const route = getRepTodayRoute(req.user);
+router.get('/map/points', asyncHandler(async (req, res) => {
+  const route = isNeonEnabled() ? await getRepTodayRouteNeon(req.user) : getRepTodayRoute(req.user);
   const points = route.regions.flatMap((region) => region.machines)
     .filter((machine) => Number.isFinite(machine.latitude) && Number.isFinite(machine.longitude))
     .map((machine) => ({
@@ -494,22 +555,20 @@ router.get('/map/points', (req, res) => {
     }));
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' })
     .json({ success: true, points });
-});
+}));
 
-router.post(['/tracking', '/track-location'], (req, res, next) => {
-  try {
-    res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-    const result = syncRepTracking(req.user, req.body);
-    publishOperationsEvent('rep.tracking.updated', {
-      userId: req.user.id,
-      acceptedPoints: result.acceptedPoints,
-      onDuty: result.onDuty,
-    });
-    res.json({ success: true, ...result });
-  } catch (error) {
-    next(error);
-  }
-});
+router.post(['/tracking', '/track-location'], asyncHandler(async (req, res) => {
+  res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+  const result = isNeonEnabled()
+    ? await syncRepTrackingNeon(req.user, req.body)
+    : syncRepTracking(req.user, req.body);
+  publishOperationsEvent('rep.tracking.updated', {
+    userId: req.user.id,
+    acceptedPoints: result.acceptedPoints,
+    onDuty: result.onDuty,
+  });
+  res.json({ success: true, ...result });
+}));
 
 router.post('/location-ping', (req, res, next) => {
   try {
