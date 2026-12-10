@@ -26,6 +26,7 @@
     "db:init": "node server/database/init.js",
     "db:postgres:generate": "node scripts/generate-postgres-schema.mjs",
     "db:postgres:verify": "node scripts/verify-postgres-schema.mjs",
+    "db:postgres:verify:modules": "node scripts/verify-neon-modules.mjs",
     "demo:workshop:load": "node scripts/load-demo-workshop-batch.js",
     "db:migrate-v1": "node scripts/migrate-from-v1.js"
   },
@@ -70,5 +71,8 @@
     "pptxgenjs": {
       "image-size": "^2.1.0"
     }
+  },
+  "optionalDependencies": {
+    "better-sqlite3": "^13.2.0"
   }
 }

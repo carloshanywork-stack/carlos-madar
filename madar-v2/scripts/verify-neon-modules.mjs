@@ -23,14 +23,67 @@ function assert(condition, message) {
   passed += 1;
 }
 
+async function expectHttpError(promise, status, apiCode, message) {
+  try {
+    await promise;
+  } catch (error) {
+    assert(error.status === status, `${message}: expected status ${status}, got ${error.status} (${error.message})`);
+    if (apiCode) assert(error.apiCode === apiCode, `${message}: expected apiCode ${apiCode}, got ${error.apiCode}`);
+    return error;
+  }
+  throw new Error(`ASSERTION FAILED: ${message}: expected a ${status} error, none was thrown`);
+}
+
+function buildExecutor(database) {
+  const bind = (client) => ({
+    inTransaction: client !== database,
+    async query(sql, params = []) {
+      try {
+        return (await client.query(sql, params)).rows;
+      } catch (error) {
+        error.sql = sql;
+        throw error;
+      }
+    },
+    async queryOne(sql, params = []) {
+      try {
+        return (await client.query(sql, params)).rows[0] ?? null;
+      } catch (error) {
+        error.sql = sql;
+        throw error;
+      }
+    },
+    async execute(sql, params = []) {
+      try {
+        const result = await client.query(sql, params);
+        return { rowCount: result.affectedRows ?? result.rows.length, rows: result.rows };
+      } catch (error) {
+        error.sql = sql;
+        throw error;
+      }
+    },
+  });
+  return {
+    ...bind(database),
+    async transaction(callback) {
+      return database.transaction(async (tx) => callback(bind(tx)));
+    },
+  };
+}
+
 async function main() {
   // `ensureNeonSchema()` must stay a no-op: this run uses PGlite, not Neon.
   delete process.env.DATABASE_URL;
 
   const { PGlite } = await import('@electric-sql/pglite');
   const { getOperationsTasksNeon } = await import('../server/modules/operations/neon-tasks.js');
+  const treasury = await import('../server/modules/finance/neon-treasury.js');
+  const ledger = await import('../server/modules/finance/neon-ledger.js');
+  const operationalLedger = await import('../server/modules/finance/neon-operational-ledger.js');
+  const { OPERATIONAL_LEDGER_EVENTS } = await import('../server/modules/finance/operational-ledger.service.js');
+
   const database = new PGlite();
-  const runQuery = async (sql, params = []) => (await database.query(sql, params)).rows;
+  const executor = buildExecutor(database);
 
   try {
     await database.exec(readFileSync(schemaPath, 'utf8'));
@@ -39,7 +92,8 @@ async function main() {
       INSERT INTO clients (id, code, name) VALUES (1, 'C-1', 'Client One');
 
       INSERT INTO users (id, username, password_hash, full_name, role)
-      VALUES (900, 'tech', 'hash', 'Technician User', 'rep');
+      VALUES (900, 'tech', 'hash', 'Technician User', 'rep'),
+             (901, 'finance', 'hash', 'Finance User', 'admin');
 
       INSERT INTO employees (id, name, department, user_id)
       VALUES (50, 'Technician', 'Maintenance', 900);
@@ -74,9 +128,55 @@ async function main() {
 
       INSERT INTO purchase_orders (id, po_code, supplier, status)
       VALUES (70, 'PO-70', 'Supplier', 'draft');
+
+      INSERT INTO accounts (id, code, name, account_type) VALUES
+        (1000, '1010', 'Cash', 'asset'),
+        (1100, '1120', 'Accounts receivable', 'asset'),
+        (1200, '1130', 'Inventory', 'asset'),
+        (2000, '2110', 'Supplier payables', 'liability'),
+        (2100, '2130', 'Payroll payable', 'liability'),
+        (2200, '2140', 'VAT payable', 'liability'),
+        (4000, '4100', 'Sales revenue', 'revenue'),
+        (5000, '5100', 'Cost of goods sold', 'expense'),
+        (5100, '5110', 'Payroll expense', 'expense'),
+        (6000, '1140', 'Employee advances', 'asset'),
+        (6100, '5120', 'Payroll deductions', 'expense'),
+        (6200, '1150', 'Work in progress', 'asset');
+
+      INSERT INTO account_mappings (mapping_key, account_id, approved) VALUES
+        ('treasury_cash', 1000, 1),
+        ('accounts_receivable', 1100, 1),
+        ('sales_revenue', 4000, 1),
+        ('tax_payable', 2200, 1);
     `);
 
-    const admin = await getOperationsTasksNeon({ id: 1, role: 'admin' }, runQuery);
+    const eventAccounts = {
+      inventory: 1200,
+      supplier_payables: 2000,
+      treasury_cash: 1000,
+      employee_advances: 6000,
+      payroll_expense: 5100,
+      payroll_payable: 2100,
+      payroll_deductions: 6100,
+      work_in_progress: 6200,
+      cost_of_goods_sold: 5000,
+    };
+    for (const event of OPERATIONAL_LEDGER_EVENTS) {
+      for (const line of event.lines) {
+        const accountId = eventAccounts[line.key];
+        if (!accountId) throw new Error(`No test account configured for operational ledger line "${line.key}".`);
+        await database.query(
+          `INSERT INTO ledger_event_account_mappings
+             (event_key, line_key, side, account_id, effective_from, approval_source, approved)
+           VALUES ($1, $2, $3, $4, '2026-01-01', 'تأسيس الاختبار', 1)`,
+          [event.key, line.key, line.side, accountId],
+        );
+      }
+    }
+
+    // ---------------------------------------------------------------- operations
+
+    const admin = await getOperationsTasksNeon({ id: 1, role: 'admin' }, executor.query);
     const sources = admin.map((task) => task.source);
     for (const expected of [
       'quotation',
@@ -98,16 +198,16 @@ async function main() {
     );
     assert(admin.every((task) => Number.isInteger(task.sourceId)), 'task ids are numeric');
 
-    const finance = await getOperationsTasksNeon({ id: 2, role: 'accountant' }, runQuery);
+    const financeQueue = await getOperationsTasksNeon({ id: 2, role: 'accountant' }, executor.query);
     assert(
-      finance.map((task) => task.source).sort().join(',') === 'invoice_settlement,payroll_disbursement',
+      financeQueue.map((task) => task.source).sort().join(',') === 'invoice_settlement,payroll_disbursement',
       'accountant queue is limited to finance work',
     );
 
-    const sales = await getOperationsTasksNeon({ id: 3, role: 'sales' }, runQuery);
+    const sales = await getOperationsTasksNeon({ id: 3, role: 'sales' }, executor.query);
     assert(sales.length === 1 && sales[0].source === 'quotation', 'sales queue only contains quotations');
 
-    const technician = await getOperationsTasksNeon({ id: 900, role: 'technician' }, runQuery);
+    const technician = await getOperationsTasksNeon({ id: 900, role: 'technician' }, executor.query);
     assert(
       technician.length === 1
         && technician[0].source === 'technician_workshop'
@@ -115,12 +215,295 @@ async function main() {
       'technician queue resolves assigned workshop orders through employees.user_id',
     );
 
-    const operations = await getOperationsTasksNeon({ id: 4, role: 'operations' }, runQuery);
+    const operations = await getOperationsTasksNeon({ id: 4, role: 'operations' }, executor.query);
     assert(
       operations.some((task) => task.source === 'workshop_ready')
         && operations.some((task) => task.source === 'maintenance_active'),
       'operations queue covers workshop delivery and active maintenance',
     );
+
+    // ------------------------------------------------------------------ treasury
+
+    assert(await treasury.getCashBalanceCentsNeon(executor) === 0, 'treasury starts empty');
+    await treasury.createTreasuryEntryNeon(
+      { kind: 'income', category: 'capital', amountCents: 100000, notes: 'opening' },
+      901,
+      executor,
+    );
+    await treasury.createTreasuryEntryNeon(
+      { kind: 'expense', category: 'rent', amountCents: 25000 },
+      901,
+      executor,
+    );
+    assert(await treasury.getCashBalanceCentsNeon(executor) === 75000, 'income adds and expense subtracts');
+    await expectHttpError(
+      treasury.createTreasuryEntryNeon({ kind: 'expense', category: 'rent', amountCents: 80000 }, 901, executor),
+      409,
+      null,
+      'expense above the cash balance is rejected',
+    );
+    const treasuryView = await treasury.getTreasuryNeon(executor);
+    assert(treasuryView.entries.length === 2, 'treasury lists both entries');
+    assert(
+      treasuryView.entries.every((entry) => typeof entry.created_at === 'string'),
+      'treasury timestamps are serialized',
+    );
+    const auditCount = await executor.queryOne(
+      "SELECT COUNT(*)::int AS count FROM audit_log WHERE entity_type = 'treasury_entry'",
+    );
+    assert(auditCount.count === 2, 'treasury writes an audit row per entry');
+    const employeeExpense = await treasury.createTreasuryEntryNeon(
+      { kind: 'expense', category: 'advance', amountCents: 1000, employeeId: 50 },
+      901,
+      executor,
+    );
+    assert(Number.isInteger(employeeExpense), 'treasury entry accepts an active employee');
+
+    // --------------------------------------------------------------- journal core
+
+    const manual = await ledger.postJournalEntryNeon({
+      sourceType: 'manual',
+      sourceId: 1,
+      sourceKey: 'manual:1',
+      entryDate: '2026-05-10',
+      description: 'قيد يدوي',
+      actorId: 901,
+      lines: [
+        { mappingKey: 'treasury_cash', debitCents: 5000, description: 'cash' },
+        { mappingKey: 'sales_revenue', creditCents: 5000, description: 'revenue' },
+      ],
+    }, executor);
+    assert(manual.totalDebitCents === 5000 && manual.totalCreditCents === 5000, 'balanced entry totals are stored');
+    assert(manual.lines.length === 2 && manual.lines[0].lineNumber === 1, 'journal lines are ordered');
+    assert(manual.status === 'posted' && manual.postedAt !== null, 'entry is posted with a timestamp');
+
+    const replay = await ledger.postJournalEntryNeon({
+      sourceType: 'manual',
+      sourceId: 1,
+      sourceKey: 'manual:1',
+      entryDate: '2026-05-10',
+      description: 'قيد يدوي',
+      actorId: 901,
+      lines: [
+        { mappingKey: 'treasury_cash', debitCents: 5000, description: 'cash' },
+        { mappingKey: 'sales_revenue', creditCents: 5000, description: 'revenue' },
+      ],
+    }, executor);
+    assert(replay.id === manual.id && replay.idempotent === true, 'replaying a source key returns the original entry');
+    await expectHttpError(
+      ledger.postJournalEntryNeon({
+        sourceType: 'manual',
+        sourceId: 1,
+        sourceKey: 'manual:1',
+        entryDate: '2026-05-10',
+        lines: [
+          { mappingKey: 'treasury_cash', debitCents: 6000 },
+          { mappingKey: 'sales_revenue', creditCents: 6000 },
+        ],
+      }, executor),
+      409,
+      'JOURNAL_SOURCE_KEY_CONFLICT',
+      'reusing a source key with different amounts is rejected',
+    );
+    await expectHttpError(
+      ledger.postJournalEntryNeon({
+        sourceType: 'manual',
+        sourceId: 2,
+        sourceKey: 'manual:2',
+        entryDate: '2026-05-10',
+        lines: [
+          { mappingKey: 'treasury_cash', debitCents: 6000 },
+          { mappingKey: 'sales_revenue', creditCents: 4000 },
+        ],
+      }, executor),
+      400,
+      'JOURNAL_ENTRY_UNBALANCED',
+      'unbalanced entries are rejected',
+    );
+    const entryCount = await executor.queryOne('SELECT COUNT(*)::int AS count FROM journal_entries');
+    assert(entryCount.count === 1, 'rejected entries never write a header');
+
+    // -------------------------------------------------------- accounting periods
+
+    await ledger.closeAccountingPeriodNeon('2026-05', { actorId: 901, reason: 'إقفال تجريبي' }, executor);
+    await expectHttpError(
+      ledger.postJournalEntryNeon({
+        sourceType: 'manual',
+        sourceId: 3,
+        sourceKey: 'manual:3',
+        entryDate: '2026-05-11',
+        lines: [
+          { mappingKey: 'treasury_cash', debitCents: 100 },
+          { mappingKey: 'sales_revenue', creditCents: 100 },
+        ],
+      }, executor),
+      409,
+      'ACCOUNTING_PERIOD_CLOSED',
+      'closed periods reject new postings',
+    );
+    await ledger.reopenAccountingPeriodNeon('2026-05', { actorId: 901, reason: 'إعادة فتح' }, executor);
+    const afterReopen = await ledger.postJournalEntryNeon({
+      sourceType: 'manual',
+      sourceId: 3,
+      sourceKey: 'manual:3',
+      entryDate: '2026-05-11',
+      lines: [
+        { mappingKey: 'treasury_cash', debitCents: 100 },
+        { mappingKey: 'sales_revenue', creditCents: 100 },
+      ],
+    }, executor);
+    assert(afterReopen.idempotent === undefined, 'posting works again after the period is reopened');
+    const periodEvents = await ledger.listAccountingPeriodEventsNeon('2026-05', executor);
+    assert(
+      periodEvents.map((event) => event.action).join(',') === 'close,reopen',
+      'period events record close and reopen in order',
+    );
+    const periods = await ledger.listAccountingPeriodsNeon(executor);
+    assert(periods.length === 1 && periods[0].status === 'open', 'period listing reflects the reopen');
+
+    // ----------------------------------------------------------------- reversals
+
+    const reversal = await ledger.reverseJournalEntryNeon(
+      manual.id,
+      { actorId: 901, entryDate: '2026-05-12', description: 'عكس القيد' },
+      executor,
+    );
+    assert(reversal.reversesEntryId === manual.id, 'reversal links back to the original entry');
+    assert(
+      reversal.lines[0].creditCents === 5000 && reversal.lines[0].debitCents === 0,
+      'reversal swaps debits and credits',
+    );
+    const reversedOriginal = await ledger.readJournalEntryNeon(manual.id, executor);
+    assert(reversedOriginal.status === 'reversed', 'original entry is marked reversed but kept');
+    await expectHttpError(
+      ledger.reverseJournalEntryNeon(manual.id, { actorId: 901, entryDate: '2026-05-13' }, executor),
+      409,
+      null,
+      'an entry can only be reversed once',
+    );
+
+    const page = await ledger.listJournalEntriesNeon({ limit: 2, offset: 0, month: '2026-05' }, executor);
+    assert(page.entries.length === 2 && page.limit === 2, 'journal listing honours the page limit');
+    const filtered = await ledger.listJournalEntriesNeon({ month: '2026-05' }, executor);
+    assert(filtered.entries.length === 3, 'month filter returns only matching entries');
+    assert(
+      filtered.entries.every((entry, index) => index === 0 || filtered.entries[index - 1].id > entry.id),
+      'journal listing is newest first',
+    );
+
+    const reconciliation = await ledger.getLedgerReconciliationNeon(executor);
+    assert(
+      reconciliation.checkedEntries === 3 && reconciliation.problemCount === 0,
+      'ledger integrity report finds no problems',
+    );
+
+    // ------------------------------------------------------- sales invoice posting
+
+    const invoiceEntry = await ledger.postSalesInvoiceJournalNeon({
+      invoiceId: 77,
+      code: 'INV-77',
+      totalCents: 1150,
+      taxCents: 150,
+      entryDate: '2026-06-01',
+      actorId: 901,
+      executor,
+    });
+    assert(invoiceEntry.lines.length === 3, 'taxed invoice posts revenue, tax, and receivable lines');
+    assert(
+      invoiceEntry.lines.reduce((sum, line) => sum + line.creditCents, 0) === 1150
+        && invoiceEntry.lines.reduce((sum, line) => sum + line.debitCents, 0) === 1150,
+      'taxed invoice stays balanced',
+    );
+
+    // ----------------------------------------------------------- operational ledger
+
+    assert(await operationalLedger.isOperationalLedgerEnabledNeon(executor) === false, 'operational ledger starts disabled');
+    assert(
+      await operationalLedger.postOperationalLedgerEventNeon({
+        eventKey: 'salary_advance', sourceId: 1, entryDate: '2026-06-02', amounts: { amountCents: 2000 },
+      }, executor) === null,
+      'disabled operational ledger posts nothing',
+    );
+    await operationalLedger.setOperationalLedgerEnabledNeon(true, 901, executor);
+    assert(await operationalLedger.isOperationalLedgerEnabledNeon(executor) === true, 'ledger enables after approval');
+    const advanceEntry = await operationalLedger.postOperationalLedgerEventNeon({
+      eventKey: 'salary_advance',
+      sourceId: 5,
+      entryDate: '2026-06-02',
+      amounts: { amountCents: 2000 },
+      actorId: 901,
+    }, executor);
+    assert(
+      advanceEntry.lines[0].accountId === 6000 && advanceEntry.lines[0].debitCents === 2000,
+      'salary advance debits employee advances',
+    );
+    assert(
+      advanceEntry.lines[1].accountId === 1000 && advanceEntry.lines[1].creditCents === 2000,
+      'salary advance credits the approved treasury cash mapping',
+    );
+
+    // ------------------------------------------------------- workshop material cost
+
+    await database.exec(`
+      INSERT INTO inventory_movements (material_id, kind, quantity, warehouse, source_type, source_id, unit_cost_cents)
+      VALUES (90, 'issue', 2, 'main', 'workshop_order', 10, 1000),
+             (90, 'return', 0.5, 'main', 'workshop_order', 10, 1000);
+    `);
+    const pending = await operationalLedger.listPendingWorkshopMaterialCostNeon(executor);
+    assert(
+      pending.length === 1 && pending[0].id === 10 && pending[0].materialCostCents === 1500,
+      'pending production cost nets returns against issues',
+    );
+    const release = await operationalLedger.releaseWorkshopMaterialCostNeon(
+      10,
+      { entryDate: '2026-06-03', actorId: 901 },
+      executor,
+    );
+    assert(release.lines.length === 2, 'material cost release posts a balanced entry');
+    assert(
+      await operationalLedger.listPendingWorkshopMaterialCostNeon(executor).then((rows) => rows.length) === 0,
+      'released orders leave the pending list',
+    );
+    const secondRelease = await operationalLedger.releaseWorkshopMaterialCostNeon(
+      10,
+      { entryDate: '2026-06-03', actorId: 901 },
+      executor,
+    );
+    assert(secondRelease.idempotent === true, 'releasing the same cost twice is idempotent');
+
+    // A service called with an open transaction must join it, not commit it.
+    const { withTransaction } = await import('../server/database/neon-executor.js');
+    let rolledBack = false;
+    try {
+      await withTransaction(executor, async (tx) => {
+        await tx.execute("INSERT INTO settings (key, value) VALUES ('rollback_probe', '1')");
+        await operationalLedger.postOperationalLedgerEventNeon({
+          eventKey: 'salary_advance',
+          sourceId: 99,
+          entryDate: '2026-06-04',
+          amounts: { amountCents: 300 },
+          actorId: 901,
+        }, tx);
+        throw new Error('forced rollback');
+      });
+    } catch {
+      rolledBack = true;
+    }
+    assert(rolledBack, 'the forced rollback propagated');
+    const probe = await executor.queryOne("SELECT COUNT(*)::int AS count FROM settings WHERE key = 'rollback_probe'");
+    assert(probe.count === 0, 'nested writes do not commit before the caller finishes');
+    const orphan = await executor.queryOne(
+      "SELECT COUNT(*)::int AS count FROM journal_entries WHERE source_key = 'salary_advance:99'",
+    );
+    assert(orphan.count === 0, 'nested journal postings roll back with the caller');
+
+    // Every operational event must resolve to the seeded chart of accounts.
+    const configuration = await operationalLedger.listOperationalLedgerConfigurationNeon(executor);
+    assert(
+      configuration.mappings.length === OPERATIONAL_LEDGER_EVENTS.reduce((sum, event) => sum + event.lines.length, 0),
+      'configuration lists one row per event line',
+    );
+    assert(configuration.readyToEnable === true, 'all event mappings are approved');
 
     console.log(`[verify-neon] all ${passed} assertions passed`);
   } finally {
@@ -129,6 +512,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error('[verify-neon] failed:', error.message);
+  console.error('[verify-neon] failed:', error.message, '\nSQL:\n' + (error.sql ?? '(none)'));
   process.exitCode = 1;
 });

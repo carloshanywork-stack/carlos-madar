@@ -85,6 +85,9 @@ export async function pgTransaction(callback) {
 
   const client = await getPgPool().connect();
   const tx = {
+    // Marks this executor as an open transaction so nested service calls join
+    // it instead of opening (and committing) a new one.
+    inTransaction: true,
     async query(sql, params = []) {
       const res = await client.query(sql, params);
       return res.rows;

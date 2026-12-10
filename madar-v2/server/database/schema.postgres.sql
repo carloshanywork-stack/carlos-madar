@@ -135,7 +135,7 @@ CREATE TABLE IF NOT EXISTS "audit_log" (
   "actor_id" BIGINT,
   "action" TEXT NOT NULL,
   "entity_type" TEXT NOT NULL,
-  "entity_id" BIGINT NOT NULL,
+  "entity_id" TEXT NOT NULL,
   "old_values_json" TEXT,
   "new_values_json" TEXT,
   "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()

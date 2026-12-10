@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { requestActorId } from '../actor.js';
 import { requireFinanceOrAdmin } from '../auth/authorization.js';
+import { asyncHandler } from '../http.js';
+import { isNeonEnabled } from '../../database/neon-init.js';
 import { createMatchedPurchaseInvoice, createPurchaseInvoice, getInvoice, getPurchaseInvoiceOperation, getSettlementOperation, listInvoices, recordPurchasePayment, recordSalesReceipt } from './invoices.service.js';
 import {
   closeAccountingPeriod,
@@ -13,13 +15,31 @@ import {
   reverseJournalEntry,
 } from './ledger.service.js';
 import {
+  closeAccountingPeriodNeon,
+  getLedgerReconciliationNeon,
+  listAccountingPeriodEventsNeon,
+  listAccountingPeriodsNeon,
+  listJournalEntriesNeon,
+  readJournalEntryNeon,
+  reopenAccountingPeriodNeon,
+  reverseJournalEntryNeon,
+} from './neon-ledger.js';
+import {
   listOperationalLedgerConfiguration,
   listPendingWorkshopMaterialCost,
   releaseWorkshopMaterialCost,
   saveOperationalLedgerMapping,
   setOperationalLedgerEnabled,
 } from './operational-ledger.service.js';
+import {
+  listOperationalLedgerConfigurationNeon,
+  listPendingWorkshopMaterialCostNeon,
+  releaseWorkshopMaterialCostNeon,
+  saveOperationalLedgerMappingNeon,
+  setOperationalLedgerEnabledNeon,
+} from './neon-operational-ledger.js';
 import { createTreasuryEntry, getTreasury } from './treasury.service.js';
+import { createTreasuryEntryNeon, getTreasuryNeon } from './neon-treasury.js';
 import {
   confirmNoWorkshopServiceExpense,
   createWorkshopServiceExpense,
@@ -33,9 +53,9 @@ import { getBusinessTargets, listBusinessTargetHistory, recordBusinessTargets } 
 
 const router = Router();
 
-router.get('/treasury', requireFinanceOrAdmin, (req, res) => {
-  res.json(getTreasury());
-});
+router.get('/treasury', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled() ? await getTreasuryNeon() : getTreasury());
+}));
 
 router.get('/business-targets', requireFinanceOrAdmin, (req, res) => {
   res.json({ current: getBusinessTargets(req.query.month), history: listBusinessTargetHistory() });
@@ -45,9 +65,11 @@ router.post('/business-targets', requireFinanceOrAdmin, (req, res) => {
   res.status(201).json(recordBusinessTargets(req.body, requestActorId(req)));
 });
 
-router.post('/treasury/entries', requireFinanceOrAdmin, (req, res) => {
-  res.status(201).json(createTreasuryEntry(req.body, requestActorId(req)));
-});
+router.post('/treasury/entries', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.status(201).json(isNeonEnabled()
+    ? await createTreasuryEntryNeon(req.body, requestActorId(req))
+    : createTreasuryEntry(req.body, requestActorId(req)));
+}));
 
 router.get('/workshop-service-expenses/unlinked', requireFinanceOrAdmin, (req, res) => {
   res.json({ entries: listUnlinkedWorkshopServiceExpenses(req.query.orderId) });
@@ -111,69 +133,99 @@ router.post('/invoices/:id/payment', requireFinanceOrAdmin, (req, res) => {
   res.status(201).json(recordPurchasePayment(req.params.id, req.body, requestActorId(req)));
 });
 
-export default router;
-
 // ---- Accounting periods and the double-entry ledger (finance or admin only) ----
 
-router.get('/accounting-periods', requireFinanceOrAdmin, (req, res) => {
-  res.json({ periods: listAccountingPeriods() });
-});
+router.get('/accounting-periods', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.json({ periods: isNeonEnabled() ? await listAccountingPeriodsNeon() : listAccountingPeriods() });
+}));
 
-router.get('/accounting-periods/:yearMonth/events', requireFinanceOrAdmin, (req, res) => {
-  res.json({ events: listAccountingPeriodEvents(req.params.yearMonth) });
-});
-
-router.post('/accounting-periods/:yearMonth/close', requireFinanceOrAdmin, (req, res) => {
-  res.json({ period: closeAccountingPeriod(req.params.yearMonth, { actorId: requestActorId(req), reason: req.body?.reason }) });
-});
-
-router.post('/accounting-periods/:yearMonth/reopen', requireFinanceOrAdmin, (req, res) => {
-  res.json({ period: reopenAccountingPeriod(req.params.yearMonth, { actorId: requestActorId(req), reason: req.body?.reason }) });
-});
-
-router.get('/ledger/entries', requireFinanceOrAdmin, (req, res) => {
-  res.json(listJournalEntries({ limit: req.query.limit, offset: req.query.offset, month: req.query.month }));
-});
-
-router.get('/ledger/entries/:id', requireFinanceOrAdmin, (req, res) => {
-  res.json(readJournalEntry(Number(req.params.id)));
-});
-
-router.post('/ledger/entries/:id/reverse', requireFinanceOrAdmin, (req, res) => {
-  res.status(201).json({
-    entry: reverseJournalEntry(Number(req.params.id), {
-      actorId: requestActorId(req),
-      entryDate: req.body?.entryDate ?? null,
-      description: req.body?.description ?? '',
-    }),
+router.get('/accounting-periods/:yearMonth/events', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.json({
+    events: isNeonEnabled()
+      ? await listAccountingPeriodEventsNeon(req.params.yearMonth)
+      : listAccountingPeriodEvents(req.params.yearMonth),
   });
-});
+}));
 
-router.get('/ledger/reconciliation', requireFinanceOrAdmin, (req, res) => {
-  res.json(getLedgerReconciliation());
-});
-
-router.get('/ledger/configuration', requireFinanceOrAdmin, (req, res) => {
-  res.json(listOperationalLedgerConfiguration());
-});
-
-router.put('/ledger/configuration/mappings', requireFinanceOrAdmin, (req, res) => {
-  res.json(saveOperationalLedgerMapping(req.body, requestActorId(req)));
-});
-
-router.put('/ledger/configuration/enabled', requireFinanceOrAdmin, (req, res) => {
-  res.json(setOperationalLedgerEnabled(req.body?.enabled, requestActorId(req)));
-});
-
-router.get('/ledger/production-costs/pending', requireFinanceOrAdmin, (req, res) => {
-  res.json({ orders: listPendingWorkshopMaterialCost() });
-});
-
-router.post('/ledger/production-costs/:id/release', requireFinanceOrAdmin, (req, res) => {
-  res.status(201).json({
-    entry: releaseWorkshopMaterialCost(req.params.id, {
-      actorId: requestActorId(req),
-      entryDate: req.body?.entryDate,
-    }),
+router.post('/accounting-periods/:yearMonth/close', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  const options = { actorId: requestActorId(req), reason: req.body?.reason };
+  res.json({
+    period: isNeonEnabled()
+      ? await closeAccountingPeriodNeon(req.params.yearMonth, options)
+      : closeAccountingPeriod(req.params.yearMonth, options),
   });
-});
+}));
+
+router.post('/accounting-periods/:yearMonth/reopen', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  const options = { actorId: requestActorId(req), reason: req.body?.reason };
+  res.json({
+    period: isNeonEnabled()
+      ? await reopenAccountingPeriodNeon(req.params.yearMonth, options)
+      : reopenAccountingPeriod(req.params.yearMonth, options),
+  });
+}));
+
+router.get('/ledger/entries', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  const options = { limit: req.query.limit, offset: req.query.offset, month: req.query.month };
+  res.json(isNeonEnabled() ? await listJournalEntriesNeon(options) : listJournalEntries(options));
+}));
+
+router.get('/ledger/entries/:id', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  res.json(isNeonEnabled() ? await readJournalEntryNeon(id) : readJournalEntry(id));
+}));
+
+router.post('/ledger/entries/:id/reverse', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  const options = {
+    actorId: requestActorId(req),
+    entryDate: req.body?.entryDate ?? null,
+    description: req.body?.description ?? '',
+  };
+  res.status(201).json({
+    entry: isNeonEnabled()
+      ? await reverseJournalEntryNeon(id, options)
+      : reverseJournalEntry(id, options),
+  });
+}));
+
+router.get('/ledger/reconciliation', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled() ? await getLedgerReconciliationNeon() : getLedgerReconciliation());
+}));
+
+router.get('/ledger/configuration', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled()
+    ? await listOperationalLedgerConfigurationNeon()
+    : listOperationalLedgerConfiguration());
+}));
+
+router.put('/ledger/configuration/mappings', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled()
+    ? await saveOperationalLedgerMappingNeon(req.body, requestActorId(req))
+    : saveOperationalLedgerMapping(req.body, requestActorId(req)));
+}));
+
+router.put('/ledger/configuration/enabled', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.json(isNeonEnabled()
+    ? await setOperationalLedgerEnabledNeon(req.body?.enabled, requestActorId(req))
+    : setOperationalLedgerEnabled(req.body?.enabled, requestActorId(req)));
+}));
+
+router.get('/ledger/production-costs/pending', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  res.json({
+    orders: isNeonEnabled()
+      ? await listPendingWorkshopMaterialCostNeon()
+      : listPendingWorkshopMaterialCost(),
+  });
+}));
+
+router.post('/ledger/production-costs/:id/release', requireFinanceOrAdmin, asyncHandler(async (req, res) => {
+  const options = { actorId: requestActorId(req), entryDate: req.body?.entryDate };
+  res.status(201).json({
+    entry: isNeonEnabled()
+      ? await releaseWorkshopMaterialCostNeon(req.params.id, options)
+      : releaseWorkshopMaterialCost(req.params.id, options),
+  });
+}));
+
+export default router;
