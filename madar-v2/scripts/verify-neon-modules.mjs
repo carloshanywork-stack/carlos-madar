@@ -711,6 +711,14 @@ async function main() {
     const mOrders = await maintMod.listMaintenanceOrdersNeon('in_progress', executor);
     assert(Array.isArray(mOrders), 'maintenance orders listed');
 
+    const supMod = await import('../server/modules/supervisor/neon-supervisor.js');
+    const radar = await supMod.getSupervisorRadarNeon(executor);
+    assert(Array.isArray(radar.representatives) && Array.isArray(radar.recentVisits), 'supervisor radar reads reps and visits');
+    const qaQueue = await supMod.getPendingVisitReviewsNeon(executor);
+    assert(Array.isArray(qaQueue), 'supervisor QA queue listed');
+    const locConfs = await supMod.listLocationConfirmationsNeon({ status: 'pending' }, executor);
+    assert(Array.isArray(locConfs), 'supervisor location confirmations listed');
+
     console.log(`[verify-neon] all ${passed} assertions passed`);
   } finally {
     await database.close();

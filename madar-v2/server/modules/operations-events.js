@@ -2,8 +2,8 @@ import {randomUUID} from 'node:crypto';
 import {mkdirSync,writeFileSync,renameSync,readdirSync,readFileSync,unlinkSync,openSync,fsyncSync,closeSync} from 'node:fs';
 import {dirname,join,resolve} from 'node:path';
 import { db } from '../database/connection.js';
-import { queryOne } from '../database/neon-connection.js';
-import { isNeonEnabled } from '../database/neon-init.js';
+import { query, queryOne } from '../database/neon-connection.js';
+import { ensureNeonSchema, isNeonEnabled } from '../database/neon-init.js';
 import { materializeNotificationsForEvent } from './notifications/service.js';
 
 /** Durable SQLite event log with in-process fan-out for the single-process deployment. */
@@ -40,6 +40,33 @@ export function getOperationsEventsAfter(eventId = 0, { limit = 1000, database =
     ORDER BY event_id
     LIMIT ?
   `).all(cursor, boundedLimit).map(deserializeEvent);
+}
+
+export async function getOperationsEventsAfterNeon(eventId = 0, { limit = 1000 } = {}) {
+  await ensureNeonSchema();
+  const cursor = Number(eventId);
+  const count = Number(limit);
+  if (!Number.isSafeInteger(cursor) || cursor < 0) throw new TypeError('An event cursor must be a non-negative safe integer.');
+  if (!Number.isSafeInteger(count) || count < 1) throw new TypeError('An event replay limit must be a positive safe integer.');
+  const boundedLimit = Math.min(count, MAX_REPLAY_EVENTS);
+  const rows = await query(
+    `SELECT event_id, event_type, payload_json, occurred_at
+     FROM operations_events
+     WHERE event_id > $1 AND event_type <> 'system.shutdown'
+     ORDER BY event_id
+     LIMIT $2`,
+    [cursor, boundedLimit],
+  );
+  return rows.map(deserializeEvent);
+}
+
+export async function getOperationsReplayCursorNeon(value) {
+  await ensureNeonSchema();
+  const cursor = Number(value);
+  const range = await queryOne('SELECT MIN(event_id) AS first, MAX(event_id) AS last FROM operations_events');
+  const valid = Number.isSafeInteger(cursor) && cursor >= 0;
+  const gap = !valid || cursor > Number(range?.last ?? 0) || (cursor > 0 && range?.first != null && cursor < Number(range.first) - 1);
+  return { cursor: gap ? 0 : cursor, reconcile: gap };
 }
 
 export function getOperationsReplayCursor(value, database = db) {

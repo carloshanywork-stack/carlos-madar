@@ -7,7 +7,21 @@ import { asyncHandler, HttpError } from '../http.js';
 import { requestActorId } from '../actor.js';
 import { reviewCardPhotos } from '../maintenance/photo-review.js';
 import { readOfflineMapTile } from './offline-tiles.js';
-import { getOperationsReplayCursor, getOperationsEventsAfter, publishOperationsEvent, subscribeOperationsEvents } from '../operations-events.js';
+import { isNeonEnabled } from '../../database/neon-init.js';
+import {
+  getOperationsReplayCursor,
+  getOperationsReplayCursorNeon,
+  getOperationsEventsAfter,
+  getOperationsEventsAfterNeon,
+  publishOperationsEvent,
+  subscribeOperationsEvents,
+} from '../operations-events.js';
+import {
+  getPendingVisitReviewsNeon,
+  getSupervisorRadarNeon,
+  getSupervisorRepRouteNeon,
+  listLocationConfirmationsNeon,
+} from './neon-supervisor.js';
 import { approveRepMachineLocationCorrection, rejectRepMachineLocationCorrection, listLocationConfirmations } from '../rep/service.js';
 import {
   buildApprovedVisitsWorkbook,
@@ -44,6 +58,15 @@ router.get('/map/overview/:z/:x/:y', (req, res, next) => {
 
 router.get('/map/status', (_req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+  if (isNeonEnabled()) {
+    res.json({
+      available: false,
+      cloudMode: true,
+      packs: [],
+      googleMapsConfigured: Boolean(env.googleMapsApiKey),
+    });
+    return;
+  }
   res.json({ ...getOfflineMapStatus(), googleMapsConfigured: Boolean(env.googleMapsApiKey) });
 });
 
@@ -73,9 +96,11 @@ router.get('/map/tiles/:z/:x/:y', (req, res, next) => {
   }
 });
 
-router.get('/events', (req, res) => {
+router.get('/events', asyncHandler(async (req, res) => {
   const cursor = Number(req.get('Last-Event-ID') ?? req.query.lastEventId ?? 0);
-  const replay = getOperationsReplayCursor(cursor);
+  const replay = isNeonEnabled()
+    ? await getOperationsReplayCursorNeon(cursor)
+    : getOperationsReplayCursor(cursor);
   const safeCursor = replay.cursor;
   res.status(200).set({
     'Cache-Control': 'private, no-cache, no-transform',
@@ -94,7 +119,10 @@ router.get('/events', (req, res) => {
     res.write(`${Number.isSafeInteger(eventId) ? `id: ${eventId}\n` : ''}event: operations\ndata: ${JSON.stringify(event)}\n\n`);
     if (event.type === 'system.shutdown') res.end();
   };
-  for (const event of getOperationsEventsAfter(safeCursor, { limit: 10_000 })) dispatch(event);
+  const replayEvents = isNeonEnabled()
+    ? await getOperationsEventsAfterNeon(safeCursor, { limit: 10_000 })
+    : getOperationsEventsAfter(safeCursor, { limit: 10_000 });
+  for (const event of replayEvents) dispatch(event);
 
   const unsubscribe = subscribeOperationsEvents(dispatch);
   const heartbeat = setInterval(() => res.write(': keepalive\n\n'), 25_000);
@@ -105,31 +133,35 @@ router.get('/events', (req, res) => {
   };
   res.once('close', close);
   res.once('error', close);
-});
+}));
 
-router.get('/radar', (_req, res) => {
+router.get('/radar', asyncHandler(async (_req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-  res.json(getSupervisorRadar());
-});
+  res.json(isNeonEnabled() ? await getSupervisorRadarNeon() : getSupervisorRadar());
+}));
 
-router.get('/reps/:id/route', (req, res, next) => {
-  try {
-    res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-    const { date, from, to } = req.query;
-    if (from !== undefined || to !== undefined) {
-      res.json(getSupervisorRepRouteRange(req.params.id, { from, to }, undefined));
-      return;
-    }
-    res.json(getSupervisorRepRoute(req.params.id, date));
-  } catch (error) {
-    next(error);
+router.get('/reps/:id/route', asyncHandler(async (req, res) => {
+  res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
+  const { date, from, to } = req.query;
+  if (isNeonEnabled()) {
+    res.json(await getSupervisorRepRouteNeon(req.params.id, date ?? from));
+    return;
   }
-});
+  if (from !== undefined || to !== undefined) {
+    res.json(getSupervisorRepRouteRange(req.params.id, { from, to }, undefined));
+    return;
+  }
+  res.json(getSupervisorRepRoute(req.params.id, date));
+}));
 
-router.get('/location-confirmations', (req, res) => {
+router.get('/location-confirmations', asyncHandler(async (req, res) => {
   res.set({ 'Cache-Control': 'private, no-store' });
-  res.json({ success: true, requests: listLocationConfirmations({ status: req.query.status ?? 'pending' }) });
-});
+  const status = req.query.status ?? 'pending';
+  const requests = isNeonEnabled()
+    ? await listLocationConfirmationsNeon({ status })
+    : listLocationConfirmations({ status });
+  res.json({ success: true, requests });
+}));
 
 router.post('/corrections/:id/reject', (req, res, next) => {
   try {
@@ -147,10 +179,11 @@ router.post('/corrections/:id/approve', (req, res, next) => {
   }
 });
 
-router.get('/qa/queue', (_req, res) => {
+router.get('/qa/queue', asyncHandler(async (_req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', Pragma: 'no-cache' });
-  res.json({ success: true, visits: getPendingVisitReviews() });
-});
+  const visits = isNeonEnabled() ? await getPendingVisitReviewsNeon() : getPendingVisitReviews();
+  res.json({ success: true, visits });
+}));
 
 const sendVisitPhoto = asyncHandler(async (req, res) => {
   const absolutePath = await getSupervisorVisitPhoto(req.params.id, req.params.phase, req.params.ordinal);
