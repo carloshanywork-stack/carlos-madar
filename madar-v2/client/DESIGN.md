@@ -1,19 +1,16 @@
-# MADAR V2 Design System (`Operate Mode`)
+# MADAR Admin UI
 
-## 1. Design Philosophy
-MADAR V2 is an industrial operations, maintenance, workshop, warehouse, and accounting ERP used daily in Arabic (`dir="rtl"`).
-Following **Impeccable** principles for `Operate Mode`:
-- **Clarity over decoration:** Predictable structure, clear visual hierarchy, and crisp tabular numbers (`font-variant-numeric: tabular-nums`).
-- **Single source of truth:** Every color, radius, shadow, and font size is defined in `src/styles/tokens.css` and consumed via CSS custom properties (`var(--madar-*)`). Zero hard-coded hex colors in component or layout stylesheets.
-- **RTL-first logical CSS:** Always use logical properties (`margin-inline-start`, `padding-inline-end`, `inset-inline-start`, `border-inline-start`) so Arabic layout alignment is exact.
+## Design intent
+MADAR is an Arabic, right-to-left operations ERP. The admin workspace uses a compact module sidebar on desktop and a short bottom navigation on mobile. Pages keep their existing routes, controls, data wiring, and workflows.
 
-## 2. Color Tokens
-- **Primary Brand Accent:** Emerald (`#176d58` light / `#69c8a8` dark) reserved for primary actions, active navigation, and focus rings.
-- **Surfaces:** Layered neutrals (`--madar-canvas` → `--madar-surface` → `--madar-surface-alt` → `--madar-raised`) with WCAG AA text contrast (`>= 4.5:1`).
-- **Semantic States:** Success (`--madar-success`), Warning (`--madar-warning`), Danger (`--madar-danger`), Info (`--madar-info`).
+The visual language is graphite, silver, and white. Dark mode is the default; light mode keeps a charcoal sidebar and a bright work surface. Color is reserved for data states such as success, warning, and danger. The bespoke MADAR mark is a silver M monogram crossed by one orbital path and a directional point; pair it with the Arabic name and MADAR wordmark. Keep it distinct from the previous green-and-gold seal and generic four-way compass symbols.
 
-## 3. Arabic Typography & Spacing Scale
-- **Font Family:** `"Noto Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif` for prose/UI; `"IBM Plex Mono"` with `tabular-nums` for codes, IDs, and currency.
-- **Minimum Readable Sizes:** `--madar-text-xs: 12px`, `--madar-text-sm: 13px`, `--madar-text-base: 14px`, `--madar-text-lg: 16px`, `--madar-text-xl: 18px`, `--madar-text-2xl: 22px`, `--madar-text-3xl: 28px`.
-- **Spacing:** 4px base rhythm (`4, 8, 12, 16, 20, 24, 32`).
-- **Touch Targets & Accessibility:** Interactive controls maintain `>= 40px` height on desktop and `>= 44px` on mobile/rep views, with visible `:focus-visible` rings and `prefers-reduced-motion` support.
+## Type and layout
+- IBM Plex Sans Arabic is the primary interface font, with Cairo and system fallbacks.
+- Arabic text uses a 15px body baseline, 12px minimum labels, and a line-height that avoids clipping.
+- Numeric data uses lining and tabular figures for aligned columns.
+- Layout uses a 4px spacing rhythm, clear page titles, restrained panels, and RTL logical properties.
+- Keyboard focus stays visible; reduced-motion preferences are respected.
+
+## Theme tokens
+`src/styles/tokens.css` owns shared variables and `src/styles/app-redesign.css` maps the admin shell, pages, and responsive navigation to the approved neutral palette. Keep semantic state tokens distinct from the neutral brand colors.

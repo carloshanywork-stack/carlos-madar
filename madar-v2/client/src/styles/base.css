@@ -32,7 +32,7 @@
 #madar-app .madar-brand-copy { min-width: 0; }
 #madar-app .madar-brand-name { display: block; font-size: 19px; font-weight: 900; letter-spacing: .12em; line-height: 1.2; }
 #madar-app .madar-brand-subtitle { display: block; margin-top: 5px; color: #afbdcd; font-size: var(--madar-text-xs); white-space: nowrap; }
-#madar-app .madar-sidebar-caption { padding: 0 12px; color: #8193a9; font-size: var(--madar-text-xs); font-weight: 800; letter-spacing: .12em; }
+#madar-app .madar-sidebar-caption { padding: 0 12px; color: #8193a9; font-size: var(--madar-text-sm); font-weight: 600; letter-spacing: 0; }
 #madar-app .madar-nav {
   display: grid;
   min-height: 0;

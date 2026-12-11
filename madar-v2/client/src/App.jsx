@@ -300,9 +300,9 @@ function AuthenticatedApplication() {
     document.documentElement.dir = 'rtl';
     document.title = user?.role === 'rep'
       ? 'مدار مناديب'
-      : 'MADAR · نظام إدارة التشغيل والصيانة';
+      : 'مدار | MADAR';
     document.querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', user?.role === 'rep' ? '#126b57' : theme === 'dark' ? '#101925' : '#f4f6f7');
+      ?.setAttribute('content', user?.role === 'rep' ? '#126b57' : theme === 'dark' ? '#17181a' : '#f4f5f6');
   }, [user, theme]);
 
   const toggleTheme = () => setTheme((current) => current === 'dark' ? 'light' : 'dark');

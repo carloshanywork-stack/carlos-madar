@@ -298,7 +298,7 @@ export default function OverviewPage({ canViewFinance = false }) {
                 {profitability.reportBasis && <p className="madar-table-muted madar-profitability-basis">{profitability.reportBasis}</p>}
                 {/* 5 KPI Metric Cards */}
                 <div className="madar-profitability-kpi-grid">
-                  <div className="madar-profitability-kpi-card" style={{ '--card-accent': '#187b68' }}>
+                  <div className="madar-profitability-kpi-card">
                     <div className="madar-profitability-kpi-label">إيراد سعر البيع المسجل · الأوامر القديمة</div>
                     <div className="madar-profitability-kpi-value madar-money">
                       {formatMoney(filteredSummary.revenue)}
@@ -306,9 +306,9 @@ export default function OverviewPage({ canViewFinance = false }) {
                     <div className="madar-profitability-kpi-foot">أسعار السجل التقليدي؛ لا تشمل أوامر التقدير الحديثة</div>
                   </div>
 
-                  <div className="madar-profitability-kpi-card" style={{ '--card-accent': '#e11d48' }}>
+                  <div className="madar-profitability-kpi-card">
                     <div className="madar-profitability-kpi-label">تكلفة السجل التقليدي · شاملة الأجور</div>
-                    <div className="madar-profitability-kpi-value madar-money" style={{ color: '#e11d48' }}>
+                    <div className="madar-profitability-kpi-value madar-money">
                       {filteredSummary.cogs === null ? '—' : formatMoney(filteredSummary.cogs)}
                     </div>
                     <div className="madar-profitability-kpi-foot">
@@ -316,23 +316,23 @@ export default function OverviewPage({ canViewFinance = false }) {
                     </div>
                   </div>
 
-                  <div className="madar-profitability-kpi-card" style={{ '--card-accent': '#16a34a' }}>
+                  <div className="madar-profitability-kpi-card">
                     <div className="madar-profitability-kpi-label">مجمل الأرباح</div>
-                    <div className="madar-profitability-kpi-value madar-money" style={{ color: filteredSummary.profit === null ? undefined : filteredSummary.profit >= 0 ? '#16a34a' : '#ef4444' }}>
+                    <div className="madar-profitability-kpi-value madar-money">
                       {filteredSummary.profit === null ? '—' : formatMoney(filteredSummary.profit)}
                     </div>
                     <div className="madar-profitability-kpi-foot">الفرق وفق أساس السجل التقليدي</div>
                   </div>
 
-                  <div className="madar-profitability-kpi-card" style={{ '--card-accent': '#3b82f6' }}>
+                  <div className="madar-profitability-kpi-card">
                     <div className="madar-profitability-kpi-label">الهامش وفق السجل التقليدي</div>
-                    <div className="madar-profitability-kpi-value" style={{ color: filteredSummary.margin === null ? undefined : filteredSummary.margin >= 20 ? '#16a34a' : '#f59e0b' }}>
+                    <div className="madar-profitability-kpi-value">
                       {filteredSummary.margin === null ? '—' : `${filteredSummary.margin}%`}
                     </div>
                     <div className="madar-profitability-kpi-foot">الربح ÷ المبيعات (المستهدف &gt;= 20%)</div>
                   </div>
 
-                  <div className="madar-profitability-kpi-card" style={{ '--card-accent': '#8b5cf6' }}>
+                  <div className="madar-profitability-kpi-card">
                     <div className="madar-profitability-kpi-label">العلامة على التكلفة · السجل التقليدي</div>
                     <div className="madar-profitability-kpi-value">
                       {filteredSummary.markup === null ? '—' : `${filteredSummary.markup}%`}
