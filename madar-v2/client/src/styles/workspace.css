@@ -790,6 +790,16 @@
 @media (max-width: 760px) {
   #madar-app .madar-app-shell { font-size: 15px; }
   #madar-app .madar-app-shell .madar-main { padding-block-start: 22px; }
+  #madar-app .madar-app-shell .madar-workshop-layout,
+  #madar-app .madar-app-shell .madar-list-toolbar,
+  #madar-app .madar-app-shell .madar-list-toolbar > *,
+  #madar-app .madar-app-shell .madar-list-toolbar .madar-search {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
+  #madar-app .madar-app-shell .madar-list-toolbar .madar-search { width: 100%; }
+  #madar-app .madar-app-shell .madar-list-toolbar .madar-tabs { min-width: 0; max-width: 100%; }
   #madar-app .madar-app-shell .madar-page-heading { line-height: 1.45; }
   #madar-app .madar-app-shell .madar-page-actions > .madar-button { min-width: min(100%, 148px); }
   #madar-app .madar-app-shell .madar-bottom-nav-link { font-size: 12px; }

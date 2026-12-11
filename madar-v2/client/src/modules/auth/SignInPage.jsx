@@ -92,7 +92,7 @@ export default function SignInPage({ setupRequired, initialError = '', onLoginSu
           <span className="auth-brand-mark" style={{ overflow: 'hidden', padding: 2 }}>
             <img src="/icon.svg" alt="شعار مدار" style={{ width: '100%', height: '100%', display: 'block' }} />
           </span>
-          <span className="auth-brand-copy"><strong>MADAR</strong><small>مساحة عمل آمنة</small></span>
+          <span className="auth-brand-copy"><strong><span lang="ar">مدار</span><span lang="en" dir="ltr">MADAR</span></strong><small>إدارة التشغيل والصيانة · مساحة عمل آمنة</small></span>
         </div>
         <button
           className="auth-theme-toggle"
