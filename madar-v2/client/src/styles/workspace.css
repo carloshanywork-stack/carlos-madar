@@ -254,6 +254,8 @@
 
 /* Controls and dense operational data */
 #madar-app .madar-app-shell :is(input, select, textarea, .madar-input, .madar-select) {
+  box-sizing: border-box;
+  max-width: 100%;
   border-color: var(--madar-border);
   border-radius: 9px;
   color: var(--madar-text);
@@ -786,6 +788,15 @@
   background: var(--madar-surface-alt);
 }
 #madar-app .madar-app-shell .madar-workshop-layout .madar-workshop-orders-table td { font-size: 13px; }
+#madar-app .auth-screen .auth-server-status.online {
+  border-color: var(--auth-border);
+  color: var(--auth-ink);
+  background: var(--auth-soft);
+}
+#madar-app .auth-screen .auth-server-status.online i {
+  background: var(--auth-muted);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--auth-muted) 14%, transparent);
+}
 
 @media (max-width: 760px) {
   #madar-app .madar-app-shell { font-size: 15px; }
@@ -800,6 +811,7 @@
   }
   #madar-app .madar-app-shell .madar-list-toolbar .madar-search { width: 100%; }
   #madar-app .madar-app-shell .madar-list-toolbar .madar-tabs { min-width: 0; max-width: 100%; }
+  #madar-app .madar-app-shell .madar-list-toolbar .madar-search input { box-sizing: border-box; width: 100%; max-width: 100%; }
   #madar-app .madar-app-shell .madar-page-heading { line-height: 1.45; }
   #madar-app .madar-app-shell .madar-page-actions > .madar-button { min-width: min(100%, 148px); }
   #madar-app .madar-app-shell .madar-bottom-nav-link { font-size: 12px; }
