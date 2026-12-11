@@ -1932,7 +1932,7 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
         <div className="rep-tab-view rep-tab-shift">
           <section className="rep-attendance-card" aria-label="الحضور والانصراف">
             <div className="rep-attendance-summary">
-              <span className="rep-eyebrow">الوردية · {new Intl.DateTimeFormat('ar-EG', { dateStyle: 'full', timeZone: 'Africa/Cairo' }).format(new Date())}</span>
+              <span className="rep-eyebrow">الوردية · {new Intl.DateTimeFormat('ar-EG-u-nu-latn', { dateStyle: 'full', timeZone: 'Africa/Cairo' }).format(new Date())}</span>
               <strong>{attendanceIsRevoked ? 'تم إلغاء الحضور' : attendance?.clock_in_time ? `${attendanceHours(attendance, clockNow).toFixed(2)} ساعة عمل` : 'لم يسجل الحضور بعد'}</strong>
               <small>{attendanceIsRevoked ? 'تم إيقاف تتبع الوردية وإلغاء تسجيل اليوم.' : attendance?.clock_in_time
                 ? `حضور ${formatTime(attendance.clock_in_time)}${attendance.clock_out_time ? ` · انصراف ${formatTime(attendance.clock_out_time)}` : ' · الدوام مستمر'}${attendance.overtime_clock_in_time ? ` · أوفرتايم ${formatTime(attendance.overtime_clock_in_time)}${attendance.overtime_clock_out_time ? ` إلى ${formatTime(attendance.overtime_clock_out_time)}` : ' · الجلسة الإضافية مستمرة'}` : ''}`
@@ -2056,7 +2056,7 @@ export default function RepApp({ user, offlineOnly = false, onLogout }) {
 
           <section className="rep-welcome-row">
             <div>
-              <span className="rep-eyebrow">{new Intl.DateTimeFormat('ar-EG', { dateStyle: 'full', timeZone: 'Africa/Cairo' }).format(new Date())}</span>
+              <span className="rep-eyebrow">{new Intl.DateTimeFormat('ar-EG-u-nu-latn', { dateStyle: 'full', timeZone: 'Africa/Cairo' }).format(new Date())}</span>
               <h1>مسار اليوم <span>جاهز لخطوتك التالية.</span></h1>
               <p>ابحث عن ماكينة، وثّق الزيارة، ثم يتولى المشرف اعتمادها قبل دخولها التقارير.</p>
             </div>

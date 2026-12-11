@@ -482,7 +482,7 @@ export default function MachineDirectoryMap({
                 <div style={{ marginTop: 6 }}>
                   <div style={{ fontSize: '0.82rem', marginBottom: 6 }}>
                     أمر الصيانة: <Link className="madar-table-link madar-code" to={`/maintenance/${latestPhotos.orderId}`}>{latestPhotos.orderCode}</Link>{' '}
-                    · التاريخ: {latestPhotos.capturedAt ? new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeZone: 'Africa/Cairo' }).format(new Date(latestPhotos.capturedAt)) : '—'}
+                    · التاريخ: {latestPhotos.capturedAt ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { dateStyle: 'medium', timeZone: 'Africa/Cairo' }).format(new Date(latestPhotos.capturedAt)) : '—'}
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     {latestPhotos.beforeThumbnailUrls.map((thumb, idx) => (

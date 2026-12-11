@@ -88,9 +88,9 @@ export default function MaintenanceAreaAnalysis({ month = '' }) {
       {error && <div className="madar-section"><Alert tone="error">{error}</Alert></div>}
       {loading ? <div className="madar-section"><LoadingState label="جارٍ تحليل إنجاز الصيانة حسب المنطقة" /></div> : error ? null : <>
         <div className="madar-analysis-summary madar-section" aria-label="ملخص إنجاز الصيانة">
-          <article className="madar-analysis-metric"><span>إجمالي الماكينات</span><strong>{totals.total.toLocaleString('ar-EG')}</strong></article>
-          <article className="madar-analysis-metric"><span>الماكينات المنجزة</span><strong>{totals.completed.toLocaleString('ar-EG')}</strong></article>
-          <article className="madar-analysis-metric"><span>الماكينات المتبقية</span><strong>{totals.missing.toLocaleString('ar-EG')}</strong></article>
+          <article className="madar-analysis-metric"><span>إجمالي الماكينات</span><strong>{totals.total.toLocaleString('ar-EG-u-nu-latn')}</strong></article>
+          <article className="madar-analysis-metric"><span>الماكينات المنجزة</span><strong>{totals.completed.toLocaleString('ar-EG-u-nu-latn')}</strong></article>
+          <article className="madar-analysis-metric"><span>الماكينات المتبقية</span><strong>{totals.missing.toLocaleString('ar-EG-u-nu-latn')}</strong></article>
         </div>
 
         {areaRows.length ? <div className="madar-analysis-areas madar-section">
@@ -114,8 +114,8 @@ export default function MaintenanceAreaAnalysis({ month = '' }) {
                   <div className={`madar-area-progress-fill ${complete ? 'complete' : ''}`} style={{ width: `${percent}%` }} />
                 </div>
                 <div className="madar-area-progress-count">
-                  <span><strong>{completedCount.toLocaleString('ar-EG')} من {totalCount.toLocaleString('ar-EG')}</strong> ماكينة أُنجزت</span>
-                  <span>{missingCount.toLocaleString('ar-EG')} متبقية</span>
+                  <span><strong>{completedCount.toLocaleString('ar-EG-u-nu-latn')} من {totalCount.toLocaleString('ar-EG-u-nu-latn')}</strong> ماكينة أُنجزت</span>
+                  <span>{missingCount.toLocaleString('ar-EG-u-nu-latn')} متبقية</span>
                 </div>
                 {missingCount > 0 && <details className="madar-area-missing">
                   <summary>عرض الماكينات المتبقية ({missingCount})</summary>

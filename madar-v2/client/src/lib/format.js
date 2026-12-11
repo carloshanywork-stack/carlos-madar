@@ -1,7 +1,7 @@
 export function formatMoney(cents) {
   const value = Number(cents ?? 0);
   if (!Number.isFinite(value)) return '—';
-  return new Intl.NumberFormat('ar-EG', {
+  return new Intl.NumberFormat('ar-EG-u-nu-latn', {
     style: 'currency',
     currency: 'EGP',
     minimumFractionDigits: 2,
@@ -26,7 +26,7 @@ export function formatDate(value) {
   if (!value) return '—';
   const date = new Date(value.length === 10 ? `${value}T00:00:00` : value);
   if (Number.isNaN(date.valueOf())) return value;
-  return new Intl.DateTimeFormat('ar-EG', { day: 'numeric', month: 'short', year: 'numeric' }).format(date);
+  return new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', year: 'numeric' }).format(date);
 }
 
 export function initials(value) {

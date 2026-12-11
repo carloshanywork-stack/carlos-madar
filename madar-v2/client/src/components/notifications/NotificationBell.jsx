@@ -71,7 +71,7 @@ function writeCachedInbox(userId, notifications, unreadCount) {
 function formatNotificationTime(value) {
   const time = Date.parse(value);
   if (!Number.isFinite(time)) return 'وقت غير معروف';
-  return new Intl.DateTimeFormat('ar-EG', {
+  return new Intl.DateTimeFormat('ar-EG-u-nu-latn', {
     dateStyle: 'medium',
     timeStyle: 'short',
     timeZone: 'Africa/Cairo',

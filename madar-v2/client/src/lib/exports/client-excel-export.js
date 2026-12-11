@@ -64,7 +64,7 @@ export async function exportMaintenanceCardsToExcel(order, cards = [], options =
     condition: card.condition === 'working' ? 'تعمل' : card.condition === 'stopped' ? 'معطلة' : 'تحتاج صيانة',
     reasons_text: (card.reasons || []).filter((r) => (typeof r === 'object' && r !== null ? (r.active !== 0 && r.active !== false) : true)).map((r) => r.name || r).join('، ') || 'صيانة دورية',
     technician_name: card.technician_name || '—',
-    updated_at: card.updated_at ? new Date(card.updated_at).toLocaleDateString('ar-EG') : '—',
+    updated_at: card.updated_at ? new Date(card.updated_at).toLocaleDateString('ar-EG-u-nu-latn') : '—',
   }));
 
   return exportToExcelClient(rows, {

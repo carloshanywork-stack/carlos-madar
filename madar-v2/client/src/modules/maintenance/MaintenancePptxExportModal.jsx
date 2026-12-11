@@ -28,7 +28,7 @@ function createExportId() {
 
 function archiveMonthLabel(month) {
   const date = new Date(`${month}-01T00:00:00.000Z`);
-  return new Intl.DateTimeFormat('ar-EG', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(date);
+  return new Intl.DateTimeFormat('ar-EG-u-nu-latn', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(date);
 }
 
 export default function MaintenancePptxExportModal({
@@ -321,12 +321,12 @@ export default function MaintenancePptxExportModal({
             {archivedLoading ? <LoadingState label="جارٍ تحميل أشهر الأرشيف" /> : archiveMonthOptions.length ? <div className="madar-export-month-options">
               {archiveMonthOptions.map((option) => <label className="madar-export-radio-option madar-export-month-option" key={option.value}>
                 <input className="madar-checkbox" type="checkbox" checked={selectedArchiveMonths.includes(option.value)} onChange={() => toggleArchiveMonth(option.value)} />
-                <span><strong>{option.label}</strong><small>{option.count.toLocaleString('ar-EG')} أمر</small></span>
+                <span><strong>{option.label}</strong><small>{option.count.toLocaleString('ar-EG-u-nu-latn')} أمر</small></span>
               </label>)}
             </div> : <p className="madar-muted madar-small">لا توجد أوامر مؤرشفة لها شهر مسجل.</p>}
-            {unassignedArchiveOrderCount > 0 && <Alert tone="warning">يوجد {unassignedArchiveOrderCount.toLocaleString('ar-EG')} أمرًا بلا شهر أرشيف. عيّن الشهر من صفحة الأرشيف ليظهر ضمن التقرير.</Alert>}
+            {unassignedArchiveOrderCount > 0 && <Alert tone="warning">يوجد {unassignedArchiveOrderCount.toLocaleString('ar-EG-u-nu-latn')} أمرًا بلا شهر أرشيف. عيّن الشهر من صفحة الأرشيف ليظهر ضمن التقرير.</Alert>}
             {!archivedLoading && selectedArchiveMonths.length > 0 && <p className="madar-small madar-muted">
-              سيشمل التقرير {(archivedOrders ?? []).filter((order) => selectedArchiveMonths.includes(order.archive_month)).length.toLocaleString('ar-EG')} أمرًا من الأشهر المحددة.
+              سيشمل التقرير {(archivedOrders ?? []).filter((order) => selectedArchiveMonths.includes(order.archive_month)).length.toLocaleString('ar-EG-u-nu-latn')} أمرًا من الأشهر المحددة.
             </p>}
           </fieldset>}
           {scope === 'selected' && <div className="madar-export-order-picker" aria-label="الأوامر المتاحة للتحديد">

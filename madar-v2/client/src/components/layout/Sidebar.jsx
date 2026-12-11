@@ -3,9 +3,14 @@ import Icon from '../ui/Icon.jsx';
 
 const navigationGroups = [
   {
-    label: 'التشغيل الميداني',
+    label: 'مساحة اليوم',
     items: [
       { path: '/', label: 'لوحة المتابعة', icon: 'grid', end: true },
+    ],
+  },
+  {
+    label: 'الميدان والفريق',
+    items: [
       { path: '/clients', label: 'العملاء', icon: 'users' },
       { path: '/maintenance', label: 'الصيانة الميدانية', icon: 'wrench' },
       { path: '/supervisor', label: 'رادار المشرف', icon: 'map', role: ['admin', 'supervisor'] },
@@ -13,7 +18,7 @@ const navigationGroups = [
     ],
   },
   {
-    label: 'الورشة والمخزون',
+    label: 'الورشة والمواد',
     items: [
       { path: '/workshop', label: 'أمر التشغيل', icon: 'factory' },
       { path: '/my-workshop', label: 'شغلي في الورشة', icon: 'wrench' },
@@ -21,12 +26,17 @@ const navigationGroups = [
     ],
   },
   {
-    label: 'الحسابات والإدارة',
+    label: 'المال والسجلات',
     items: [
       { path: '/finance', label: 'الفواتير', icon: 'wallet', role: ['admin', 'finance', 'accountant'] },
       { path: '/accounting', label: 'الخزينة والمحاسبة', icon: 'chart', role: ['admin', 'finance', 'accountant'] },
-      { path: '/rep-support', label: 'دعم تطبيق المندوبين', icon: 'bell', role: ['admin', 'supervisor'] },
       { path: '/archive', label: 'الأرشيف والتقارير', icon: 'archive' },
+    ],
+  },
+  {
+    label: 'إدارة النظام',
+    items: [
+      { path: '/rep-support', label: 'دعم تطبيق المندوبين', icon: 'bell', role: ['admin', 'supervisor'] },
       { path: '/settings', label: 'إعدادات النظام', icon: 'settings', role: ['admin', 'supervisor'] },
     ],
   },
@@ -49,8 +59,8 @@ export default function Sidebar({ open, onNavigate, user }) {
             <img src="/icon.svg" alt="شعار مدار" style={{ width: '100%', height: '100%', display: 'block' }} />
           </span>
           <span className="madar-brand-copy">
-            <span className="madar-brand-name">MADAR</span>
-            <span className="madar-brand-subtitle">نظام إدارة التشغيل والصيانة</span>
+            <span className="madar-brand-name"><span lang="ar">مدار</span><span className="madar-brand-latin" lang="en" dir="ltr">MADAR</span></span>
+            <span className="madar-brand-subtitle">إدارة التشغيل والصيانة</span>
           </span>
         </div>
         <nav className="madar-nav" aria-label="التنقل الرئيسي">
@@ -82,7 +92,6 @@ export default function Sidebar({ open, onNavigate, user }) {
             <div className="madar-release-title"><span className="madar-release-dot" /> النظام يعمل</div>
             <span className="madar-release-version">MADAR v2.0.0-release</span>
           </div>
-          <div className="madar-sidebar-footnote">منظومة محلية لإدارة العمليات</div>
         </div>
       </aside>
     </>

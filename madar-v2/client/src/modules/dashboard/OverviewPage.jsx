@@ -163,11 +163,11 @@ export default function OverviewPage({ canViewFinance = false }) {
   }, [filteredProfOrders]);
 
   return (
-    <>
+    <div className="madar-overview">
       <PageHeader
-        kicker="نظرة عامة · MADAR V2"
-        title="صباح التشغيل الجيد"
-        description="تابع حركة الصيانة والورشة والمخزون والتكاليف الفعلية من مساحة عمل واحدة."
+        kicker="مساحة العمل اليومية"
+        title="مهام اليوم"
+        description="ابدأ بما يحتاج إلى متابعتك، ثم راجع ملخص التشغيل من مكان واحد."
         actions={
           <button type="button" className="madar-button madar-button-secondary" onClick={load}>
             <Icon name="refresh" size={14} /> تحديث البيانات
@@ -185,8 +185,28 @@ export default function OverviewPage({ canViewFinance = false }) {
         <LoadingState label="جارٍ تحميل لوحة المتابعة..." />
       ) : (
         <>
-          {/* Main Top KPIs */}
-          <div className="madar-grid madar-grid-4">
+          <section className="madar-panel madar-section madar-overview-tasks">
+            <div className="madar-panel-header"><div><h2>مهامي حسب الصلاحية</h2><p>قائمة قراءة من سجلات العمل المفتوحة في دورك الحالي.</p></div></div>
+            {tasks.length ? (
+              <div className="madar-table-wrap">
+                <table className="madar-table">
+                  <thead><tr><th>نوع المهمة</th><th>السجل</th><th>الحالة</th><th>فتح</th></tr></thead>
+                  <tbody>
+                    {tasks.slice(0, 15).map((task) => (
+                      <tr key={task.id}>
+                        <td data-label="نوع المهمة">{task.sourceLabel}</td>
+                        <td className="madar-code" data-label="السجل">{task.title}</td>
+                        <td data-label="الحالة">{task.status}</td>
+                        <td data-label="فتح"><Link className="madar-table-link" to={task.href}>فتح السجل</Link></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <EmptyState icon="check" title="لا توجد مهام مفتوحة" description="تظهر هنا المهام التي تنتظر دورك." />}
+          </section>
+
+          <div className="madar-grid madar-grid-4 madar-overview-metrics">
             {kpis.map((item) => (
               <Link to={item.to} className="madar-kpi-link" key={item.label}>
                 <article className={`madar-panel madar-kpi madar-kpi-${item.tone}`}>
@@ -201,10 +221,61 @@ export default function OverviewPage({ canViewFinance = false }) {
             ))}
           </div>
 
-          <section className="madar-panel madar-section">
-            <div className="madar-panel-header"><div><h2>مهامي حسب الصلاحية</h2><p>قائمة قراءة من سجلات العمل المفتوحة في دورك الحالي.</p></div></div>
-            {tasks.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>نوع المهمة</th><th>السجل</th><th>الحالة</th><th>فتح</th></tr></thead><tbody>{tasks.slice(0, 15).map((task) => <tr key={task.id}><td>{task.sourceLabel}</td><td className="madar-code">{task.title}</td><td>{task.status}</td><td><Link className="madar-table-link" to={task.href}>فتح السجل</Link></td></tr>)}</tbody></table></div> : <EmptyState icon="check" title="لا توجد مهام مفتوحة" description="تظهر هنا المهام التي تنتظر دورك." />}
-          </section>
+          <nav className="madar-overview-shortcuts" aria-label="اختصارات مساحة العمل">
+            <Link to="/clients"><Icon name="users" size={18} /><span>العملاء</span><Icon className="madar-overview-shortcut-arrow" name="chevron" size={15} /></Link>
+            <Link to="/maintenance"><Icon name="wrench" size={18} /><span>الصيانة</span><Icon className="madar-overview-shortcut-arrow" name="chevron" size={15} /></Link>
+            <Link to="/workshop"><Icon name="factory" size={18} /><span>الورشة</span><Icon className="madar-overview-shortcut-arrow" name="chevron" size={15} /></Link>
+            <Link to="/warehouse"><Icon name="boxes" size={18} /><span>المخزون</span><Icon className="madar-overview-shortcut-arrow" name="chevron" size={15} /></Link>
+          </nav>
+
+          {/* Maintenance & Workshop Recent Feeds */}
+          <div className="madar-grid madar-grid-2 madar-section madar-overview-recent">
+            <section className="madar-panel">
+              <div className="madar-panel-header">
+                <div><h2>أحدث أعمال الصيانة الميدانية</h2><p>متابعة التشغيل دون بيانات مالية</p></div>
+                <Link className="madar-button madar-button-ghost madar-button-small" to="/maintenance">عرض الكل <Icon name="chevron" size={13} /></Link>
+              </div>
+              {dashboard?.recentMaintenance.length ? (
+                <div className="madar-table-wrap"><table className="madar-table">
+                  <thead><tr><th>رقم الأمر</th><th>العميل</th><th>المنطقة</th><th>الآلات</th><th>الحالة</th></tr></thead>
+                  <tbody>{dashboard.recentMaintenance.map((order) => {
+                    const cards = order.cards ?? [];
+                    const areas = [...new Set(cards.map((card) => card.machine_area).filter(Boolean))];
+                    return (
+                      <tr key={order.id}>
+                        <td><Link className="madar-table-link madar-code" to={`/maintenance/${order.id}`}>{order.order_code}</Link></td>
+                        <td>{order.client_name}</td>
+                        <td>{areas.join('، ') || '—'}</td>
+                        <td>{cards.length}</td>
+                        <td><Badge status={order.status}>{maintenanceNames[order.status] ?? order.status}</Badge></td>
+                      </tr>
+                    );
+                  })}</tbody>
+                </table></div>
+              ) : <EmptyState icon="wrench" title="لا توجد أعمال صيانة حديثة" description="ستظهر هنا الأوامر الجارية والمراجعة." />}
+            </section>
+
+            <section className="madar-panel">
+              <div className="madar-panel-header">
+                <div><h2>أحدث أوامر تشغيل الورشة</h2><p>الإنتاج الجاري والأوامر الجاهزة للتسليم</p></div>
+                <Link className="madar-button madar-button-ghost madar-button-small" to="/workshop">عرض الكل <Icon name="chevron" size={13} /></Link>
+              </div>
+              {dashboard?.recentWorkshop.length ? (
+                <div className="madar-table-wrap"><table className="madar-table">
+                  <thead><tr><th>رقم الأمر</th><th>العميل</th><th>المنتج</th><th>الآلة</th><th>التسليم المتوقع</th><th>الحالة</th></tr></thead>
+                  <tbody>{dashboard.recentWorkshop.map((order) => (
+                    <tr key={order.id}>
+                      <td><Link className="madar-table-link madar-code" to={`/workshop/${order.id}`}>{order.order_code}</Link></td>
+                      <td>{order.client_name}</td><td>{order.product_name}</td>
+                      <td>{machineNames[order.machine_type] ?? order.machine_type}</td>
+                      <td>{formatDate(order.target_delivery_date)}</td>
+                      <td><Badge status={order.status} /></td>
+                    </tr>
+                  ))}</tbody>
+                </table></div>
+              ) : <EmptyState icon="factory" title="الورشة هادئة حالياً" description="ابدأ أمراً جديداً لمتابعة مراحل الإنتاج هنا." />}
+            </section>
+          </div>
 
           {/* Management Dashboard Profitability Widget */}
           {canViewFinance && <section className="madar-panel madar-section">
@@ -405,58 +476,8 @@ export default function OverviewPage({ canViewFinance = false }) {
               </div>
             )}
           </section>}
-
-          {/* Maintenance & Workshop Recent Feeds */}
-          <div className="madar-grid madar-grid-2 madar-section">
-            <section className="madar-panel">
-              <div className="madar-panel-header">
-                <div><h2>أحدث أعمال الصيانة الميدانية</h2><p>متابعة التشغيل دون بيانات مالية</p></div>
-                <Link className="madar-button madar-button-ghost madar-button-small" to="/maintenance">عرض الكل <Icon name="chevron" size={13} /></Link>
-              </div>
-              {dashboard?.recentMaintenance.length ? (
-                <div className="madar-table-wrap"><table className="madar-table">
-                  <thead><tr><th>رقم الأمر</th><th>العميل</th><th>المنطقة</th><th>الآلات</th><th>الحالة</th></tr></thead>
-                  <tbody>{dashboard.recentMaintenance.map((order) => {
-                    const cards = order.cards ?? [];
-                    const areas = [...new Set(cards.map((card) => card.machine_area).filter(Boolean))];
-                    return (
-                      <tr key={order.id}>
-                        <td><Link className="madar-table-link madar-code" to={`/maintenance/${order.id}`}>{order.order_code}</Link></td>
-                        <td>{order.client_name}</td>
-                        <td>{areas.join('، ') || '—'}</td>
-                        <td>{cards.length}</td>
-                        <td><Badge status={order.status}>{maintenanceNames[order.status] ?? order.status}</Badge></td>
-                      </tr>
-                    );
-                  })}</tbody>
-                </table></div>
-              ) : <EmptyState icon="wrench" title="لا توجد أعمال صيانة حديثة" description="ستظهر هنا الأوامر الجارية والمراجعة." />}
-            </section>
-
-            <section className="madar-panel">
-              <div className="madar-panel-header">
-                <div><h2>أحدث أوامر تشغيل الورشة</h2><p>الإنتاج الجاري والأوامر الجاهزة للتسليم</p></div>
-                <Link className="madar-button madar-button-ghost madar-button-small" to="/workshop">عرض الكل <Icon name="chevron" size={13} /></Link>
-              </div>
-              {dashboard?.recentWorkshop.length ? (
-                <div className="madar-table-wrap"><table className="madar-table">
-                  <thead><tr><th>رقم الأمر</th><th>العميل</th><th>المنتج</th><th>الآلة</th><th>التسليم المتوقع</th><th>الحالة</th></tr></thead>
-                  <tbody>{dashboard.recentWorkshop.map((order) => (
-                    <tr key={order.id}>
-                      <td><Link className="madar-table-link madar-code" to={`/workshop/${order.id}`}>{order.order_code}</Link></td>
-                      <td>{order.client_name}</td><td>{order.product_name}</td>
-                      <td>{machineNames[order.machine_type] ?? order.machine_type}</td>
-                      <td>{formatDate(order.target_delivery_date)}</td>
-                      <td><Badge status={order.status} /></td>
-                    </tr>
-                  ))}</tbody>
-                </table></div>
-              ) : <EmptyState icon="factory" title="الورشة هادئة حالياً" description="ابدأ أمراً جديداً لمتابعة مراحل الإنتاج هنا." />}
-            </section>
-          </div>
-          <div className="madar-dashboard-note"><Icon name="shield" size={14} /> بيانات اللوحة مباشرة من واجهات MADAR V2 المحلية.</div>
         </>
       )}
-    </>
+    </div>
   );
 }

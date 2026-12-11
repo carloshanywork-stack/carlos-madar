@@ -31,7 +31,7 @@ function cairoTimestamp(value) {
   if (!value) return '—';
   const date = new Date(value);
   if (Number.isNaN(date.valueOf())) return value;
-  return new Intl.DateTimeFormat('ar-EG', {
+  return new Intl.DateTimeFormat('ar-EG-u-nu-latn', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Cairo',
   }).format(date);
 }
@@ -120,7 +120,7 @@ export default function AuditLogPage() {
 
       {loading && !data ? <LoadingState label="جارٍ تحميل سجل العمليات" /> : rows.length ? (
         <div className="madar-panel madar-section">
-          <div className="madar-panel-header"><div><strong>{Number(data.total).toLocaleString('ar-EG')} عملية</strong><p>صفحة {data.page} من {data.pages || 1}</p></div></div>
+          <div className="madar-panel-header"><div><strong>{Number(data.total).toLocaleString('ar-EG-u-nu-latn')} عملية</strong><p>صفحة {data.page} من {data.pages || 1}</p></div></div>
           <div className="madar-table-wrap"><table className="madar-table">
             <thead><tr><th>وقت العملية · القاهرة</th><th>المنفذ</th><th>نوع العملية</th><th>العنصر المتأثر</th><th>التفاصيل</th></tr></thead>
             <tbody>{rows.map((record) => (

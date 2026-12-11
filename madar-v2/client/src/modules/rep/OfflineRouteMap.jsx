@@ -250,7 +250,7 @@ export default function OfflineRouteMap({
       <div className="rep-offline-map-toolbar">
         <span>
           <strong>{pack.name}</strong>
-          <small>{pack.serverSource ? 'بلاطات من خادم الخرائط المحلي' : `${Number(pack.tileCount || 0).toLocaleString('ar-EG')} بلاطة محفوظة`}{isOnline ? ' · وضع تفصيلي متصل' : ` · التكبير ${pack.minZoom}–${pack.maxZoom}`}</small>
+          <small>{pack.serverSource ? 'بلاطات من خادم الخرائط المحلي' : `${Number(pack.tileCount || 0).toLocaleString('ar-EG-u-nu-latn')} بلاطة محفوظة`}{isOnline ? ' · وضع تفصيلي متصل' : ` · التكبير ${pack.minZoom}–${pack.maxZoom}`}</small>
         </span>
         <div>
           <button type="button" onClick={() => zoomBy(-1)} disabled={zoom <= pack.minZoom} aria-label="تصغير الخريطة">−</button>

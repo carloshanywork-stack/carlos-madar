@@ -224,11 +224,11 @@ export default function OfflineMapPanel({ route, gps, online, offlineOnly, onMac
       </div>}
       <div className="rep-map-pack-summary" role="status">
         {selectedInstalledPack?.status === 'ready'
-          ? `محفوظة محلياً · ${formatSize(selectedInstalledPack.sizeBytes)} · ${Number(selectedInstalledPack.tileCount).toLocaleString('ar-EG')} بلاطة${selectedInstalledPack.attribution ? ` · ${selectedInstalledPack.attribution}` : ''}`
+          ? `محفوظة محلياً · ${formatSize(selectedInstalledPack.sizeBytes)} · ${Number(selectedInstalledPack.tileCount).toLocaleString('ar-EG-u-nu-latn')} بلاطة${selectedInstalledPack.attribution ? ` · ${selectedInstalledPack.attribution}` : ''}`
           : selectedInstalledPack?.status === 'partial'
-            ? `تنزيل جزئي: ${Number(selectedInstalledPack.downloadedCount ?? 0).toLocaleString('ar-EG')} بلاطة محفوظة؛ يمكنك الاستكمال عند توفر الخادم.`
+            ? `تنزيل جزئي: ${Number(selectedInstalledPack.downloadedCount ?? 0).toLocaleString('ar-EG-u-nu-latn')} بلاطة محفوظة؛ يمكنك الاستكمال عند توفر الخادم.`
             : selectedCatalogPack?.available
-              ? `${selectedCatalogPack.sourceName || 'خريطة الخادم'} · ${formatSize(selectedCatalogPack.sizeBytes)} · ${Number(selectedCatalogPack.tileCount).toLocaleString('ar-EG')} بلاطة · التكبير ${selectedCatalogPack.minZoom}–${selectedCatalogPack.maxZoom}`
+              ? `${selectedCatalogPack.sourceName || 'خريطة الخادم'} · ${formatSize(selectedCatalogPack.sizeBytes)} · ${Number(selectedCatalogPack.tileCount).toLocaleString('ar-EG-u-nu-latn')} بلاطة · التكبير ${selectedCatalogPack.minZoom}–${selectedCatalogPack.maxZoom}`
               : catalogLoading
                 ? 'جارٍ فحص الحزم المحلية على الخادم…'
                 : selectedCatalogPack?.reason || (online ? 'تعذر التحقق من حزمة المنطقة.' : 'لا توجد نسخة محلية من هذه المنطقة بعد؛ اتصل بالخادم لتنزيلها أولاً.')}

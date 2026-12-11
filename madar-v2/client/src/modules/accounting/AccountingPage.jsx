@@ -33,7 +33,7 @@ function currentBusinessDateTimeLocal(timeZone = 'Africa/Cairo') {
 function formatClock(value, timeZone = 'Africa/Cairo') {
   if (!value) return '—';
   const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat('ar-EG', {
+  return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat('ar-EG-u-nu-latn', {
     dateStyle: 'short', timeStyle: 'short', timeZone,
   }).format(date);
 }

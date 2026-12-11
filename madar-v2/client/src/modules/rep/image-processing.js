@@ -27,7 +27,7 @@ function localDateParts(value) {
   }).formatToParts(date).filter((part) => part.type !== 'literal').map(({ type, value: partValue }) => [type, partValue]));
   return {
     date: `${dateParts.year}-${dateParts.month}-${dateParts.day}`,
-    weekday: new Intl.DateTimeFormat('ar-EG', { timeZone: 'Africa/Cairo', weekday: 'long' }).format(date),
+    weekday: new Intl.DateTimeFormat('ar-EG-u-nu-latn', { timeZone: 'Africa/Cairo', weekday: 'long' }).format(date),
     time: new Intl.DateTimeFormat('en-US', {
       timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true,
     }).format(date),

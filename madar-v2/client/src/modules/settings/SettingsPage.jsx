@@ -353,7 +353,7 @@ export default function SettingsPage() {
                   </div>
                   <div className="madar-grid madar-grid-3" style={{ marginTop: '8px', fontSize: '0.85rem' }}>
                     <div><span className="madar-muted">إصدار الواجهة المحملة: </span><code dir="ltr">{desktopDiagnostics.loadedBuildVersion || 'unknown'}</code></div>
-                    <div><span className="madar-muted">آخر مزامنة ناجحة: </span><span>{desktopDiagnostics.lastSyncTime ? new Date(desktopDiagnostics.lastSyncTime).toLocaleString('ar') : 'لم تتم بعد'}</span></div>
+                    <div><span className="madar-muted">آخر مزامنة ناجحة: </span><span>{desktopDiagnostics.lastSyncTime ? new Date(desktopDiagnostics.lastSyncTime).toLocaleString('ar-u-nu-latn') : 'لم تتم بعد'}</span></div>
                     <div><span className="madar-muted">عنوان السيرفر المتصل: </span><span dir="ltr">{desktopDiagnostics.serverUrl || '—'}</span></div>
                   </div>
                   {desktopDiagnostics.lastSyncError && (

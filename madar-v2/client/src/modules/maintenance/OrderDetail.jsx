@@ -31,7 +31,7 @@ function formatCaptureTime(value) {
   if (!value) return 'وقت الالتقاط غير معروف';
   const date = new Date(value);
   if (Number.isNaN(date.valueOf())) return 'وقت الالتقاط غير معروف';
-  return new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  return new Intl.DateTimeFormat('ar-EG-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
 
 function sortCards(cards, sortMode) {

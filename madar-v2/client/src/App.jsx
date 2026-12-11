@@ -33,9 +33,9 @@ function savedTheme() {
     const preference = window.localStorage.getItem('madar-v2-theme');
     if (preference === 'dark' || preference === 'light') return preference;
   } catch {
-    // Fall back to the operating-system preference when browser storage is unavailable.
+    // Use the workspace's dark default when browser storage is unavailable.
   }
-  return window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light';
+  return 'dark';
 }
 
 function readCachedRep() {

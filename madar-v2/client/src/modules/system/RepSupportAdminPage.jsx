@@ -300,7 +300,7 @@ export default function RepSupportAdminPage({ isAdmin = false }) {
                     {report.diagnosis.actionTaken && <div style={{ marginTop: '2px', fontStyle: 'italic' }}>الإجراء: {report.diagnosis.actionTaken}</div>}
                   </div>
                 )}
-                <small>{new Date(report.createdAt).toLocaleString('ar')}</small>
+                <small>{new Date(report.createdAt).toLocaleString('ar-u-nu-latn')}</small>
               </td>
               <td>{report.representativeName || report.username}</td>
               <td>{report.appVersion}<br />{report.deviceModel} · Android {report.androidVersion}</td>
@@ -383,7 +383,7 @@ export default function RepSupportAdminPage({ isAdmin = false }) {
                 </td>
                 <td>
                   <div>{request.representativeName}</div>
-                  <small className="madar-muted">{new Date(request.capturedAt).toLocaleString('ar')}</small>
+                  <small className="madar-muted">{new Date(request.capturedAt).toLocaleString('ar-u-nu-latn')}</small>
                 </td>
                 <td>
                   {request.oldLocation ? `${request.oldLocation.latitude.toFixed(6)}, ${request.oldLocation.longitude.toFixed(6)}` : '—'}
@@ -444,7 +444,7 @@ export default function RepSupportAdminPage({ isAdmin = false }) {
                             id: vp.id || `vp-${idx}`,
                             url: vp.url,
                             filename: `MADAR_${request.machineCode}_visit_${idx + 1}.jpg`,
-                            caption: `${vp.phase || ''} (${new Date(vp.capturedAt).toLocaleString('ar')})`
+                            caption: `${vp.phase || ''} (${new Date(vp.capturedAt).toLocaleString('ar-u-nu-latn')})`
                           }))
                         })}
                       >
@@ -603,7 +603,7 @@ export default function RepSupportAdminPage({ isAdmin = false }) {
                       )}
                     </td>
                     <td>
-                      <small>{new Date(dev.lastSeenAt).toLocaleString('ar')}</small>
+                      <small>{new Date(dev.lastSeenAt).toLocaleString('ar-u-nu-latn')}</small>
                     </td>
                   </tr>
                 ))}
@@ -624,7 +624,7 @@ export default function RepSupportAdminPage({ isAdmin = false }) {
         </div>
         {releasesError && <div className="madar-panel-body"><Alert tone="error">{releasesError}</Alert></div>}
         {releasesLoading ? <LoadingState label="جارٍ تحميل سجل الإصدارات" /> : releases.length ? <div className="madar-table-wrap"><table className="madar-table"><thead><tr><th>الإصدار</th><th>المراجعة</th><th>SHA-256</th><th>الحالة</th><th>تاريخ التسجيل</th><th>إجراء</th></tr></thead><tbody>
-          {releases.map((release) => <tr key={release.id}><td>{release.versionName} <small>({release.versionCode})</small></td><td dir="ltr">{release.sourceRevision.slice(0, 12)}</td><td dir="ltr">{release.apkSha256.slice(0, 20)}…</td><td>{release.status}</td><td>{new Date(release.publishedAt).toLocaleString('ar')}</td><td>{release.status !== 'withdrawn' && <Button size="small" variant="danger" disabled={busy === `withdraw-${release.id}`} onClick={() => withdrawRelease(release)}>سحب</Button>}</td></tr>)}
+          {releases.map((release) => <tr key={release.id}><td>{release.versionName} <small>({release.versionCode})</small></td><td dir="ltr">{release.sourceRevision.slice(0, 12)}</td><td dir="ltr">{release.apkSha256.slice(0, 20)}…</td><td>{release.status}</td><td>{new Date(release.publishedAt).toLocaleString('ar-u-nu-latn')}</td><td>{release.status !== 'withdrawn' && <Button size="small" variant="danger" disabled={busy === `withdraw-${release.id}`} onClick={() => withdrawRelease(release)}>سحب</Button>}</td></tr>)}
         </tbody></table></div> : <EmptyState title="لا توجد إصدارات مسجلة" description="بعد توفير أداة Android وبصمة التوقيع المعتمدة، يمكن للمدير تسجيل ملف الإصدار المحلي المتحقق منه." />}
       </section>}
 

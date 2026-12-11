@@ -281,7 +281,7 @@ function MovementBadge({ kind }) {
 function formatMaterialDimensions(item) {
   const unit = item.dimension_unit || 'mm';
   const factor = unit === 'm' ? 1000 : unit === 'cm' ? 10 : 1;
-  const fmt = (value) => Number(value / factor).toLocaleString('ar-EG', { maximumFractionDigits: 3 });
+  const fmt = (value) => Number(value / factor).toLocaleString('ar-EG-u-nu-latn', { maximumFractionDigits: 3 });
   const pieces = [];
   const tracksLength = item.tracks_length == null ? item.dimensions?.heightMm != null : item.tracks_length === 1;
   const tracksWidth = item.tracks_width == null ? item.dimensions?.widthMm != null : item.tracks_width === 1;
@@ -294,7 +294,7 @@ function formatMaterialDimensions(item) {
     ?? (item.dimensions?.thicknessMm == null ? null : Number(item.dimensions.thicknessMm) * 1000);
   if (tracksThickness && thicknessMicrons != null) {
     const thickness = thicknessMicrons / (factor * 1000);
-    pieces.push(`سمك ${Number(thickness).toLocaleString('ar-EG', { maximumFractionDigits: 3 })} ${unit}`);
+    pieces.push(`سمك ${Number(thickness).toLocaleString('ar-EG-u-nu-latn', { maximumFractionDigits: 3 })} ${unit}`);
   }
   if (!tracksLength && !tracksWidth && !tracksThickness) return 'بدون أبعاد';
   return pieces.length ? pieces.join(' · ') : 'الأبعاد غير مسجلة';

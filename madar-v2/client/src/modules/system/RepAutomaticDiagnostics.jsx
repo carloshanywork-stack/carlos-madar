@@ -71,7 +71,7 @@ export default function RepAutomaticDiagnostics() {
                 <td>{report.representativeId}</td>
                 <td>{operations[report.operation] ?? report.operation}</td>
                 <td>{failureCodes[report.failureCode] ?? report.failureCode}{report.httpStatus && <small dir="ltr"> · HTTP {report.httpStatus}</small>}</td>
-                <td>{new Date(report.occurredAt).toLocaleString('ar-EG')}</td>
+                <td>{new Date(report.occurredAt).toLocaleString('ar-EG-u-nu-latn')}</td>
                 <td dir="ltr">{report.appVersion} ({report.versionCode})</td>
                 <td><Button size="small" variant="secondary" disabled={downloading !== null} onClick={() => download(report.id)}>{downloading === report.id ? 'جارٍ التنزيل…' : 'تنزيل التقرير'}</Button></td>
               </tr>

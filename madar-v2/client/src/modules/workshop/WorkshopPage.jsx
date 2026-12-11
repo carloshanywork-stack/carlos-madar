@@ -233,6 +233,7 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
 
   return (
     <>
+      <div className="madar-workshop-layout">
       <PageHeader
         kicker="الإنتاج · الورشة"
         title="تشغيل الورشة والتسعير"
@@ -365,7 +366,7 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
           )
         ) : filteredOrders.length ? (
           <div className="madar-table-wrap">
-            <table className="madar-table">
+            <table className="madar-table madar-workshop-orders-table">
               <thead>
                 <tr>
                   <th>أمر التشغيل</th>
@@ -386,21 +387,21 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
                     {(() => {
                       const board = deriveWorkshopBoardEntry(order);
                       return <>
-                    <td><Link className="madar-table-link madar-code" to={`/workshop/${order.id}`}>{order.order_code}</Link></td>
-                    <td><div className="madar-table-primary">{order.client_name}</div><small className="madar-code">{order.client_code}</small></td>
-                    <td>{order.product_name}</td>
-                    <td>{machineLabels[order.machine_type] ?? order.machine_type}</td>
-                    <td>{formatDate(order.target_delivery_date)}</td>
-                    <td><span className={`madar-workshop-board-stage madar-workshop-board-stage-${board.key}`}>{board.label}</span>
+                    <td data-label="أمر التشغيل"><Link className="madar-table-link madar-code" to={`/workshop/${order.id}`}>{order.order_code}</Link></td>
+                    <td data-label="العميل"><div className="madar-table-primary">{order.client_name}</div><small className="madar-code">{order.client_code}</small></td>
+                    <td data-label="المنتج">{order.product_name}</td>
+                    <td data-label="نوع الآلة">{machineLabels[order.machine_type] ?? order.machine_type}</td>
+                    <td data-label="موعد التسليم">{formatDate(order.target_delivery_date)}</td>
+                    <td data-label="مرحلة الورشة"><span className={`madar-workshop-board-stage madar-workshop-board-stage-${board.key}`}>{board.label}</span>
                       {board.installationRequired && <small className="madar-workshop-board-installation">يتضمن تركيبًا</small>}</td>
-                    <td>{board.owner}</td>
-                    <td className="madar-workshop-board-activity">
+                    <td data-label="المسؤول">{board.owner}</td>
+                    <td className="madar-workshop-board-activity" data-label="آخر حركة أو عائق">
                       {board.activity && <span>{board.activity.label} · {formatDate(board.activity.at)}</span>}
                       {board.blocker && <small className="madar-workshop-board-blocker">{board.blocker}</small>}
                       {!board.activity && !board.blocker && <span className="madar-table-muted">لا توجد حركة مسجلة</span>}
                     </td>
-                    {canViewFinance && <td className="madar-money">{formatMoney(order.sale_price_cents)}</td>}
-                    <td>
+                    {canViewFinance && <td className="madar-money" data-label="السعر">{formatMoney(order.sale_price_cents)}</td>}
+                    <td data-label="إجراء">
                       {canMutate && order.status === 'in_production' ? (
                         <Button size="small" variant="secondary" icon="check" onClick={() => { setFormError(''); setReadyOrder(order); }}>جاهز</Button>
                       ) : canMutate && order.status === 'ready' ? (
@@ -429,6 +430,8 @@ export default function WorkshopPage({ canMutate = false, canViewFinance = false
       </section>
       </>
       )}
+
+      </div>
 
       {/* Estimator Modal */}
       <CutPlanPreviewModal

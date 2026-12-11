@@ -16,7 +16,7 @@ function formatTime(value) {
   if (!value) return 'لا توجد إشارة مسجلة';
   const date = new Date(value);
   if (Number.isNaN(date.valueOf())) return 'غير معروف';
-  return new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  return new Intl.DateTimeFormat('ar-EG-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
 
 function formatDuration(seconds) {

@@ -609,13 +609,13 @@ export default function MachineVisitSheet({ machine, repId, repName = '', reason
         {phasePhotos.length > 0 && <div className="rep-photo-preview-grid">
           {phasePhotos.map((photo, index) => <div className="rep-photo-preview" key={`${photo.capturedAt}-${index}`}>
             <button type="button" className="rep-button rep-button-light" onClick={() => setPreviewPhoto(photo.previewUrl)} aria-label="معاينة الصورة"><img src={photo.previewUrl} alt={`صورة ${label} رقم ${index + 1} للماكينة ${machine.machineCode}`} /></button>
-            <small>{index + 1} · {Math.max(1, Math.round((photo.blob?.size ?? photo.sizeBytes ?? 1) / 1024))} KB · {new Intl.DateTimeFormat('ar-EG', { timeStyle: 'short' }).format(new Date(photo.capturedAt))}</small>
+            <small>{index + 1} · {Math.max(1, Math.round((photo.blob?.size ?? photo.sizeBytes ?? 1) / 1024))} KB · {new Intl.DateTimeFormat('ar-EG-u-nu-latn', { timeStyle: 'short' }).format(new Date(photo.capturedAt))}</small>
             <button type="button" className="rep-button rep-button-danger-light" onClick={() => void removePhoto(phase, index)} disabled={saving || Boolean(processingPhase)}>حذف الصورة</button>
           </div>)}
         </div>}
         {queuedCaptures.length > 0 && <ul className="rep-captured-pending-list" aria-label={`صور ${label} بانتظار المعالجة`}>
           {queuedCaptures.map((capture, index) => <li key={capture.captureId || capture.sourceUri || `${capture.name}-${capture.lastModified}`}>
-            <span>صورة محفوظة {index + 1} · {new Intl.DateTimeFormat('ar-EG', { timeStyle: 'short' }).format(new Date(capture.capturedAt || Date.now()))} · بانتظار GPS/المعالجة</span>
+            <span>صورة محفوظة {index + 1} · {new Intl.DateTimeFormat('ar-EG-u-nu-latn', { timeStyle: 'short' }).format(new Date(capture.capturedAt || Date.now()))} · بانتظار GPS/المعالجة</span>
             <button type="button" className="rep-button rep-button-danger-light" disabled={Boolean(processingPhase) || saving} onClick={async () => {
               try {
                 if (nativeApp) {

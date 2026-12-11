@@ -5,7 +5,7 @@ export function normalize(value) {
 export function formatTime(value) {
   if (!value) return 'غير معروف';
   try {
-    return new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Cairo' }).format(new Date(value));
+    return new Intl.DateTimeFormat('ar-EG-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Cairo' }).format(new Date(value));
   } catch {
     return value;
   }

@@ -16,7 +16,7 @@ function dueDate(date, line) {
   const result = new Date(date + 'T00:00:00Z');
   if (line.nextMonthEnd) result.setUTCMonth(result.getUTCMonth() + 2, 0);
   result.setUTCDate(result.getUTCDate() + line.days);
-  return result.toLocaleDateString('ar-EG', { timeZone: 'UTC' });
+  return result.toLocaleDateString('ar-EG-u-nu-latn', { timeZone: 'UTC' });
 }
 
 export default function PaymentTermsPreview({ invoice }) {

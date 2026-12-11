@@ -126,7 +126,7 @@ function ArchivePageContent({ isAdmin = false }) {
                   color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.25)', fontWeight: 600,
                 }}>{areaName}</span>)}
               </div> : <span className="madar-muted">—</span>}</td>}
-              <td>{tab === 'maintenance' ? Number(order.card_count ?? 0).toLocaleString('ar-EG') : (order.product_name || '—')}</td>
+              <td>{tab === 'maintenance' ? Number(order.card_count ?? 0).toLocaleString('ar-EG-u-nu-latn') : (order.product_name || '—')}</td>
               <td>{formatDate(order.archived_at ?? order.delivered_at)}</td>
               <td><span>{order.archive_month || 'غير محدد الشهر'}</span>{isAdmin && <Button size="small" variant="secondary" onClick={() => { setMonthOrder({ ...order, kind: tab }); setMonthDraft(order.archive_month || ''); setMonthError(''); }}>تحديد الشهر</Button>}</td>
               <td><Badge status={order.status} /></td>
