@@ -1,0 +1,26 @@
+# MADAR V3 local operation queue draft
+
+`src/sync/local-queue.mjs` defines the queue state transitions. `src/sync/encrypted-sqlite-queue.mjs` stores queue records in `madar-v3/.local-data/sync-queue.sqlite` and rejects paths outside that directory.
+
+```text
+queued -> sending -> received -> applied | pending_admin | conflict | rejected
+             |           
+             +-- network failure / expired sender lease --> queued
+```
+
+- Each safe operation keeps its operation ID and payload fingerprint across retries. A changed payload or actor/device under the same ID is rejected.
+- Queue envelopes, including entity version and occurrence time, are validated before saving. Receipts are limited to the server's result fields, must match the queued entity, have a 4 KiB ceiling, and exact replays are idempotent; a changed receipt is rejected.
+- Dependencies must reach `applied` before a dependent operation is selected.
+- Network retry uses exponential delay, capped at one hour by default; a sender lease that expires is returned to `queued` without deleting the operation.
+- A server receipt is stored before its business outcome is applied locally. Queue records remain available for audit and conflict review.
+- `syncReadyOperations` runs bounded sends only when the caller reports an online connection, aborts a delayed transport at its timeout, retries with the same operation ID, recovers expired sender leases, and applies saved receipts before considering new sends.
+- `src/sync/loopback-sync-transport.mjs` adapts one queued operation to `POST /api/v3/sync/push` at the fixed `http://127.0.0.1:4174` endpoint. It receives the bearer token through an in-memory provider, rejects missing or malformed tokens, refuses redirects, and validates a single operation receipt before returning it to the worker. The endpoint cannot be changed to a cloud/V2 host by caller input.
+- Offline invoice number ranges have a partial server foundation in `src/finance/offline-invoice-numbers.mjs`: a web admin reserves a non-overlapping annual range for their approved Windows admin device; synced number reservations must match that device, range, and invoice date. Cancellation preserves the unique number as a tombstone, and a unique entity index prevents assigning two numbers to the same invoice ID.
+- `installOfflineInvoiceNumberRange` accepts an applied server range for the matching Windows admin device. `enqueueOfflineInvoiceNumber` reserves the next number and inserts the financial-sensitive `invoice.number.consume` command in one SQLite transaction; replay keeps the same number, an insertion failure rolls back the cursor, and a unique invoice-ID index prevents a second reservation. The server rechecks ownership, device approval, range, permission, and number uniqueness when the queued command syncs.
+- The local counter lives in the SQLite queue and therefore can roll back when an older database backup is restored or the app is reinstalled. This path cannot safely print/issue an invoice on its own; there is no invoice creation/accounting service connected to the reserved number. No Windows invoice UI or Android equivalent exists.
+- An offline financial operation becomes a `draft_only` record with no queued operation or reserved document number. The online operation is created only after a caller is connected and authorized.
+- Server identity fields are rejected from the client payload.
+- SQLite seals each operation, draft, and mutation record with AES-256-GCM. Queue state and retry metadata are authenticated as additional data, so changing a visible status without re-sealing the row fails closed. SQLite transactions include the local mutation callback and operation row; callback failures roll both back.
+- The database and protected-key paths stay inside `.local-data`. The SQLite adapter requires a caller-supplied 32-byte key provider and never writes an unprotected key beside the database. `electron-safe-storage-key-provider.mjs` uses Electron's asynchronous `safeStorage` API from the main process and fails closed when OS protection is unavailable.
+
+The transition tests use a memory adapter. Separate Node SQLite tests use synthetic data and a synthetic key to verify on-disk encryption, atomic mutation rollback, restart recovery, synthetic storage exhaustion, and metadata-tamper rejection. `local-offline-invoice-numbers.test.mjs` covers Windows admin/device gates, approved-range installation, atomic cursor plus queue insertion, replay, reopening, exhaustion, year validation, invoice uniqueness, rollback, and tamper detection. `loopback-sync-transport.test.mjs` verifies the fixed endpoint, in-memory bearer handoff, bounded JSON receipt and refusal of redirects/malformed replies. Its PGlite integration test runs an authenticated queue worker over live HTTP/TCP to a temporary API bound only to `127.0.0.1:4174`, then verifies the applied database change and stored receipt. It skips rather than contacting an existing listener if that port is occupied. PGlite also covers the partial backend for annual invoice number ranges, overlap protection, one-time reservation, entity uniqueness, and non-reuse after cancellation. Backup/restore anti-rollback, invoice creation/accounting, Android Keystore/Room, cross-device LAN coordination, background worker, and client UI remain unimplemented or untested.

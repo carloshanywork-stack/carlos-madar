@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-14",
+  "timezone": "Africa/Cairo",
+  "requirement": "Card26 / BCK-01..04 (partial local evidence)",
+  "command": "npm run rehearse:recovery:local",
+  "mode": "local-loopback-synthetic-postgres-only",
+  "target": "isolated MADAR V3 PostgreSQL 18.7 test cluster at 127.0.0.1:55432",
+  "temporaryDatabasesCreated": 2,
+  "logicalDumpBytes": 439238,
+  "restoredSchemaCounts": {
+    "tables": 155,
+    "columns": 1292,
+    "constraints": 1920,
+    "indexes": 348
+  },
+  "sourceAndRestoredCountsMatched": true,
+  "syntheticProbeRestored": true,
+  "cleanupVerified": {
+    "temporaryDatabasesAbsent": true,
+    "temporaryDumpFolderRemoved": true
+  },
+  "sourceData": "synthetic V3 schema and synthetic probe only",
+  "limitations": [
+    "does not restore encrypted attachments or keys",
+    "does not restore offline SQLite or invoice counters",
+    "does not exercise a second backup destination",
+    "does not test Windows or Android devices",
+    "does not use a V2 snapshot or production source",
+    "does not complete Card26 or its unmet Card04/07/24/25 dependencies"
+  ],
+  "implementation": [
+    "madar-v3/scripts/rehearse-recovery-local.mjs",
+    "madar-v3/docs/RECOVERY-KIT.md"
+  ]
+}

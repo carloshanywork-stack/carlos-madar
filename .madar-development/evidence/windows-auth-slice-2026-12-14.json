@@ -1,0 +1,50 @@
+{
+  "date": "2026-12-14",
+  "status": "IN_PROGRESS",
+  "scope": "MADAR V3 Windows authentication client and isolated smoke coverage",
+  "changes": [
+    "Added a Windows-only session client that stores only the installation ID and access token through Electron safeStorage in the V3 profile.",
+    "Added Arabic login, pending-device, role status, and logout UI using main-process IPC; credentials and bearer tokens are not exposed to the renderer.",
+    "Restricted the auth client to fixed IPv4 loopback, and made the Windows main process own its API listener; an occupied port now fails closed without trusting unauthenticated health identity.",
+    "Extended source and packaged Electron rehearsals to verify the owned default API returns AUTH_NOT_CONFIGURED safely and the UI does not show an authenticated account."
+  ],
+  "verification": {
+    "focusedWindowsSessionTests": "2/2 PASS",
+    "nodeSuite": "157/157 PASS, 0 failed, 0 skipped, including local PostgreSQL integration",
+    "postgresSchema": "154 tables / 1290 columns / 1917 constraints / 347 indexes",
+    "syntax": "147 local modules PASS",
+    "boundaries": "PASS; V3-only paths and fixed 127.0.0.1:4174 boundary",
+    "sourceElectronSmoke": "PASS; owned local API, AUTH_NOT_CONFIGURED, no authenticated profile",
+    "packagedElectronSmoke": "PASS; owned local API, AUTH_NOT_CONFIGURED, no authenticated profile",
+    "windowsBuild": "PASS; Electron 45.7.0, x64 NSIS, unsigned",
+    "installer": {
+      "path": "madar-v3/.artifacts/windows/MADAR-V3-Setup-3.0.0-rc.0-x64.exe",
+      "bytes": 142068186,
+      "sha256": "DD3694E87CA846A51C0A93017A9362170429774E10AD0E67A016A869F08970A4"
+    },
+    "baseline": "152/152 pre-existing path fingerprints match"
+  },
+  "limitations": [
+    "Focused session-client tests used a synthetic loopback API and synthetic identities; Electron smokes used the owned default V3 API. No smoke connected to MADAR V2, Ubuntu, or production.",
+    "The default packaged local API still reports AUTH_NOT_CONFIGURED because a deployable V3 authentication/database integration is not configured in this Windows runtime.",
+    "Card21 remains IN_PROGRESS: business workflows, synchronization, role-based downloads, LAN coordination, design recovery, and install/upgrade testing remain open.",
+    "Card04 remains blocked by the absence of a permitted historical source snapshot and approved field mappings; no release candidate or production cutover is claimed."
+  ],
+  "protection": {
+    "modifiedPaths": [
+      "madar-v3/src/auth/windows-session-client.mjs",
+      "madar-v3/apps/windows/main.cjs",
+      "madar-v3/apps/windows/preload.cjs",
+      "madar-v3/apps/windows/index.html",
+      "madar-v3/apps/windows/app.mjs",
+      "madar-v3/apps/windows/app.css",
+      "madar-v3/scripts/rehearse-windows-electron-local.mjs",
+      "madar-v3/test/auth/windows-session-client.test.mjs",
+      ".madar-development/"
+    ],
+    "ubuntuConnected": false,
+    "productionCutover": false,
+    "stagedCommittedOrPushed": false,
+    "v2Changed": false
+  }
+}

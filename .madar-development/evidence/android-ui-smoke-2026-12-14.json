@@ -1,0 +1,27 @@
+﻿{
+    "status":  "PASS",
+    "deviceSerial":  "emulator-5554",
+    "apiLevel":  "36",
+    "deviceModel":  "sdk_gphone64_x86_64",
+    "scope":  "rep/admin debug shell launch and screenshot; synthetic emulator only; no API, V2, or server connection",
+    "systemAnrDetected":  false,
+    "systemAnrApps":  [
+
+                      ],
+    "blocker":  null,
+    "capturedAtUtc":  "2026-12-14T09:04:42.9560628Z",
+    "apps":  [
+                 {
+                     "Package":  "com.madar.v3.rep.test",
+                     "Screenshot":  "rep-entry.png",
+                     "Bytes":  112761,
+                     "SHA256":  "064BEB127742CA93F84CA1C310DB401C8B314FA09E3B008A27039FA10C218AF7"
+                 },
+                 {
+                     "Package":  "com.madar.v3.admin.test",
+                     "Screenshot":  "admin-entry.png",
+                     "Bytes":  120953,
+                     "SHA256":  "183E44AE5824D0E392A3E524569F27F6052BC3F2C5366A8DA88FBA2EC7F4954D"
+                 }
+             ]
+}

@@ -1,0 +1,95 @@
+{
+  "name": "madar-v3",
+  "version": "3.0.0-rc.0",
+  "private": true,
+  "description": "MADAR V3 isolated Windows client candidate",
+  "type": "module",
+  "main": "apps/windows/main.cjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "start:windows": "electron apps/windows/main.cjs",
+    "generate:windows-icon": "node scripts/generate-windows-icon.mjs",
+    "rehearse:windows:local": "node scripts/rehearse-windows-electron-local.mjs",
+    "rehearse:windows:packaged": "node scripts/rehearse-windows-electron-local.mjs --packaged",
+    "build:windows": "electron-builder --win nsis --x64 --publish never --config.electronDist=node_modules/electron/dist",
+    "build:android:local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android-local.ps1",
+    "test:android:local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-android-local.ps1",
+    "smoke:android:local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-android-local.ps1",
+    "test:postgres:local": "node scripts/test-postgres-local.mjs",
+    "rehearse:web-ui:local": "node scripts/rehearse-web-ui-local.mjs",
+    "rehearse:migration": "node scripts/rehearse-synthetic-migration.mjs",
+    "rehearse:recovery:local": "node scripts/rehearse-recovery-local.mjs",
+    "generate:synthetic-report-evidence": "node scripts/generate-synthetic-report-evidence.mjs",
+    "install:report-browser": "node scripts/install-report-browser.mjs",
+    "check:syntax": "node scripts/check-syntax.mjs",
+    "verify:boundaries": "node scripts/verify-boundaries.mjs",
+    "check:db-schema": "node --test test/db/schema-draft.test.mjs",
+    "db:bootstrap:local": "node scripts/bootstrap-local-db.mjs",
+    "migrate:local-schema:v2": "node scripts/migrate-local-schema-v2.mjs",
+    "generate:migration-review-catalog": "node scripts/generate-migration-review-catalog.mjs",
+    "generate:schema-projections": "node scripts/generate-schema-projections.mjs",
+    "api:local": "node apps/api/server.mjs --start-local",
+    "api:local:db": "node apps/api/server.mjs --start-local --with-local-db",
+    "seed:demo:local": "node scripts/seed-demo-local.mjs",
+    "api:demo:db": "node apps/api/server.mjs --start-local --with-local-db --demo-db"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "electron": "45.7.0",
+    "electron-builder": "27.0.0-alpha.17"
+  },
+  "dependencies": {
+    "jszip": "3.10.1",
+    "pg": "^8.23.1",
+    "playwright": "1.66.0",
+    "pptxgenjs": "4.0.1",
+    "sharp": "0.35.6",
+    "sql.js": "1.17.0"
+  },
+  "overrides": {
+    "image-size": "2.3.0",
+    "tar": "8.1.8"
+  },
+  "build": {
+    "appId": "com.madar.v3.desktop",
+    "productName": "MADAR V3",
+    "directories": {
+      "output": ".artifacts/windows"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "MADAR-V3-Setup-${version}-${arch}.${ext}",
+      "icon": "apps/windows/assets/madar-v3.ico",
+      "sign": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": false,
+      "shortcutName": "MADAR V3"
+    },
+    "fileOptions": {
+      "files": [
+        "apps/api/**/*",
+        "apps/windows/**/*",
+        "src/**/*",
+        "package.json"
+      ]
+    }
+  }
+}

@@ -1,0 +1,54 @@
+﻿{
+    "status":  "PASS",
+    "build":  "testRepDebugUnitTest testAdminDebugUnitTest assembleRepDebug assembleAdminDebug assembleRepDebugAndroidTest assembleRepRelease assembleAdminRelease",
+    "unitTests":  [
+                      {
+                          "Task":  "testRepDebugUnitTest",
+                          "Status":  "PASS",
+                          "Tests":  19,
+                          "Failures":  0,
+                          "Errors":  0,
+                          "Skipped":  0
+                      },
+                      {
+                          "Task":  "testAdminDebugUnitTest",
+                          "Status":  "PASS",
+                          "Tests":  19,
+                          "Failures":  0,
+                          "Errors":  0,
+                          "Skipped":  0
+                      }
+                  ],
+    "scope":  "synthetic local unit tests, debug/test builds, AndroidTest compilation, and unsigned minified release variants; no production signing, external API, V2, or server connection",
+    "builtAtUtc":  "2026-12-15T00:04:29.8816471Z",
+    "artifacts":  [
+                      {
+                          "File":  "MADAR-REP-3.0.0-rc.0-test.apk",
+                          "Bytes":  12650109,
+                          "SHA256":  "020965EEBF3A7B20D9D5984154160D325A20A67EF64947B5DFE87088F7CCEBA1"
+                      },
+                      {
+                          "File":  "MADAR-ADMIN-3.0.0-rc.0-test.apk",
+                          "Bytes":  12650109,
+                          "SHA256":  "88E528B0CBF9E14BA7782A2815680315BA5B5BE1708F89259160C0F4B1822D26"
+                      }
+                  ],
+    "unsignedReleaseBuilds":  [
+                                  {
+                                      "Role":  "rep",
+                                      "File":  "rep\\release\\app-rep-release-unsigned.apk",
+                                      "Bytes":  8073808,
+                                      "SHA256":  "64B77BAC31C934DB7A70101757BEC15161A9C5E07D34BB2114933587E43C6D15",
+                                      "Signed":  false,
+                                      "Packaged":  false
+                                  },
+                                  {
+                                      "Role":  "admin",
+                                      "File":  "admin\\release\\app-admin-release-unsigned.apk",
+                                      "Bytes":  8057428,
+                                      "SHA256":  "EF501497C5616C93263D1F1C45CD8A5102874E897513BE87E8DC611DE09827E5",
+                                      "Signed":  false,
+                                      "Packaged":  false
+                                  }
+                              ]
+}

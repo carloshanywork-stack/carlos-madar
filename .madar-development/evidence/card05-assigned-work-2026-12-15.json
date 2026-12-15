@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-15",
+  "card": "05",
+  "slice": "rep-assigned-maintenance-work-read-api",
+  "scope": "Local MADAR V3 source and synthetic database tests only",
+  "implementation": {
+    "service": "madar-v3/src/maintenance/assigned-work-service.mjs",
+    "api": "GET /api/v3/rep/maintenance-work",
+    "integration": "madar-v3/apps/api/integrations.mjs",
+    "permission": "maintenance.work.read",
+    "behavior": [
+      "Returns keyset-paged active maintenance cards assigned to the authenticated representative's linked active employee account.",
+      "Includes only a fixed work projection: cycle/order/card state, client code/name, assigned area, machine/site identity and operational coordinates, and the current representative's open visit summary.",
+      "Returns site details only when the site area belongs to the assigned client's tenant; foreign client areas/sites are omitted.",
+      "Excludes client contact fields, client notes, assignment reasons, other representatives' assignments, closed work and private visit notes.",
+      "Rejects unsupported roles, applications, permissions, cursor shapes, page sizes and unknown query fields before reading rows.",
+      "PGlite fixtures prove mismatched client site and assigned-area references do not disclose foreign tenant labels or addresses."
+    ]
+  },
+  "verification": {
+    "focusedTests": { "passed": 7, "failed": 0, "skipped": 0 },
+    "newServiceAndApiTests": { "passed": 4, "failed": 0, "skipped": 0 },
+    "fullSuite": { "passed": 175, "failed": 0, "skipped": 0 },
+    "syntaxModules": { "passed": 159, "failed": 0 },
+    "boundaries": "PASS: 3 paths and 3 endpoints blocked; loopback bind remains 127.0.0.1:4174",
+    "baseline": "PASS: all 152 prior path fingerprints match",
+    "postgresLocalApi": "PASS: isolated test database on 127.0.0.1:55432 exercised authenticated rep work feed and safe projection; test database dropped after run",
+    "tenantBoundary": "PASS: PGlite returns no foreign client site or assigned-area labels from deliberately mismatched synthetic relationships"
+  },
+  "limitations": [
+    "This slice does not add an Android or Windows client consumer, offline snapshot store, global entity change feed, or complete SYNC-01..03 behavior.",
+    "Synthetic PGlite tests do not prove historical MADAR V2 parity or production data correctness.",
+    "No V2, Ubuntu, production, or external service was contacted."
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-15",
+  "scope": "MADAR V3 local Windows release candidate only",
+  "build": {
+    "command": "npm run build:windows",
+    "result": "PASS",
+    "version": "3.0.0-rc.0",
+    "architecture": "x64",
+    "target": "NSIS per-user",
+    "signature": "unsigned",
+    "bytes": 142078322,
+    "sha256": "D6C488EE63D50D07E4D603E2208912EC6641BA55DC06D4482E987DCADA5FF804"
+  },
+  "smokes": {
+    "sourceElectron": "PASS",
+    "packagedWinUnpackedElectron": "PASS",
+    "verified": [
+      "Isolated startup and sandboxed preload",
+      "Owned fixed loopback API and safe AUTH_NOT_CONFIGURED response",
+      "Protected session and queue profiles, including persistence after reopen"
+    ]
+  },
+  "fullValidation": {
+    "suite": "175/175 PASS, 0 failed, 0 skipped",
+    "syntax": "159 modules PASS",
+    "boundaries": "PASS",
+    "baseline": "152/152 prior fingerprints match"
+  },
+  "previousInstaller": {
+    "preservedAs": "MADAR-V3-Setup-pre-card05-2026-12-15.exe",
+    "bytes": 142073524
+  },
+  "limitations": [
+    "The NSIS installer was built but not launched or installed; upgrade and uninstall behavior remain unverified.",
+    "The Electron smoke launches the unpacked application, not the installer.",
+    "No production/V2/Ubuntu connection or cutover occurred."
+  ]
+}

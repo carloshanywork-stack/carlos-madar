@@ -1,0 +1,61 @@
+{
+  "status": "BUILD_AND_TEST_COMPILATION_PASS_RUNTIME_BLOCKED",
+  "date": "2026-12-14",
+  "scope": "MADAR V3 Android only; no API, V2, external server, production signing, or physical-device test",
+  "implementation": {
+    "database": "Room 2.8.5 with SQLCipher for Android 4.21.0",
+    "passphrase": "Random 256-bit passphrase; AES-GCM wrapped by an Android Keystore key; envelope bound to package and database name",
+    "failure": "Missing or invalid key metadata fails closed when database artifacts exist",
+    "backup": "android:allowBackup=false",
+    "compileSdk": 36,
+    "minSdk": 23
+  },
+  "verification": {
+    "build": "PASS",
+    "instrumentationSourceCompilation": "PASS",
+    "instrumentationRuntime": "NOT_RUN",
+    "uiSmokeAfterChange": "NOT_RUN",
+    "packagedNativeLibraries": [
+      "arm64-v8a",
+      "armeabi-v7a",
+      "x86",
+      "x86_64"
+    ]
+  },
+  "apkArtifacts": [
+    {
+      "File": "MADAR-REP-3.0.0-rc.0-test.apk",
+      "Bytes": 12650109,
+      "SHA256": "0C59D3694895862C3389411FC62DD80FC4580297B15FE6C9F130D0C75CB14DA9"
+    },
+    {
+      "File": "MADAR-ADMIN-3.0.0-rc.0-test.apk",
+      "Bytes": 12650109,
+      "SHA256": "829121F6C24C707B1B856A40671F25C993F3A3F5640F1DC394EF43A26C374C23"
+    }
+  ],
+  "unsignedReleaseBuilds": [
+    {
+      "Role": "rep",
+      "File": "rep\\release\\app-rep-release-unsigned.apk",
+      "Bytes": 8057424,
+      "SHA256": "EB0D5F92ABA6E7461FD03AE15FBD9731DADEBA377A5233274331DC6915E23ADE",
+      "Signed": false,
+      "Packaged": false
+    },
+    {
+      "Role": "admin",
+      "File": "admin\\release\\app-admin-release-unsigned.apk",
+      "Bytes": 8057428,
+      "SHA256": "830961FEB17D72E48042689FA899591772DCE6DD04243C9A336C2545E2370599",
+      "Signed": false,
+      "Packaged": false
+    }
+  ],
+  "limitations": [
+    "The new Room encryption and key-recovery/tamper tests have not run on Android runtime.",
+    "No database migration from a previously created plaintext V3 Room database is provided; the startup path fails closed when a database exists without key metadata.",
+    "Android auth/API/sync, maps, live admin actions, and physical-device checks remain incomplete."
+  ],
+  "buildAtUtc": "2026-12-14T09:47:49.4747066Z"
+}

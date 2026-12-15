@@ -1,0 +1,50 @@
+{
+  "date": "2026-12-14",
+  "scope": "Card21 Windows foundation; partial",
+  "repository": {
+    "branch": "feat/cloud-neon-vercel",
+    "head": "7bf30cbe1a9601fa09958481f91f84aa589a13bc",
+    "baselineFingerprints": "152/152 matched",
+    "stagedCommittedOrPushed": false
+  },
+  "dependencies": {
+    "electron": "45.7.0",
+    "electronBuilder": "27.0.0-alpha.17 (pre-release build tool)",
+    "tarOverride": "8.1.8",
+    "npmAudit": "0 vulnerabilities"
+  },
+  "installer": {
+    "file": "madar-v3/.artifacts/windows/MADAR-V3-Setup-3.0.0-rc.0-x64.exe",
+    "bytes": 142064960,
+    "sha256": "A32F365504D1FEFBC7B4A0C8CFFA1DA3A4C015EB9DC5E923D6DCB7B19E1A12F2",
+    "version": "3.0.0-rc.0",
+    "architecture": "Windows x64",
+    "signature": "unsigned; no signing certificate available",
+    "installOrUpgradeTest": "not run; packaged executable tested without installing"
+  },
+  "verification": {
+    "npmTest": "154/154 pass, 0 fail, 0 skipped",
+    "postgresSchemaTest": "154 tables / 1290 columns / 1917 constraints / 347 indexes",
+    "dbSchemaTest": "1/1 pass",
+    "syntax": "142 local modules pass",
+    "boundaries": "pass; 3 paths and 3 endpoints blocked; bind 127.0.0.1:4174",
+    "syntheticMigration": "3 imported, then 3 reused; 0 issues",
+    "syntheticRecovery": "155 tables / 1292 columns / 1920 constraints / 348 indexes; temporary databases and dump removed",
+    "webUi": "11 desktop/mobile screenshots; 0 browser or HTTP errors",
+    "windowsSourceSmoke": "pass",
+    "windowsPackagedSmoke": "pass; queue profile reopened; no database or key data left in test profile",
+    "baseline": "152/152 prior path fingerprints match"
+  },
+  "artifacts": {
+    "dashboardScreenshot": "madar-v3/.artifacts/windows/MADAR-V3-dashboard-smoke.png",
+    "currentDeliveryStatus": "partial with blockers; not operationally ready for owner comparison"
+  },
+  "remaining": [
+    "Card04 historical source snapshot, approved mappings and importer remain unavailable.",
+    "Card21 is only a Windows shell and protected queue foundation; role downloads, sync, business workflows, LAN, full attachments, and offline design are absent.",
+    "Cards22-25 and 27-30 and §13 acceptance gates remain open.",
+    "The NSIS installer was built but not installed or upgraded; Android tooling/devices, malware scanner, full recovery and signing certificate are unavailable.",
+    "electron-builder is pre-release because the stable 26.18.0 dependency graph audited with 14 vulnerabilities; the stable 25.1.0 alternative audited with 21. The selected alpha17 graph audits clean and built/smoked successfully, but remains a build-tool risk."
+  ],
+  "cleanupBlocker": "An initial unisolated Electron smoke run created a MADAR V3 test profile under %APPDATA%\\MADAR V3. Later smokes were isolated under madar-v3/.local-data and passed. An automatic review rejected the requested recursive cleanup of the verified test-profile folder; that folder remains and contains only synthetic encrypted queue/key/status and Chromium files from the smoke runs. No V2 or production data was accessed."
+}

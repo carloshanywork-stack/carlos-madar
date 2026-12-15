@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-14",
+  "timezone": "Africa/Cairo",
+  "command": "npm run migrate:local-schema:v2",
+  "target": {
+    "host": "127.0.0.1",
+    "port": 55432,
+    "database": "madar_v3_local",
+    "role": "madar_v3_test"
+  },
+  "readOnlyInspection": true,
+  "observedSchemaVersion": 1,
+  "observedFingerprint": "e5738c6c7ce704e4088338d5cd50a94dc0178473ad7b66ba66229a52c997aabd",
+  "schemaCounts": {
+    "tables": 151,
+    "columns": 1208,
+    "constraints": 1778,
+    "indexes": 323
+  },
+  "reportVersions": 0,
+  "reportSelections": 0,
+  "migrationOutcome": "refused-before-backup-or-write",
+  "errorCode": "LOCAL_SCHEMA_MIGRATION_UNSUPPORTED",
+  "persistentDatabaseChanged": false,
+  "ubuntuOrV2Accessed": false,
+  "limitation": "The existing schema is older than the single supported v1 source; no automatic upgrade was attempted."
+}

@@ -1,0 +1,22 @@
+﻿{
+    "status":  "PASS",
+    "deviceSerial":  "emulator-5554",
+    "androidBootCompleted":  true,
+    "command":  "connectedRepDebugAndroidTest",
+    "scope":  "local synthetic instrumentation only; no external API, V2, or server connection",
+    "builtAtUtc":  "2026-12-14T08:59:59.8110909Z",
+    "exitCode":  0,
+    "totalTests":  2,
+    "totalFailures":  0,
+    "totalErrors":  0,
+    "totalSkipped":  0,
+    "suites":  [
+                   {
+                       "Name":  "com.madar.v3.android.RoomInvariantTest",
+                       "Tests":  2,
+                       "Failures":  0,
+                       "Errors":  0,
+                       "Skipped":  0
+                   }
+               ]
+}

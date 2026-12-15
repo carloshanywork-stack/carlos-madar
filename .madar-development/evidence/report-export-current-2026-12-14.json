@@ -1,0 +1,24 @@
+{
+  "mode": "synthetic-only",
+  "generatedAt": "2026-12-14T05:36:41.703Z",
+  "artifacts": {
+    "pdf": {
+      "file": "report-export-current-2026-12-14.pdf",
+      "sha256": "e602cde09bfdf64422e36d635b1881a8947215e92dc5c2c27189d0ad428b9ab4",
+      "bytes": 180412,
+      "selectedInternalNotes": 2
+    },
+    "powerpoint": {
+      "file": "report-export-current-2026-12-14.pptx",
+      "sha256": "6f97b842721142beb44626f7e651fe7dff1dcae56f1716c3a39e4529cda68e65",
+      "bytes": 184054,
+      "selectedPhotos": 7,
+      "internalNotesIncluded": false
+    },
+    "htmlReview": "report-export-current-html-review-2026-12-14.png",
+    "internalReview": "report-export-current-internal-review-2026-12-14.png"
+  },
+  "sourceDatabase": "none",
+  "externalConnections": "none",
+  "dataClassification": "fabricated sample values and vector image"
+}

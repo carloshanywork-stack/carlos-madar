@@ -1,0 +1,75 @@
+{
+  "date": "2026-12-15",
+  "scope": "Card07 local content review for encrypted V3 file attachments",
+  "design": {
+    "scanner": "Windows Microsoft Defender AMSI; no plaintext temp file, encrypted-store bytes are piped to a local PowerShell process and scanned in memory",
+    "healthGates": [
+      "AM service enabled",
+      "Antivirus enabled",
+      "Real-time protection enabled",
+      "signature version present and no older than 7 days",
+      "AMSI initialize/session/scan succeeds with a recognized result"
+    ],
+    "failClosed": "scanner missing, unhealthy, stale, timed out, malformed, or source digest/location changed leaves scan_state pending and downloads blocked",
+    "cleanResult": "sets files.scan_state=accepted and records file_operations verify plus audit_log atomically",
+    "detectedResult": "sets files.scan_state=rejected, quarantines verified local file_locations, records file_operations and audit_log atomically",
+    "manualAcceptance": false
+  },
+  "isolatedWebRehearsal": {
+    "report": "web-ui-visual-review-2026-12-15-8f706e6e.json",
+    "screenshot": "2026-12-15-web-ui-8f706e6e-defender-file-review-accepted-desktop.png",
+    "environment": "temporary synthetic V3 PostgreSQL database, encrypted file root under madar-v3/.local-data, loopback API only",
+    "screenshots": 23,
+    "browserErrors": 0,
+    "horizontalOverflow": false,
+    "actualDefenderScan": {
+      "result": "clean",
+      "engine": "Microsoft Defender AMSI",
+      "signatureVersion": "1.465.96.0",
+      "signatureUpdatedAt": "2026-12-14T15:42:49.000Z",
+      "amsiResult": 1,
+      "auditAction": "file.content_scan.accepted",
+      "auditDigestMatchesIndexedFile": true,
+      "downloadableAfterCleanAcceptance": true
+    }
+  },
+  "workflowTests": {
+    "command": "node --test test/files/file-transfer-service.test.mjs test/api/file-transfers.test.mjs --test-concurrency=1",
+    "passed": 7,
+    "failed": 0,
+    "coverage": [
+      "encrypted chunk upload creates a pending, non-downloadable attachment",
+      "scanner failure leaves the file pending and creates no accepted audit",
+      "clean review records digest, actor, operation and result, then permits linked download",
+      "detected review rejects the file and quarantines its local location",
+      "non-admin review and invalid API inputs are rejected"
+    ],
+    "windowsActualScanner": "file workflow integration invokes the local Microsoft Defender AMSI provider on Windows; other platforms use only the scanner contract stub"
+  },
+  "verification": {
+    "syntax": "183 local modules passed",
+    "boundaries": "passed; 3 paths and 3 endpoints blocked",
+    "baseline": "152/152 pre-existing path fingerprints match"
+  },
+  "androidUploadFollowUp": {
+    "evidence": "android-card07-photo-upload-contract-2026-12-15.json",
+    "status": "build_and_unit_tests_pass; runtime_not_verified",
+    "representativePhotoSync": "fixed API contract, resumed chunks, deterministic operation IDs, explicit before/after role, encrypted-at-rest local bytes, and server-side pending scan",
+    "unitTests": {
+      "rep": "31/31 PASS",
+      "admin": "31/31 PASS"
+    },
+    "httpLoopbackIntegration": "1/1 PASS per flavor; synthetic JVM ServerSocket, resumed chunk upload and visit link",
+    "androidTest": "compiled only; no device/AVD",
+    "apkSha256": {
+      "rep": "142127589A9695B1A9F02098E4127B9622900EADEF4C5A125C693F7FBD5B67A3",
+      "admin": "9D7AA95F1B2F62FD54CFF230E5CC18F8D29828984E87A8C964E636A4750586C7"
+    }
+  },
+  "limitations": [
+    "Defender signatures must be refreshed within 7 days; otherwise the review endpoint fails closed.",
+    "AMSI clean is not a guarantee against every threat and does not replace endpoint protection.",
+    "No malware test payload was used; detected/quarantine behavior was exercised with a synthetic scanner-contract result.",
+    "Android content scanning is not implemented; attachment delivery is implemented and passed synthetic JVM loopback testing, but is not runtime-verified on Android."
+  ]
+}

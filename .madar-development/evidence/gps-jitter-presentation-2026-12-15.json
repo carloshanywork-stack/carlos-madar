@@ -1,0 +1,45 @@
+{
+  "date": "2026-12-15",
+  "scope": "GPS track presentation-only stationary jitter suppression in the isolated V3 web console",
+  "requirement": "Stationary Jitter Suppression: operational map polylines must collapse points less than 12 m apart during stationary stops to prevent starburst/spiderweb visual artifacts.",
+  "changes": [
+    "madar-v3/apps/web/assets/gps-track-presentation.mjs: pure haversine distance, >300 s gap segmentation, and per-segment stationary jitter collapse (12 m threshold). Returns original point references; never mutates source points.",
+    "madar-v3/apps/web/assets/app.mjs: renderGpsTrack splits raw points by signal gap and collapses each segment for display only. The session row still reports the raw point count; API distance and gap estimates remain computed from raw source.",
+    "madar-v3/apps/api/server.mjs: serves /assets/gps-track-presentation.mjs through the fixed asset allowlist with nosniff, CSP and no-store headers.",
+    "madar-v3/test/maintenance/gps-track-presentation.test.mjs: 3 tests for stationary collapse with source immutability, gap split before filtering, and invalid input handling.",
+    "madar-v3/test/api/web-assets.test.mjs: import-serving regression test requests every relative import of app.mjs through the API handler; GPS module asset test added.",
+    "madar-v3/scripts/rehearse-web-ui-local.mjs: seeds a synthetic employee, device, duty session and 11 GPS points with a stationary jitter cluster and a 7-minute gap in a temporary PostgreSQL database; asserts the browser-rendered SVG track."
+  ],
+  "verification": {
+    "focusedNodeTests": "8/8 PASS (web-assets 5 + gps-track-presentation 3)",
+    "fullSerialSuite": "213/213 PASS in 308977 ms; 0 failed, 0 skipped",
+    "syntax": "185 local modules PASS",
+    "boundaries": "PASS (3 blocked paths, 3 blocked endpoints, bind 127.0.0.1:4174)",
+    "uiRehearsal": {
+      "report": ".madar-development/evidence/web-ui-visual-review-2026-12-15-549dd19a.json",
+      "screenshot": ".madar-development/evidence/2026-12-15-web-ui-549dd19a-gps-routes-desktop.png",
+      "screenshots": 23,
+      "browserErrors": 0,
+      "gpsTrackEvidence": {
+        "serviceDate": "2026-12-15",
+        "rawPointsReported": 11,
+        "displayedSegments": 2,
+        "displayedVertices": 4,
+        "renderedTrackPaths": [
+          "M24.0 220.0 L24.0 153.3",
+          "M24.0 86.7 L24.0 20.0"
+        ]
+      }
+    }
+  },
+  "incident": {
+    "summary": "The first UI rehearsal after adding the GPS module timed out waiting for #first-admin-form because the new ESM import was missing from the fixed WEB_ASSETS allowlist and the whole browser module graph failed to load.",
+    "fix": "Registered /assets/gps-track-presentation.mjs in WEB_ASSETS and added a regression test that every relative import in app.mjs is served by the API handler."
+  },
+  "limits": [
+    "Filtering applies only to web console presentation; raw gps_points rows and API projections are unchanged.",
+    "Rendering remains a relative SVG projection with no map tiles or street basemap.",
+    "UI rehearsal used synthetic GPS points in a temporary PostgreSQL database on 127.0.0.1; no production, V2 or customer data.",
+    "No Android runtime, device GPS behavior or native map rendering was tested."
+  ]
+}

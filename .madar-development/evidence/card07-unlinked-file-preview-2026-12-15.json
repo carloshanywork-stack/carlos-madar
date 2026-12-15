@@ -1,0 +1,57 @@
+{
+  "date": "2026-12-15",
+  "scope": "MADAR V3 Card07 read-only preview of unlinked file index records",
+  "implementation": {
+    "service": "madar-v3/src/files/file-link-service.mjs#previewUnlinkedFileRecords",
+    "route": "GET /api/v3/admin/files/unlinked?limit=1..100",
+    "classification": "unlinked_index_record",
+    "storageInspection": "not_performed",
+    "deletionEligible": false,
+    "referenceGuards": [
+      "file_links including soft-deleted links",
+      "file_versions after the base version and source_file_id references",
+      "report_selections",
+      "design_files",
+      "expenses evidence",
+      "order_extra_costs evidence",
+      "deliveries evidence",
+      "storage_migration_journal",
+      "pending/transferring file_transfers"
+    ]
+  },
+  "verification": {
+    "full_serial_suite": {
+      "command": "npm test -- --test-concurrency=1",
+      "passed": 206,
+      "failed": 0,
+      "skipped": 0
+    },
+    "file_transfer_service_test": {
+      "command": "node --test test/files/file-transfer-service.test.mjs --test-concurrency=1",
+      "passed": 3,
+      "failed": 0
+    },
+    "file_transfer_api_test": {
+      "command": "node --test test/api/file-transfers.test.mjs --test-concurrency=1",
+      "passed": 2,
+      "failed": 0
+    },
+    "syntax": "npm run check:syntax — 181 modules passed",
+    "boundaries": "npm run verify:boundaries — passed",
+    "baseline": "node .madar-development/verify-baseline.mjs — 152/152 pre-existing fingerprints match",
+    "web_ui_rehearsal": {
+      "command": "npm run rehearse:web-ui:local",
+      "result": "passed",
+      "screenshots": 22,
+      "browserErrors": 0,
+      "syntheticFlow": "inserted an isolated pending file-index row, opened the admin health center, clicked preview, received HTTP 200, asserted matching file id/name and read-only notices",
+      "screenshot": "2026-12-15-web-ui-unlinked-file-preview-desktop.png",
+      "visualReview": "Arabic RTL; candidate row and non-deletion/storage-inspection disclosure visible; viewport 1440px with no horizontal overflow"
+    }
+  },
+  "limitations": [
+    "Preview examines indexed DB records only; it does not enumerate encrypted files on disk.",
+    "No physical blob is deleted or altered.",
+    "The preview is not malware scanning, forensic recovery, or approval to delete."
+  ]
+}

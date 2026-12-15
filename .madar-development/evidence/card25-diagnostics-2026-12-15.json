@@ -1,0 +1,52 @@
+{
+  "date": "2026-12-15",
+  "card": "25",
+  "status": "IN_PROGRESS",
+  "scope": "REL-02 Windows diagnostics export slice",
+  "changes": [
+    "Added an allowlisted diagnostic report with app/platform/runtime versions, screen and error codes, connectivity, aggregate queue counts, disk free percentage, safe recent step codes, and an optional reviewed description.",
+    "The free text is sanitized for credentials/tokens, URLs, email, local paths, coordinate pairs, currency amounts, IP addresses, and all remaining numeric values; screenshots and attachments are not accepted.",
+    "Windows preview uses main-process state only, expires after ten minutes, and requires a second explicit save action through the native file picker. Reports are written only to the selected absolute JSON path with exclusive-create semantics; no upload or automatic external send exists.",
+    "Editing report inputs clears the preview and its one-time token; the renderer inserts the preview as text, not HTML."
+  ],
+  "verification": {
+    "diagnosticUnitTests": "6/6 PASS; privacy redaction, reviewed-description gate, schema allowlist, one-time export, cancel, expiry, invalid paths, actual temporary V3 JSON write, and byte-preserving existing-file protection",
+    "windowsSourceSmoke": "PASS; synthetic credential/contact/coordinate/phone/amount/path sentinels absent from preview; stale preview invalidated after edits",
+    "windowsPackagedSmoke": "PASS; packaged app runs the same privacy preview checks in an isolated profile",
+    "fullNodeSuite": "165/165 PASS, 0 failed, 0 skipped; serial run includes local PostgreSQL integration",
+    "postgresSchema": "154 tables / 1290 columns / 1917 constraints / 347 indexes",
+    "syntax": "153 local modules PASS",
+    "databaseSchema": "PASS, 1/1",
+    "boundaries": "PASS; 3 blocked paths / 3 blocked endpoints; loopback 127.0.0.1:4174",
+    "windowsBuild": "PASS; Electron 45.7.0, electron-builder 27.0.0-alpha.17, Windows x64 NSIS, unsigned",
+    "installer": {
+      "path": "madar-v3/.artifacts/windows/MADAR-V3-Setup-3.0.0-rc.0-x64.exe",
+      "bytes": 142073524,
+      "sha256": "90F871CCCBA2A28748B48B779A6AC7E4DA44FC4F3926F13BD2D3A28AD5CC06A9"
+    },
+    "baseline": "152/152 pre-existing path fingerprints match; branch feat/cloud-neon-vercel; HEAD 7bf30cbe1a9601fa09958481f91f84aa589a13bc"
+  },
+  "limitations": [
+    "The native Windows save dialog was not exercised interactively; controller tests performed an actual temporary local JSON write and verified that an existing file remains byte-for-byte unchanged, with an injected dialog result.",
+    "The Windows default API still returns AUTH_NOT_CONFIGURED and has no production-independent auth/database integration; no real account or business workflow was tested.",
+    "Admin tracking/resolution history, Android diagnostics, update distribution, device registration, and a real installed-device test remain incomplete, so Card25 is IN_PROGRESS.",
+    "Card04 lacks a permitted historical source snapshot and approved mappings; Android runtime remains unverified because no device or AVD is available. This delivery is partial and not ready for operational comparison."
+  ],
+  "protection": {
+    "modifiedPaths": [
+      "madar-v3/src/diagnostics/diagnostic-report.mjs",
+      "madar-v3/test/diagnostics/diagnostic-report.test.mjs",
+      "madar-v3/apps/windows/main.cjs",
+      "madar-v3/apps/windows/preload.cjs",
+      "madar-v3/apps/windows/index.html",
+      "madar-v3/apps/windows/app.mjs",
+      "madar-v3/apps/windows/app.css",
+      "madar-v3/scripts/rehearse-windows-electron-local.mjs",
+      ".madar-development/"
+    ],
+    "ubuntuConnected": false,
+    "v2FilesChangedByThisWork": false,
+    "productionCutover": false,
+    "stagedCommittedOrPushed": false
+  }
+}

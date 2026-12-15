@@ -1,0 +1,163 @@
+{
+  "date": "2026-12-15",
+  "scope": "MADAR V3 only; synthetic/local verification",
+  "fullSuite": {
+    "command": "npm test -- --test-concurrency=1",
+    "tests": 171,
+    "passed": 171,
+    "failed": 0,
+    "skipped": 0,
+    "cancelled": 0
+  },
+  "syntax": {
+    "command": "node scripts/check-syntax.mjs",
+    "modules": 156,
+    "status": "PASS"
+  },
+  "boundaries": {
+    "command": "node scripts/verify-boundaries.mjs",
+    "status": "PASS",
+    "blockedPaths": 3,
+    "blockedEndpoints": 3,
+    "bind": "127.0.0.1:4174"
+  },
+  "baseline": {
+    "command": "node .madar-development/verify-baseline.mjs",
+    "matchingPreExistingPaths": 152,
+    "status": "PASS"
+  },
+  "diagnosticsAdmin": {
+    "serviceTests": "PGlite synthetic tests cover strict allowlist, repeatable import, redaction, admin role/permissions, keyset paging, state transitions and audit history",
+    "apiTests": "API tests cover admin-only reads/import/status updates and reject unauthorized access",
+    "importMode": "manual file import; no automatic upload",
+    "statusHistory": "audit_log records sanitized review transitions"
+  },
+  "webUi": {
+    "evidence": "evidence/web-ui-visual-review-2026-12-15.json",
+    "screenshots": 14,
+    "browserErrors": {
+      "console": [],
+      "page": [],
+      "responses": [],
+      "requests": []
+    },
+    "allImagesExist": true,
+    "allViewportWidthsMatch": true,
+    "views": [
+      {
+        "view": "first-admin-setup",
+        "screenshot": "2026-12-15-web-ui-setup-desktop.png",
+        "viewportWidth": 1440,
+        "clientWidth": 1440,
+        "scrollWidth": 1440,
+        "imageExists": true
+      },
+      {
+        "view": "first-admin-created-login",
+        "screenshot": "2026-12-15-web-ui-created-login-desktop.png",
+        "viewportWidth": 1440,
+        "clientWidth": 1440,
+        "scrollWidth": 1440,
+        "imageExists": true
+      },
+      {
+        "view": "maintenance-directory",
+        "screenshot": "2026-12-15-web-ui-directory-desktop.png",
+        "viewportWidth": 1440,
+        "clientWidth": 1440,
+        "scrollWidth": 1440,
+        "imageExists": true
+      },
+      {
+        "view": "dark-theme",
+        "screenshot": "2026-12-15-web-ui-directory-dark-desktop.png",
+        "viewportWidth": 1440,
+        "clientWidth": 1440,
+        "scrollWidth": 1440,
+        "imageExists": true
+      },
+      {
+        "view": "maintenance-reports",
+        "screenshot": "2026-12-15-web-ui-maintenance-reports-desktop.png",
+        "viewportWidth": 1440,
+        "clientWidth": 1440,
+        "scrollWidth": 1440,
+        "imageExists": true
+      },
+      {
+        "view": "gps-routes",
+        "screenshot": "2026-12-15-web-ui-gps-routes-desktop.png",
+        "viewportWidth": 1440,
+        "clientWidth": 1440,
+        "scrollWidth": 1440,
+        "imageExists": true
+      },
+      {
+        "view": "inventory",
+        "screenshot": "2026-12-15-web-ui-inventory-desktop.png",
+        "viewportWidth": 1440,
+        "clientWidth": 1440,
+        "scrollWidth": 1440,
+        "imageExists": true
+      },
+      {
+        "view": "admin-users",
+        "screenshot": "2026-12-15-web-ui-admin-users-desktop.png",
+        "viewportWidth": 1440,
+        "clientWidth": 1440,
+        "scrollWidth": 1440,
+        "imageExists": true
+      },
+      {
+        "view": "admin-diagnostics-empty",
+        "screenshot": "2026-12-15-web-ui-admin-diagnostics-empty-desktop.png",
+        "viewportWidth": 1440,
+        "clientWidth": 1440,
+        "scrollWidth": 1440,
+        "imageExists": true
+      },
+      {
+        "view": "admin-diagnostics-resolved",
+        "screenshot": "2026-12-15-web-ui-admin-diagnostics-resolved-desktop.png",
+        "viewportWidth": 1440,
+        "clientWidth": 1440,
+        "scrollWidth": 1440,
+        "imageExists": true
+      },
+      {
+        "view": "admin-diagnostic-history",
+        "screenshot": "2026-12-15-web-ui-admin-diagnostic-history-desktop.png",
+        "viewportWidth": 1440,
+        "clientWidth": 1440,
+        "scrollWidth": 1440,
+        "imageExists": true
+      },
+      {
+        "view": "mobile-directory",
+        "screenshot": "2026-12-15-web-ui-directory-mobile.png",
+        "viewportWidth": 390,
+        "clientWidth": 390,
+        "scrollWidth": 390,
+        "imageExists": true
+      },
+      {
+        "view": "mobile-navigation-open",
+        "screenshot": "2026-12-15-web-ui-navigation-mobile-open.png",
+        "viewportWidth": 390,
+        "clientWidth": 390,
+        "scrollWidth": 390,
+        "imageExists": true
+      },
+      {
+        "view": "mobile-inventory",
+        "screenshot": "2026-12-15-web-ui-inventory-mobile.png",
+        "viewportWidth": 390,
+        "clientWidth": 390,
+        "scrollWidth": 390,
+        "imageExists": true
+      }
+    ]
+  },
+  "database": "Synthetic PGlite/in-memory and temporary local PostgreSQL only; no V2 or Ubuntu access",
+  "productionCutover": false
+}

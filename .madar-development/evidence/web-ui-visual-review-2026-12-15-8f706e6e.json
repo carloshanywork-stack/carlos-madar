@@ -1,0 +1,1129 @@
+{
+  "capturedAt": "2026-12-15T16:03:17.391Z",
+  "status": "passed",
+  "environment": "temporary synthetic V3 PostgreSQL database; API bound to 127.0.0.1:4174; no external services",
+  "checks": [
+    "first-admin setup",
+    "login",
+    "empty maintenance directory",
+    "Ctrl+K search focus",
+    "dark theme",
+    "reports screen",
+    "GPS screen",
+    "inventory screen",
+    "admin users screen",
+    "manual diagnostic import",
+    "diagnostic resolution and audit history",
+    "isolated encrypted file indexing",
+    "real local Defender AMSI scan and accepted state",
+    "mobile navigation",
+    "Arabic RTL and no horizontal overflow"
+  ],
+  "contentReviewEvidence": {
+    "fileId": "fd96b208-c208-4e11-a7d2-b6c0d4d31e5d",
+    "sha256": "be39c9ad363188679ea5fabc9d9a781b7d527243b54a5b90f097a34b8c35f9da",
+    "scanState": "accepted",
+    "engine": "Microsoft Defender AMSI",
+    "signatureVersion": "1.465.96.0",
+    "signatureUpdatedAt": "2026-12-14T15:42:49.000Z",
+    "amsiResult": 1,
+    "auditAction": "file.content_scan.accepted",
+    "auditDigestMatchesIndexedFile": true,
+    "downloadableAfterCleanAcceptance": true
+  },
+  "screenshots": [
+    {
+      "view": "first-admin-setup",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-setup-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 960,
+      "pageHeading": "أول خطوةفي مدار V3",
+      "geometry": [],
+      "overflowers": [
+        {
+          "tag": "SECTION",
+          "id": "",
+          "className": "login-aside",
+          "clientWidth": 590,
+          "scrollWidth": 770
+        }
+      ]
+    },
+    {
+      "view": "first-admin-created-login",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-created-login-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 960,
+      "pageHeading": "كل الشغلفي مدار واحد",
+      "geometry": [],
+      "overflowers": [
+        {
+          "tag": "SECTION",
+          "id": "",
+          "className": "login-aside",
+          "clientWidth": 590,
+          "scrollWidth": 770
+        }
+      ]
+    },
+    {
+      "view": "maintenance-directory",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-directory-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1059,
+      "pageHeading": "العملاء",
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "dark-theme",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-directory-dark-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1059,
+      "pageHeading": "العملاء",
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "overview",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-overview-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1059,
+      "pageHeading": null,
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "quotations",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-quotations-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1059,
+      "pageHeading": null,
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "invoices",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-invoices-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1059,
+      "pageHeading": null,
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "payroll",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-payroll-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1059,
+      "pageHeading": null,
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "treasury",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-treasury-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1059,
+      "pageHeading": null,
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "workshop",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-workshop-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1059,
+      "pageHeading": null,
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "health-center",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-health-center-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1349,
+      "pageHeading": null,
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "unlinked-file-preview",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-unlinked-file-preview-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1455,
+      "pageHeading": null,
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "defender-file-review-accepted",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-defender-file-review-accepted-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1492,
+      "pageHeading": null,
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "maintenance-reports",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-maintenance-reports-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1059,
+      "pageHeading": "تقارير الصيانة الشهرية",
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "gps-routes",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-gps-routes-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1059,
+      "pageHeading": "GPS والمسارات",
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "inventory",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-inventory-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1131,
+      "pageHeading": null,
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".admin-tabs",
+          "left": 783.984375,
+          "right": 1140,
+          "width": 356.015625,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "admin-users",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-admin-users-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1059,
+      "pageHeading": "الحسابات",
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".admin-tabs",
+          "left": 578.703125,
+          "right": 1140,
+          "width": 561.296875,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".table-scroll",
+          "left": 43,
+          "right": 1139,
+          "width": 1096,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "admin-diagnostics-empty",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-admin-diagnostics-empty-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1059,
+      "pageHeading": "تقارير التشخيص",
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".admin-tabs",
+          "left": 578.703125,
+          "right": 1140,
+          "width": 561.296875,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "admin-diagnostics-resolved",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-admin-diagnostics-resolved-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1059,
+      "pageHeading": "تقارير التشخيص",
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".admin-tabs",
+          "left": 578.703125,
+          "right": 1140,
+          "width": 561.296875,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "admin-diagnostic-history",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-admin-diagnostic-history-desktop.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440,
+      "bodyHeight": 1059,
+      "pageHeading": "سجل النشاط",
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 1182,
+          "right": 1440,
+          "width": 258,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 1440,
+          "width": 1440,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 1182,
+          "width": 1182,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".admin-tabs",
+          "left": 578.703125,
+          "right": 1140,
+          "width": 561.296875,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "mobile-directory",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-directory-mobile.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 390,
+      "clientWidth": 390,
+      "scrollWidth": 390,
+      "bodyHeight": 983,
+      "pageHeading": "العملاء",
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 404.5,
+          "right": 694.5,
+          "width": 290,
+          "position": "fixed",
+          "transform": "matrix(1, 0, 0, 1, 304.5, 0)"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 390,
+          "width": 390,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 390,
+          "width": 390,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 390,
+          "width": 390,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "mobile-navigation-open",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-navigation-mobile-open.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 390,
+      "clientWidth": 390,
+      "scrollWidth": 390,
+      "bodyHeight": 983,
+      "pageHeading": "العملاء",
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 100,
+          "right": 390,
+          "width": 290,
+          "position": "fixed",
+          "transform": "matrix(1, 0, 0, 1, 0, 0)"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 390,
+          "width": 390,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 390,
+          "width": 390,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 390,
+          "width": 390,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    },
+    {
+      "view": "mobile-inventory",
+      "screenshot": "2026-12-15-web-ui-8f706e6e-inventory-mobile.png",
+      "title": "مدار V3",
+      "direction": "rtl",
+      "language": "ar",
+      "viewportWidth": 390,
+      "clientWidth": 390,
+      "scrollWidth": 390,
+      "bodyHeight": 1402,
+      "pageHeading": null,
+      "geometry": [
+        {
+          "selector": "#sidebar",
+          "left": 404.5,
+          "right": 694.5,
+          "width": 290,
+          "position": "fixed",
+          "transform": "matrix(1, 0, 0, 1, 304.5, 0)"
+        },
+        {
+          "selector": ".workspace",
+          "left": 0,
+          "right": 390,
+          "width": 390,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".workspace-main",
+          "left": 0,
+          "right": 390,
+          "width": 390,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".content",
+          "left": 0,
+          "right": 390,
+          "width": 390,
+          "position": "static",
+          "transform": "none"
+        },
+        {
+          "selector": ".admin-tabs",
+          "left": 15,
+          "right": 375,
+          "width": 360,
+          "position": "static",
+          "transform": "none"
+        }
+      ],
+      "overflowers": []
+    }
+  ],
+  "browserErrors": {
+    "console": [],
+    "page": [],
+    "responses": [],
+    "requests": []
+  }
+}

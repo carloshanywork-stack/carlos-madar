@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-15",
+  "card": "08",
+  "requirementReference": "MADAR-V3-MASTER-PLAN.md §03 T11 and Card08; ten employees concurrently",
+  "scope": "Isolated PGlite ephemeral PostgreSQL and MADAR V3 sync operation engine only",
+  "scenario": {
+    "representatives": 10,
+    "identity": "Each synthetic representative has a separate active employee, user, approved rep-android device, active session, and server-granted machine.update permission plus the role-granted sync.pull permission.",
+    "operations": "All ten submit in parallel through Promise.all; each updates a different synthetic machine at version 1.",
+    "expected": "Ten applied results at version 2, ten distinct actors, ten durable receipts, ten sync pull events, ten updated machines, actor-only retrieval of each outcome, and a separate same-machine/version race producing one applied result and one stored conflict."
+  },
+  "verification": {
+    "focused": "node --test test/sync/operation-engine.test.mjs: 11/11 PASS",
+    "concurrencyCase": "PASS: ten separately authenticated representatives submit concurrently; all ten results, receipts, events, and entity versions match, and each representative pulls only their own operation outcome. Two additional operations concurrently target the same machine at version 1; one applies and one records a conflict, leaving the machine at version 2.",
+    "postgresIntegration": {
+      "command": "npm run test:postgres:local",
+      "result": "PASS",
+      "server": "PostgreSQL 18.7 on loopback 127.0.0.1:55432",
+      "database": "Unique temporary MADAR V3 integration database; created for this run and dropped in cleanup.",
+      "poolMax": 12,
+      "distinctBackendSessions": 10,
+      "peakConcurrentTransactionHandlers": 10,
+      "operations": "Ten authenticated synthetic rep principals applied ten distinct machine updates, each with a receipt and pull event; each principal pulled only its own outcome.",
+      "sharedEntityRace": "Two authenticated principals concurrently submitted baseVersion 1 for one machine; exactly one applied and one conflict receipt was stored, and final machine version was 2."
+    },
+    "fullSuite": { "passed": 176, "failed": 0, "skipped": 0, "durationMs": 219863 },
+    "syntax": "159 local modules PASS",
+    "boundaries": "PASS: 3 paths and 3 endpoints blocked; bind 127.0.0.1:4174",
+    "baseline": "PASS: all 152 prior path fingerprints match"
+  },
+  "limitations": [
+    "The local PostgreSQL run exercised ten independent backend sessions but does not establish production throughput, production database behavior, mobile network behavior, or actual employees/devices.",
+    "Actor-scoped pull was tested in PGlite and the isolated local PostgreSQL database; this does not deliver entity snapshots or a general change feed to Android/Windows offline consumers.",
+    "PGlite and loopback PostgreSQL same-entity races do not prove behavior under production load or distributed partitions.",
+    "The general entity change feed, Android/Windows offline snapshot consumers, conflict recovery across clients, and full SYNC-01..03 remain incomplete.",
+    "No Ubuntu, V2, production, or external service was contacted."
+  ]
+}

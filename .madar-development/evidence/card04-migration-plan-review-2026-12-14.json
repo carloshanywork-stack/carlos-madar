@@ -1,0 +1,42 @@
+{
+  "status": "PASS_SYNTHETIC_REVIEW_ONLY",
+  "date": "2026-12-14",
+  "scope": "PGlite in-memory; built-in synthetic fixtures only; no filesystem import, V2 database, server, storage, or network connection",
+  "test": "test/migration/migration-plan-review.test.mjs",
+  "sourceTables": 20,
+  "sourceRows": 34,
+  "firstRun": {
+    "status": "partial",
+    "issueCode": "REVIEW_TABLE",
+    "issues": 34,
+    "imported": 0,
+    "reused": 0,
+    "sourceMaps": 0
+  },
+  "replay": {
+    "status": "partial",
+    "issueCode": "REVIEW_TABLE",
+    "issues": 34,
+    "duplicateIssues": 0,
+    "imported": 0,
+    "reused": 0,
+    "sourceMaps": 0
+  },
+  "coveredPatterns": [
+    "maintenance/workshop order split",
+    "client-machine identity conflicts and historical site links",
+    "multiple visits/reviews/deleted parents",
+    "invoice installments and over-allocation",
+    "stock consumption and offcuts",
+    "photo/file hash-size and missing references",
+    "device tokens",
+    "pending/delivered outbox events"
+  ],
+  "assertions": {
+    "noTargetEntitiesWritten": true,
+    "sourceValuesAbsentFromIssueEvidence": true,
+    "oneIssuePerSourceRow": true,
+    "repeatableIssueCount": true
+  },
+  "limitation": "No approved historical source snapshot or table/field mappings; Card04 remains IN_PROGRESS. This evidence tests safe quarantine, not migration completeness."
+}

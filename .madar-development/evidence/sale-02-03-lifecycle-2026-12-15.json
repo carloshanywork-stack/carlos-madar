@@ -1,0 +1,37 @@
+{
+  "date": "2026-12-15",
+  "scope": "MADAR V3 SALE-02/03 isolated lifecycle slice",
+  "environment": {
+    "platform": "Windows",
+    "database": "PGlite synthetic test targets",
+    "external_notifications": false,
+    "production_or_v2_access": false
+  },
+  "implemented": [
+    "Idempotent persisted local admin reminders for overdue invoices; no external dispatch",
+    "Invoice cancellation with posted journal reversal, explicit cash refund bounded by posted allocations and treasury balance, retained amount, cost snapshot and audit",
+    "Customer statement and PDF show refunds separately and calculate the cancelled invoice net balance",
+    "Non-financial paid-invoice description revision with immutable version snapshots and version-specific document/PDF retrieval",
+    "Additional invoice issuance linked to a fully paid source invoice",
+    "Profitability report reads only the latest invoice snapshot and uses retained revenue for cancelled linked invoices"
+  ],
+  "verification": {
+    "focused_tests": "13/13 passed",
+    "serial_suite": "205/205 passed; 0 failed; 0 skipped",
+    "syntax": "181 modules passed",
+    "boundaries": "passed; local-test loopback only",
+    "baseline": "152/152 pre-existing fingerprints match",
+    "web_ui_rehearsal": "21 screenshots passed; 0 browser errors",
+    "windows_packaged_rehearsal": "passed; isolated Electron startup, sandboxed preload, owned loopback API, protected profiles",
+    "windows_local_rehearsal": "skipped safely because 127.0.0.1:4174 was already in use; no request sent",
+    "finance_report_cancelled_order_regression": "1/1 focused test passed; latest snapshot retained revenue was not duplicated"
+  },
+  "known_gaps": [
+    "Explicit customer-credit settlement is not implemented",
+    "Invoice cancellation with non-zero VAT fails closed pending approved tax treatment",
+    "Financial-value invoice revisions are not implemented; revision currently changes descriptions only",
+    "Quote/design restoration and full original-asset versioning remain open",
+    "Reminders are local admin records only; no outbound messaging or scheduler"
+  ],
+  "readiness": "partial; not production accounting approval or release readiness"
+}

@@ -1,0 +1,103 @@
+{
+  "status": "PASS_FOR_SYNTHETIC_ANDROID_TEST_SLICE",
+  "date": "2026-12-14",
+  "scope": "Android Cards22-23 partial only; synthetic test apps; no API, V2, external server, production signing, or physical device",
+  "build": {
+    "status": "PASS",
+    "build": "assembleRepDebug assembleAdminDebug assembleRepDebugAndroidTest assembleRepRelease assembleAdminRelease",
+    "scope": "synthetic debug/test builds; unsigned minified release variants; no production signing, external API, V2, or server connection",
+    "builtAtUtc": "2026-12-14T08:48:20.8784847Z",
+    "artifacts": [
+      {
+        "File": "MADAR-REP-3.0.0-rc.0-test.apk",
+        "Bytes": 3065600,
+        "SHA256": "90A19BE486823731FC61A92819852EDBF4B6C738743EA10A655B620675ED52FE"
+      },
+      {
+        "File": "MADAR-ADMIN-3.0.0-rc.0-test.apk",
+        "Bytes": 3065668,
+        "SHA256": "66BC06180AEAA8297B03FE4002C3B83A09295204FC9161A1C3DD29AF27BFDED8"
+      }
+    ],
+    "unsignedReleaseBuilds": [
+      {
+        "Role": "rep",
+        "File": "rep\\release\\app-rep-release-unsigned.apk",
+        "Bytes": 295151,
+        "SHA256": "2EC431D37967567FC908884523B256B0E9A28D172FF81EEDD9A8D6C484FEC852",
+        "Signed": false,
+        "Packaged": false
+      },
+      {
+        "Role": "admin",
+        "File": "admin\\release\\app-admin-release-unsigned.apk",
+        "Bytes": 284643,
+        "SHA256": "BB626D5FBA9F2826E0ABA6B3E3E1278929CD6E48370EC72EA6E14F0F6E22B04F",
+        "Signed": false,
+        "Packaged": false
+      }
+    ]
+  },
+  "smoke": {
+    "status": "PASS",
+    "deviceSerial": "emulator-5554",
+    "apiLevel": "36",
+    "deviceModel": "sdk_gphone64_x86_64",
+    "scope": "rep/admin debug shell launch and screenshot; synthetic emulator only; no API, V2, or server connection",
+    "systemAnrDetected": false,
+    "systemAnrApps": [],
+    "blocker": null,
+    "capturedAtUtc": "2026-12-14T09:04:42.9560628Z",
+    "apps": [
+      {
+        "Package": "com.madar.v3.rep.test",
+        "Screenshot": "rep-entry.png",
+        "Bytes": 112761,
+        "SHA256": "064BEB127742CA93F84CA1C310DB401C8B314FA09E3B008A27039FA10C218AF7"
+      },
+      {
+        "Package": "com.madar.v3.admin.test",
+        "Screenshot": "admin-entry.png",
+        "Bytes": 120953,
+        "SHA256": "183E44AE5824D0E392A3E524569F27F6052BC3F2C5366A8DA88FBA2EC7F4954D"
+      }
+    ]
+  },
+  "instrumentation": {
+    "status": "PASS",
+    "deviceSerial": "emulator-5554",
+    "androidBootCompleted": true,
+    "command": "connectedRepDebugAndroidTest",
+    "scope": "local synthetic instrumentation only; no external API, V2, or server connection",
+    "builtAtUtc": "2026-12-14T08:59:59.8110909Z",
+    "exitCode": 0,
+    "totalTests": 2,
+    "totalFailures": 0,
+    "totalErrors": 0,
+    "totalSkipped": 0,
+    "suites": [
+      {
+        "Name": "com.madar.v3.android.RoomInvariantTest",
+        "Tests": 2,
+        "Failures": 0,
+        "Errors": 0,
+        "Skipped": 0
+      }
+    ]
+  },
+  "limitations": [
+    "Room database is not encrypted as a whole",
+    "Sync worker makes no network request",
+    "No Android auth/API, live admin data/actions, map, or physical-device test",
+    "Release APK variants are unsigned and excluded from delivery"
+  ],
+  "head": "7bf30cbe1a9601fa09958481f91f84aa589a13bc",
+  "branch": "feat/cloud-neon-vercel",
+  "emulatorConfiguration": {
+    "memoryMB": 1024,
+    "apiLevel": 36,
+    "headless": true,
+    "virtualCores": 2,
+    "abi": "x86_64"
+  }
+}

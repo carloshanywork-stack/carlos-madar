@@ -1,0 +1,42 @@
+{
+  "date": "2026-12-15",
+  "scope": "MADAR V3 independent Windows x64 candidate",
+  "changeIncluded": "Card06 expired login-attempt hash cleanup",
+  "build": {
+    "command": "npm run build:windows",
+    "result": "PASS",
+    "version": "3.0.0-rc.0",
+    "architecture": "x64",
+    "target": "NSIS per-user",
+    "signature": "unsigned",
+    "bytes": 142078331,
+    "sha256": "87E4D2C6A969B755306AD116B547274207B7B252F6D680B75B27B9B239AF111F"
+  },
+  "smokes": {
+    "sourceElectron": "PASS",
+    "packagedWinUnpackedElectron": "PASS",
+    "verified": [
+      "Isolated startup and sandboxed preload",
+      "Owned fixed loopback API and safe AUTH_NOT_CONFIGURED response",
+      "Protected session and queue profiles with persistence after reopen"
+    ]
+  },
+  "validation": {
+    "authSessionFocused": "8/8 PASS",
+    "fullSuite": "175/175 PASS, 0 failed, 0 skipped",
+    "syntax": "159 local modules PASS",
+    "boundaries": "PASS: 3 paths and 3 endpoints blocked; bind 127.0.0.1:4174",
+    "baseline": "PASS: all 152 prior path fingerprints match"
+  },
+  "previousInstaller": {
+    "preservedAs": "MADAR-V3-Setup-pre-auth-expiry-cleanup-2026-12-15.exe",
+    "bytes": 142078490,
+    "sha256": "9E0941F34C0AC180A43EC9CDD8012B10D3D75B82958FFCD127293548870C777B"
+  },
+  "limitations": [
+    "The NSIS installer was built but not launched or installed; upgrade and uninstall are not verified.",
+    "Smoke tests launch source and unpacked Electron, not the installer.",
+    "The local API still reports AUTH_NOT_CONFIGURED without an isolated V3 backend configuration.",
+    "No V2, Ubuntu, production, or external service was contacted; no cutover occurred."
+  ]
+}

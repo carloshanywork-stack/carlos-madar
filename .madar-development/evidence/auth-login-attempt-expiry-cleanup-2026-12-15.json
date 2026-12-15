@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-15",
+  "card": "06",
+  "scope": "MADAR V3 authentication module and isolated PostgreSQL/PGlite tests only",
+  "change": {
+    "file": "madar-v3/src/auth/sessions.mjs",
+    "behavior": "Before checking a login key, remove hashed login-attempt rows whose updated_at is at least 15 minutes old and whose lock is absent or expired.",
+    "index": "Uses the existing auth_login_attempts.updated_at index.",
+    "privacy": "The table continues to store only SHA-256 login-key hashes; no username or password is added to logs or cleanup evidence."
+  },
+  "verification": {
+    "focused": "node --test test/auth/sessions.test.mjs: 8/8 PASS",
+    "expiredUnknownLogin": "PASS: a stale unknown-login hash is purged when a later login request occurs.",
+    "activeLock": "PASS: the fifth failure remains locked and repeated attempts do not grow the row during the lock window.",
+    "fullSuite": { "passed": 175, "failed": 0, "skipped": 0, "durationMs": 148463 },
+    "syntax": "159 local modules PASS",
+    "boundaries": "PASS: 3 paths and 3 endpoints blocked; bind 127.0.0.1:4174",
+    "baseline": "PASS: all 152 prior path fingerprints match"
+  },
+  "limitations": [
+    "This bounds accumulation to rows active within the 15-minute failure window but does not add an IP/source-address throttle.",
+    "Tests are local synthetic PostgreSQL/PGlite only; this does not prove production deployment or V2 parity.",
+    "No Ubuntu, V2, production, or external service was contacted."
+  ]
+}

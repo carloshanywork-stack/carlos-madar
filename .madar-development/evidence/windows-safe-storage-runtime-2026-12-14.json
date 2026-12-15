@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-14",
+  "testedAtUtc": "2026-12-14T10:21:34Z",
+  "scope": "Card21 Windows Electron runtime safeStorage supplemental verification; partial",
+  "repository": {
+    "branch": "feat/cloud-neon-vercel",
+    "head": "7bf30cbe1a9601fa09958481f91f84aa589a13bc",
+    "stagedCommittedOrPushed": false
+  },
+  "packagedArtifact": {
+    "path": "madar-v3/.artifacts/windows/win-unpacked/MADAR V3.exe",
+    "electronVersion": "45.7.0",
+    "bytes": 250777088,
+    "sha256": "2B21EFAB0BC217961639896102B0E062E0AF498E971260A6542B8AE56952C4B1"
+  },
+  "executions": [
+    {
+      "command": "npm run rehearse:windows:local",
+      "result": "PASS",
+      "output": "isolated Electron startup, sandboxed preload, manual loopback health check, protected queue profile and reopen persistence"
+    },
+    {
+      "command": "npm run rehearse:windows:packaged",
+      "result": "PASS",
+      "output": "same assertions against win-unpacked executable"
+    }
+  ],
+  "verified": [
+    "The packaged Electron main process opened and reopened the isolated queue profile through Electron safeStorage.",
+    "The persisted queue database did not have a plaintext SQLite header or contain the queue table name.",
+    "The stored queue-key file had the protected safeStorage marker.",
+    "Startup did not initiate a health check; only the explicit UI action used the V3 loopback endpoint.",
+    "Test profile is created under madar-v3/.local-data with unique name and removed in the script finally block."
+  ],
+  "limitations": [
+    "Queue reopen was tested with an empty queue; no business operation or real user data was used.",
+    "This does not test Node 22 host compatibility, multiple Windows versions, or an installed application profile.",
+    "The NSIS installer was not run, installed, upgraded, or uninstalled.",
+    "Card21 remains partial; this evidence does not complete sync, role-based downloads, LAN, business workflows, or design editing."
+  ]
+}

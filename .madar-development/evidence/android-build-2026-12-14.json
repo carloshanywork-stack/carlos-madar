@@ -1,0 +1,36 @@
+﻿{
+    "status":  "PASS",
+    "build":  "assembleRepDebug assembleAdminDebug assembleRepDebugAndroidTest assembleRepRelease assembleAdminRelease",
+    "scope":  "synthetic debug/test builds; unsigned minified release variants; no production signing, external API, V2, or server connection",
+    "builtAtUtc":  "2026-12-14T08:48:20.8784847Z",
+    "artifacts":  [
+                      {
+                          "File":  "MADAR-REP-3.0.0-rc.0-test.apk",
+                          "Bytes":  3065600,
+                          "SHA256":  "90A19BE486823731FC61A92819852EDBF4B6C738743EA10A655B620675ED52FE"
+                      },
+                      {
+                          "File":  "MADAR-ADMIN-3.0.0-rc.0-test.apk",
+                          "Bytes":  3065668,
+                          "SHA256":  "66BC06180AEAA8297B03FE4002C3B83A09295204FC9161A1C3DD29AF27BFDED8"
+                      }
+                  ],
+    "unsignedReleaseBuilds":  [
+                                  {
+                                      "Role":  "rep",
+                                      "File":  "rep\\release\\app-rep-release-unsigned.apk",
+                                      "Bytes":  295151,
+                                      "SHA256":  "2EC431D37967567FC908884523B256B0E9A28D172FF81EEDD9A8D6C484FEC852",
+                                      "Signed":  false,
+                                      "Packaged":  false
+                                  },
+                                  {
+                                      "Role":  "admin",
+                                      "File":  "admin\\release\\app-admin-release-unsigned.apk",
+                                      "Bytes":  284643,
+                                      "SHA256":  "BB626D5FBA9F2826E0ABA6B3E3E1278929CD6E48370EC72EA6E14F0F6E22B04F",
+                                      "Signed":  false,
+                                      "Packaged":  false
+                                  }
+                              ]
+}

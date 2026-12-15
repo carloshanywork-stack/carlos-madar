@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>مدار V3</title>
+    <link rel="stylesheet" href="/assets/app.css">
+    <script type="module" src="/assets/app.mjs"></script>
+  </head>
+  <body>
+    <div id="app" class="app-root" aria-live="polite">
+      <div class="boot-state"><span class="spinner" aria-hidden="true"></span><span>جاري تجهيز مدار</span></div>
+    </div>
+    <dialog id="form-dialog" class="form-dialog" aria-labelledby="dialog-title">
+      <form id="record-form" class="record-form" method="dialog">
+        <header class="dialog-head">
+          <div><p class="eyebrow">دليل الصيانة</p><h2 id="dialog-title">سجل جديد</h2></div>
+          <button class="icon-button" value="cancel" aria-label="إغلاق" formnovalidate>×</button>
+        </header>
+        <div id="form-fields" class="form-fields"></div>
+        <p id="form-error" class="inline-error" role="alert"></p>
+        <footer class="dialog-actions">
+          <button class="button button-quiet" value="cancel" formnovalidate>إلغاء</button>
+          <button id="submit-record" class="button button-primary" value="default" type="submit">حفظ في V3</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="machine-history-dialog" class="form-dialog" aria-labelledby="machine-history-title">
+      <section class="record-form">
+        <header class="dialog-head"><div><p class="eyebrow">سجل الماكينة</p><h2 id="machine-history-title">تاريخ الهوية</h2></div><button id="machine-history-close" class="button button-quiet" type="button">إغلاق</button></header>
+        <div id="machine-history-content" class="machine-history-list" aria-live="polite"></div>
+      </section>
+    </dialog>
+  </body>
+</html>

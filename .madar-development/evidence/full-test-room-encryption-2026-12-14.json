@@ -1,0 +1,10 @@
+{
+  "status": "PASS",
+  "date": "2026-12-14",
+  "command": "npm test -- --test-concurrency=1",
+  "passed": 154,
+  "failed": 0,
+  "skipped": 0,
+  "durationMs": 130858,
+  "scope": "MADAR V3 Node/PostgreSQL isolated synthetic suite; does not execute Android instrumentation"
+}

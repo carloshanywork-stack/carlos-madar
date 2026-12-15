@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-15",
+  "status": "PARTIAL_VERIFIED",
+  "supersededBy": "android-visit-fsm-2026-12-15.json for the current APK hashes and combined Android test totals",
+  "scope": "MADAR V3 Android location quality policy for the rep app",
+  "changes": [
+    "Added a pure location-fix quality gate that accepts GPS fixes at 15m accuracy or better immediately, waits through a 60-second acquisition window before accepting the best measured coarse fallback, rejects mock fixes, and rejects fixes older than 120 seconds.",
+    "Integrated the gate into the rep foreground location service, included the original gps/network source in the encrypted queued operation, retried provider discovery while location providers are unavailable, and exposed precise/waiting/fallback/rejected states in Arabic UI.",
+    "Added local unit coverage for the precision threshold, full fallback wait, best-candidate selection, deadline restart, mock/stale/invalid rejection, and delayed coarse fixes."
+  ],
+  "verification": {
+    "repDebugUnitTests": "7/7 PASS",
+    "adminDebugUnitTests": "7/7 PASS; the shared policy test suite runs against both product flavors",
+    "androidBuild": "PASS; assembleRepDebug, assembleAdminDebug, assembleRepDebugAndroidTest, assembleRepRelease, assembleAdminRelease",
+    "androidTestCompilation": "PASS; four existing Room instrumentation tests compiled",
+    "repTestApk": {
+      "bytes": 12650109,
+      "sha256": "8D1A0428F80C202095729A342161CDC36879315D5AE17368003F21FD86BFD910"
+    },
+    "adminTestApk": {
+      "bytes": 12650109,
+      "sha256": "2D4DC9F73B9C733625FDDCE375CFB83CD6042619AADCAD4248F96ABA1DE21DB0"
+    },
+    "mobileDevDeviceDiscovery": "No Android device or AVD was available; instrumentation and UI runtime tests were not run"
+  },
+  "limitations": [
+    "The 60-second precise-fix acquisition window is a fixed V3 local policy and is not yet admin-configurable.",
+    "Unit and build checks do not verify satellite behavior, permissions, foreground-service lifecycle, GPS/network provider timing, battery use, or geofence behavior on a device.",
+    "Android authentication, API transport, and sync remain unbound; the worker still sends no network request.",
+    "Cards22-23 remain IN_PROGRESS and no release candidate or production deployment is claimed."
+  ],
+  "protection": {
+    "ubuntuConnected": false,
+    "v2FilesChangedByThisWork": false,
+    "productionCutover": false,
+    "stagedCommittedOrPushed": false
+  }
+}

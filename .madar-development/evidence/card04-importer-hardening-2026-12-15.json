@@ -1,0 +1,47 @@
+{
+  "date": "2026-12-15",
+  "requirement": "Card04 / DB-02 synthetic migration safety",
+  "scope": "MADAR V3 only; synthetic in-memory fixtures and isolated PGlite target",
+  "changes": [
+    "Table-rule and source-review lookups now require own properties, so inherited names such as constructor cannot become mappings.",
+    "Every row sharing a valid source identifier is quarantined as DUPLICATE_SOURCE_ID with a stable, row-specific redacted issue identifier.",
+    "Invalid source identifiers receive row-specific issue identifiers to preserve per-row review evidence."
+  ],
+  "focusedTest": {
+    "command": "node --test test/migration/synthetic-import.test.mjs",
+    "passed": 3,
+    "failed": 0,
+    "skipped": 0,
+    "results": [
+      "duplicate-ID rows created separate issues and no target rows or source maps",
+      "constructor table was classified UNMAPPED_TABLE without a crash or import",
+      "repeat run kept one stable issue per row"
+    ]
+  },
+  "migrationRehearsal": {
+    "command": "npm run rehearse:migration",
+    "passed": true,
+    "firstRun": { "imported": 3, "reused": 0, "issues": 0 },
+    "secondRun": { "imported": 0, "reused": 3, "issues": 0 }
+  },
+  "fullSuite": {
+    "command": "npm test -- --test-concurrency=1",
+    "passed": 159,
+    "failed": 0,
+    "skipped": 0
+  },
+  "additionalChecks": {
+    "syntaxModulesPassed": 151,
+    "boundaries": "PASS; bind 127.0.0.1:4174; 3 blocked paths and 3 blocked endpoints"
+  },
+  "limitations": [
+    "All migration values were synthetic. No historical source snapshot was read and no real-source reconciliation is proven.",
+    "No unapproved mappings were introduced. Tables without an approved rule remain quarantined for review."
+  ],
+  "protection": {
+    "ubuntuConnected": false,
+    "v2FilesChangedByThisWork": false,
+    "productionCutover": false,
+    "stagedCommittedOrPushed": false
+  }
+}

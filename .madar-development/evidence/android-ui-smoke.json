@@ -1,0 +1,17 @@
+{
+  "status": "BLOCKED_NOT_RUN",
+  "date": "2026-12-14",
+  "scope": "Current SQLCipher APKs; no UI/device smoke run after database-encryption changes",
+  "runtime": {
+    "status": "NOT_RUN",
+    "device": null,
+    "reason": "Mobile Dev returned no discoverable Android devices for the V3-local SDK/AVD."
+  },
+  "historical": {
+    "report": "android-ui-smoke-pre-sqlcipher.json",
+    "status": "PASS",
+    "device": "emulator-5554 API36 x86_64",
+    "screenshotCount": 2,
+    "note": "Screenshots show the same UI shell from a pre-SQLCipher build and are retained as historical visual evidence only."
+  }
+}

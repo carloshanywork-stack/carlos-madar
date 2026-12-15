@@ -1,0 +1,15 @@
+node_modules/
+.local-data/
+.tools/
+.cache/
+dist/
+coverage/
+.artifacts/
+.env
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+**/.gradle/
+**/build/
+apps/android/local.properties

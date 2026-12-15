@@ -1,0 +1,116 @@
+{
+  "capturedAt": "2026-12-14T05:55:35.359Z",
+  "mode": "local-test without database",
+  "api": "127.0.0.1:4174",
+  "startup": "MADAR V3 local API listening on 127.0.0.1:4174.",
+  "results": [
+    {
+      "viewport": "desktop",
+      "status": 200,
+      "screenshot": "C:\\Users\\Carlos.wok\\Desktop\\carlos-madar\\.madar-development\\evidence\\v3-web-desktop-2026-12-14.png",
+      "metrics": {
+        "title": "مدار V3",
+        "dir": "rtl",
+        "language": "ar",
+        "scrollWidth": 1440,
+        "clientWidth": 1440,
+        "bodyHeight": 900,
+        "bodyText": "م\nMADAR V3\nإدارة مستقلة لعملياتك\n\nنسخة محلية للمراجعة\n\nكل الشغل\nفي مدار واحد\n\nمساحة عربية موحدة لإدارة العمل اليومي، بهوية مستقلة وبيانات V3 فقط.\n\nبيئة V3 محلية · الاتصال الخارجي متوقف\n\nأهلًا بيك\n\nتسجيل الدخول\n\nاستخدم حسابًا معتمدًا في بيئة MADAR V3 المحلية.\n\nاسم المستخدم\nكلمة المرور\n\nدخول إلى مدار\n←\nلو دي أول مرة، هيظهر إعداد أول أدمن بعد تهيئة قاعدة V3 المحلية.",
+        "buttons": [
+          {
+            "text": "دخول إلى مدار\n←",
+            "disabled": false
+          },
+          {
+            "text": "×",
+            "disabled": false
+          },
+          {
+            "text": "إلغاء",
+            "disabled": false
+          },
+          {
+            "text": "حفظ في V3",
+            "disabled": false
+          },
+          {
+            "text": "إغلاق",
+            "disabled": false
+          }
+        ],
+        "inputs": [
+          {
+            "type": "text",
+            "label": null,
+            "placeholder": "اكتب اسم المستخدم"
+          },
+          {
+            "type": "password",
+            "label": null,
+            "placeholder": "اكتب كلمة المرور"
+          }
+        ],
+        "theme": "light"
+      },
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+      ],
+      "pageErrors": [],
+      "failedRequests": []
+    },
+    {
+      "viewport": "mobile",
+      "status": 200,
+      "screenshot": "C:\\Users\\Carlos.wok\\Desktop\\carlos-madar\\.madar-development\\evidence\\v3-web-mobile-2026-12-14.png",
+      "metrics": {
+        "title": "مدار V3",
+        "dir": "rtl",
+        "language": "ar",
+        "scrollWidth": 390,
+        "clientWidth": 390,
+        "bodyHeight": 936,
+        "bodyText": "م\nMADAR V3\nإدارة مستقلة لعملياتك\n\nنسخة محلية للمراجعة\n\nكل الشغل\nفي مدار واحد\n\nمساحة عربية موحدة لإدارة العمل اليومي، بهوية مستقلة وبيانات V3 فقط.\n\nأهلًا بيك\n\nتسجيل الدخول\n\nاستخدم حسابًا معتمدًا في بيئة MADAR V3 المحلية.\n\nاسم المستخدم\nكلمة المرور\n\nدخول إلى مدار\n←\nلو دي أول مرة، هيظهر إعداد أول أدمن بعد تهيئة قاعدة V3 المحلية.",
+        "buttons": [
+          {
+            "text": "دخول إلى مدار\n←",
+            "disabled": false
+          },
+          {
+            "text": "×",
+            "disabled": false
+          },
+          {
+            "text": "إلغاء",
+            "disabled": false
+          },
+          {
+            "text": "حفظ في V3",
+            "disabled": false
+          },
+          {
+            "text": "إغلاق",
+            "disabled": false
+          }
+        ],
+        "inputs": [
+          {
+            "type": "text",
+            "label": null,
+            "placeholder": "اكتب اسم المستخدم"
+          },
+          {
+            "type": "password",
+            "label": null,
+            "placeholder": "اكتب كلمة المرور"
+          }
+        ],
+        "theme": "light"
+      },
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+      ],
+      "pageErrors": [],
+      "failedRequests": []
+    }
+  ]
+}

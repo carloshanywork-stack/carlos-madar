@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-15",
+  "scope": "MADAR V3 Android representative photo upload contract and local build verification",
+  "implementation": {
+    "source": [
+      "madar-v3/apps/android/app/src/main/java/com/madar/v3/android/sync/V3SyncTransport.java",
+      "madar-v3/apps/android/app/src/main/java/com/madar/v3/android/sync/SyncQueueWorker.java",
+      "madar-v3/apps/android/app/src/main/java/com/madar/v3/android/security/LocalCipher.java",
+      "madar-v3/apps/android/app/src/main/java/com/madar/v3/android/data/PhotoEntity.java",
+      "madar-v3/apps/android/app/src/main/java/com/madar/v3/android/data/V3Database.java",
+      "madar-v3/apps/android/app/src/main/java/com/madar/v3/android/MainActivity.java"
+    ],
+    "details": [
+      "Upload init fields now match V3 expectedSha256/expectedBytes/displayName, and parses transferId/completedBytes from the server response.",
+      "Retries resume from server-acknowledged bytes and use deterministic UUIDs for upload and link operations.",
+      "A JVM loopback HTTP integration test runs the real V3SyncTransport against a synthetic ServerSocket endpoint: resumes after 29,771 acknowledged bytes, sends the remaining 570,352 bytes as <=256 KiB chunks, completes the transfer, and attaches the image with the explicitly selected after role.",
+      "The user explicitly chooses before/after photo role; it is persisted in Room via additive v1-to-v2 migration and included in the visit link.",
+      "Worker checks the private encrypted path and verifies SHA-256 before and after in-memory AES-GCM decryption; clear bytes are capped at 50 MiB and zeroed after upload.",
+      "The encrypted original remains on the device. Server files remain pending scan and are not downloadable until approved."
+    ]
+  },
+  "verification": {
+    "command": "npm run build:android:local",
+    "status": "PASS",
+    "repUnitTests": "31/31 PASS",
+    "adminUnitTests": "31/31 PASS",
+    "httpLoopbackIntegration": "1/1 PASS per flavor",
+    "debugBuilds": "PASS",
+    "androidTestCompilation": "PASS",
+    "unsignedMinifiedReleaseVariants": "PASS",
+    "artifactReport": "madar-v3/.artifacts/android/android-build.json",
+    "apk": [
+      {
+        "name": "MADAR-REP-3.0.0-rc.0-test.apk",
+        "bytes": 12650109,
+        "sha256": "142127589A9695B1A9F02098E4127B9622900EADEF4C5A125C693F7FBD5B67A3"
+      },
+      {
+        "name": "MADAR-ADMIN-3.0.0-rc.0-test.apk",
+        "bytes": 12650109,
+        "sha256": "9D7AA95F1B2F62FD54CFF230E5CC18F8D29828984E87A8C964E636A4750586C7"
+      }
+    ],
+    "additionalChecks": {
+      "syntax": "183 local modules PASS",
+      "boundaries": "PASS; 3 paths and 3 endpoints blocked",
+      "baseline": "152/152 pre-existing fingerprints match"
+    }
+  },
+  "limitations": [
+    "No Android device or AVD was available; the HTTP upload, Room migration, camera pipeline, Keystore runtime, and process-death retry were not run on-device.",
+    "Android implementation buffers a bounded photo in memory for the existing transfer API; memory pressure on low-RAM hardware is not yet profiled.",
+    "The full Node regression result 208/208 predates this Java/Room-only change; it was not rerun because server/Node sources were unchanged.",
+    "The HTTP loopback server is a synthetic JVM harness; it does not execute on Android or prove integration with the deployed V3 API."
+    "APK files are local test builds, unsigned for distribution, and do not have a versionCode/release registration."
+  ],
+  "phaseStatus": {
+    "card07": "IN_PROGRESS",
+    "card22": "IN_PROGRESS"
+  }
+}

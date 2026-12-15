@@ -1,0 +1,93 @@
+{
+  "mode": "two-independent-in-memory-synthetic-targets",
+  "targets": [
+    {
+      "target": "isolated-memory-target-A",
+      "mappedFixture": {
+        "firstRun": {
+          "imported": 3,
+          "reused": 0,
+          "issues": 0
+        },
+        "replay": {
+          "imported": 0,
+          "reused": 3,
+          "issues": 0
+        }
+      },
+      "reviewCatalog": {
+        "sourceFieldRows": 1889,
+        "catalogTables": 168,
+        "explicitlySupportedSyntheticTables": 3,
+        "reviewOnlyTables": 165,
+        "classifiedAsReviewOnly": 165,
+        "replayedIssueCount": 165,
+        "sensitiveValuesPersisted": false
+      },
+      "targetCounts": {
+        "clients": 1,
+        "machines": 1,
+        "employees": 1,
+        "source_maps": 3,
+        "issues": 165
+      }
+    },
+    {
+      "target": "isolated-memory-target-B",
+      "mappedFixture": {
+        "firstRun": {
+          "imported": 3,
+          "reused": 0,
+          "issues": 0
+        },
+        "replay": {
+          "imported": 0,
+          "reused": 3,
+          "issues": 0
+        }
+      },
+      "reviewCatalog": {
+        "sourceFieldRows": 1889,
+        "catalogTables": 168,
+        "explicitlySupportedSyntheticTables": 3,
+        "reviewOnlyTables": 165,
+        "classifiedAsReviewOnly": 165,
+        "replayedIssueCount": 165,
+        "sensitiveValuesPersisted": false
+      },
+      "targetCounts": {
+        "clients": 1,
+        "machines": 1,
+        "employees": 1,
+        "source_maps": 3,
+        "issues": 165
+      }
+    }
+  ],
+  "independentRebuildsMatch": true,
+  "historicalSnapshotAvailable": false,
+  "realHistoricalReconciliationVerified": false,
+  "sourceData": "synthetic fixtures only; no filesystem paths, URLs, databases or secrets accepted",
+  "focusedTests": {
+    "command": "node --test test/migration/synthetic-import.test.mjs test/migration/source-review-catalog.test.mjs test/migration/migration-plan-review.test.mjs",
+    "tests": 6,
+    "passed": 6,
+    "failed": 0,
+    "skipped": 0
+  },
+  "fullSuite": {
+    "command": "npm test -- --test-concurrency=1",
+    "tests": 171,
+    "passed": 171,
+    "failed": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "postgresSchema": "154 tables / 1290 columns / 1917 constraints / 347 indexes"
+  },
+  "checks": {
+    "syntax": "156 modules PASS",
+    "boundaries": "PASS; bind 127.0.0.1:4174; 3 blocked paths and 3 blocked endpoints",
+    "baseline": "152 pre-existing path fingerprints match"
+  },
+  "limitation": "Historical snapshot and approved source mappings are unavailable; real historical reconciliation is not verified. Per DB-02, the synthetic migration tooling and fixtures were tested without accessing V2 or Ubuntu."
+}

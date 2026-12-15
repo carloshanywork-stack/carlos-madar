@@ -1,0 +1,29 @@
+{
+  "status": "BLOCKED_RUNTIME_NOT_EXECUTED",
+  "date": "2026-12-14",
+  "scope": "Current SQLCipher Room source only; synthetic instrumentation source compiled; no V2, API, or server connection",
+  "compile": {
+    "status": "PASS",
+    "task": "compileRepDebugAndroidTestJavaWithJavac",
+    "testMethods": 4,
+    "buildAtUtc": "2026-12-14T09:30:13.1964593Z"
+  },
+  "runtime": {
+    "status": "NOT_RUN",
+    "device": null,
+    "reason": "Mobile Dev returned no discoverable Android devices for the V3-local SDK/AVD; runtime/device testing remains pending."
+  },
+  "historical": {
+    "report": "android-instrumentation-test-pre-sqlcipher.json",
+    "status": "PASS",
+    "passed": 2,
+    "failed": 0,
+    "note": "Evidence belongs to the pre-SQLCipher Room implementation and does not verify the current database-encryption code."
+  },
+  "tests": [
+    "Room on-disk header is not the plain SQLite header and the wrapped key reopens the database",
+    "Corrupted wrapped-key metadata fails closed",
+    "Visit upsert preserves photo children and transaction rollback",
+    "AES-GCM photo round-trip and tamper rejection"
+  ]
+}

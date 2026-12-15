@@ -1,0 +1,146 @@
+{
+  "delivery": {
+    "sourceFiles": 212,
+    "path": "C:\\Users\\Carlos.wok\\Desktop\\MADAR-V3-DELIVERY",
+    "manifestPendingRefresh": false,
+    "files": 328,
+    "manifestEntries": 328
+  },
+  "head": "7bf30cbe1a9601fa09958481f91f84aa589a13bc",
+  "finalState": {
+    "ubuntuConnected": false,
+    "v2Connected": false,
+    "productionCutover": false,
+    "stageCommitPush": false
+  },
+  "commands": [
+    {
+      "status": "passed",
+      "skipped": 0,
+      "pass": 155,
+      "fail": 0,
+      "name": "npm test -- --test-concurrency=1",
+      "durationMs": 133811
+    },
+    {
+      "status": "passed",
+      "name": "npm run check:db-schema",
+      "pass": 1,
+      "fail": 0
+    },
+    {
+      "status": "passed",
+      "name": "npm run check:syntax",
+      "modules": 145
+    },
+    {
+      "status": "passed",
+      "name": "npm run verify:boundaries",
+      "apiBind": "127.0.0.1:4174",
+      "blockedEndpoints": 3,
+      "blockedPaths": 3
+    },
+    {
+      "status": "passed",
+      "name": "npm run rehearse:migration",
+      "firstImported": 3,
+      "secondReused": 3,
+      "issues": 0,
+      "mode": "synthetic in-memory only"
+    },
+    {
+      "status": "passed",
+      "name": "npm run rehearse:recovery:local",
+      "schema": {
+        "tables": 155,
+        "columns": 1292,
+        "constraints": 1920,
+        "indexes": 348
+      },
+      "cleanup": "verified",
+      "evidence": "previous local rehearsal"
+    },
+    {
+      "status": "passed",
+      "name": "npm run rehearse:web-ui:local",
+      "desktop": "1440x960",
+      "mobile": "390x844",
+      "screenshots": 11,
+      "browserErrors": 0,
+      "evidence": "previous local rehearsal; UI sources unchanged"
+    },
+    {
+      "status": "passed",
+      "name": "npm run build:android:local",
+      "builtAtUtc": "2026-12-14T09:47:49.4747066Z",
+      "repAndAdminDebug": true,
+      "androidTestCompilation": true,
+      "releaseUnsigned": true,
+      "sqlcipherNativeAbis": [
+        "arm64-v8a",
+        "armeabi-v7a",
+        "x86",
+        "x86_64"
+      ]
+    },
+    {
+      "status": "blocked",
+      "name": "Android instrumentation runtime",
+      "compiledTestMethods": 4,
+      "runtime": "not run",
+      "reason": "Mobile Dev did not discover the V3-local emulator"
+    },
+    {
+      "status": "blocked",
+      "name": "Android UI smoke after SQLCipher change",
+      "screenshots": 0,
+      "reason": "Mobile Dev did not discover the V3-local emulator; old screenshots are pre-sqlcipher"
+    },
+    {
+      "status": "passed",
+      "name": "Windows source and packaged smoke",
+      "installerTested": false,
+      "installerSigned": false,
+      "evidence": "previous local rehearsal"
+    },
+    {
+      "status": "passed",
+      "name": "verify-baseline.mjs",
+      "total": 152,
+      "matched": 152
+    },
+    {
+      "status": "passed",
+      "name": "Card04 synthetic migration plan review",
+      "test": "test/migration/migration-plan-review.test.mjs",
+      "pass": 1,
+      "fail": 0,
+      "sourceTables": 20,
+      "sourceRows": 34,
+      "firstRunIssues": 34,
+      "replayDuplicateIssues": 0,
+      "imported": 0,
+      "sourceMaps": 0,
+      "mode": "PGlite in-memory; review-only fixture"
+    }
+  ],
+  "status": "partial_with_release_blockers",
+  "note": "Card04 historic source snapshot and owner-approved mappings remain unavailable; new 20-table/34-row PGlite review test proves safe quarantine and replay only. Android Room builds with SQLCipher 4.21.0; runtime instrumentation/UI smoke for the current APK is blocked because Mobile Dev cannot see the V3-local AVD. Packaged Electron safeStorage runtime reopen passed with an empty queue in an isolated profile. Dependent phases and §13 acceptance remain incomplete.",
+  "baseline": {
+    "total": 152,
+    "matched": 152
+  },
+  "capturedAtUtc": "2026-12-14T10:27:39Z",
+  "branch": "feat/cloud-neon-vercel",
+  "validation": {
+    "sourceMirrorMatches": 212,
+    "sourceMirrorMissing": 0,
+    "sourceMirrorExtra": 0,
+    "sourceMirrorMismatches": 0,
+    "brokenMarkdownLinks": 0,
+    "forbiddenFiles": 0,
+    "emptyFiles": 0,
+    "manifestMismatches": 0
+  },
+  "card04Evidence": "evidence/card04-migration-plan-review-2026-12-14.json"
+}

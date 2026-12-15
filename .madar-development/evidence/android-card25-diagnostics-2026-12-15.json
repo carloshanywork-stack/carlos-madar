@@ -1,0 +1,62 @@
+{
+  "date": "2026-12-15",
+  "card": "25",
+  "status": "IN_PROGRESS",
+  "scope": "Android diagnostics report and manual Save As preview/export slice for rep/admin",
+  "changes": [
+    "Added Android rep and admin diagnostic entry points with allowlisted error codes, app/device versions, local storage and resource summary, optional pending count, and role-specific screen code.",
+    "Optional free text requires an explicit user review checkbox and is redacted for credentials/tokens, URLs, email, Windows/UNC/Unix/Android local paths, coordinate pairs, currency, IP addresses, and remaining numbers.",
+    "Preview is shown as text before ACTION_CREATE_DOCUMENT; JSON is written only to the user-selected document URI. No screenshots, attachments, upload, or automatic external send."
+  ],
+  "verification": {
+    "androidDiagnosticUnitTests": "4/4 PASS per flavor; covered allowlist, sensitive sentinels including /data/user paths, reviewed-text gate, unknown counters, and invalid/oversized input",
+    "androidUnitTests": "19/19 PASS for repDebugUnitTest and 19/19 PASS for adminDebugUnitTest",
+    "androidBuild": "PASS: rep/admin debug APKs, rep AndroidTest compilation, and unsigned minified release variants",
+    "apkArtifacts": [
+      {
+        "file": "MADAR-REP-3.0.0-rc.0-card25-debug.apk",
+        "sha256": "020965EEBF3A7B20D9D5984154160D325A20A67EF64947B5DFE87088F7CCEBA1",
+        "role": "rep",
+        "bytes": 12650109
+      },
+      {
+        "file": "MADAR-ADMIN-3.0.0-rc.0-card25-debug.apk",
+        "sha256": "88E528B0CBF9E14BA7782A2815680315BA5B5BE1708F89259160C0F4B1822D26",
+        "role": "admin",
+        "bytes": 12650109
+      }
+    ],
+    "releaseVariants": [
+      {
+        "Role": "rep",
+        "File": "rep\\release\\app-rep-release-unsigned.apk",
+        "Bytes": 8073808,
+        "SHA256": "64B77BAC31C934DB7A70101757BEC15161A9C5E07D34BB2114933587E43C6D15",
+        "Signed": false,
+        "Packaged": false
+      },
+      {
+        "Role": "admin",
+        "File": "admin\\release\\app-admin-release-unsigned.apk",
+        "Bytes": 8057428,
+        "SHA256": "EF501497C5616C93263D1F1C45CD8A5102874E897513BE87E8DC611DE09827E5",
+        "Signed": false,
+        "Packaged": false
+      }
+    ],
+    "deviceDiscovery": "Mobile Dev connected but returned devices=[]; no AVD or Android device available",
+    "runtime": "NOT RUN: diagnostic screen, ACTION_CREATE_DOCUMENT, Room/SQLCipher, GPS, instrumentation, and current APK UI were not exercised on a device"
+  },
+  "limitations": [
+    "Manual native document picker and write flow are compile/unit verified only; no Android device runtime was available.",
+    "The free-text review checkbox is a user attestation; arbitrary personal names are not automatically detected.",
+    "Card25 also requires admin issue tracking/resolution, device registration, distribution and optional updates; these remain incomplete.",
+    "Card22/23, Android runtime and §13 acceptance remain incomplete."
+  ],
+  "protection": {
+    "androidV2OrUbuntuConnected": false,
+    "v2FilesChangedByThisWork": false,
+    "productionCutover": false,
+    "stagedCommittedOrPushed": false
+  }
+}

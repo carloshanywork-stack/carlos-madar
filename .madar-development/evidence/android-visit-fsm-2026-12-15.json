@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-15",
+  "status": "PARTIAL_VERIFIED",
+  "scope": "MADAR V3 Android local visit state transitions and visible outcomes",
+  "changes": [
+    "Added VisitTransitionPolicy to allow only planned → in_progress with visit.started and in_progress → completed with visit.completed plus one of service_completed, access_blocked, or follow_up_required.",
+    "Restricted local visit creation to a single planned/not_started insert; existing visits cannot be overwritten through a general-purpose upsert.",
+    "Policy rejects skipped/reopened transitions, mismatched operation targets, altered visit identity/open time/server version, invalid close times, and unexpected edits during visit start.",
+    "Replaced direct visit upsert with a Room transaction that reads the persisted status, compares it to the status shown by the caller, validates the transition, then writes both the visit and encrypted queued operation atomically. A stale screen or failed queue insert leaves both unchanged.",
+    "Separated Arabic visit outcomes so blocked access and follow-up do not appear as completed maintenance.",
+    "Extended Room instrumentation coverage for stale-state rejection and rollback."
+  ],
+  "verification": {
+    "repDebugUnitTests": "15/15 PASS: 7 location-quality tests, 5 visit-policy tests, and 3 status-label tests",
+    "adminDebugUnitTests": "15/15 PASS: shared local policy tests run against this flavor",
+    "build": "PASS: unit tests, rep/admin debug, rep AndroidTest compilation, and unsigned minified rep/admin release variants",
+    "androidInstrumentation": "Four Room instrumentation methods compiled; none executed because Mobile Dev returned devices=[]",
+    "repTestApk": {
+      "bytes": 12650109,
+      "sha256": "B703ECFAE2C957036CFBD9C7439573157EA8C3B0E320CE35160C9A2BA6A630A0"
+    },
+    "adminTestApk": {
+      "bytes": 12650109,
+      "sha256": "E390E759C7B36E0BCAABD8AFDE8EEC254ABC30A74569D8F3C12CF4A9BD093C77"
+    },
+    "mobileDevDeviceDiscovery": "No Android device or AVD was available"
+  },
+  "limitations": [
+    "Unit tests and compilation do not verify SQLCipher/Room runtime, UI, camera, foreground GPS, device interruption, or upgrade behavior.",
+    "Android authentication, API transport, and sync remain unbound; the worker still sends no network request.",
+    "Card22 remains IN_PROGRESS, Card04 still lacks a permitted historic source snapshot and approved mappings, and no release candidate or production deployment is claimed."
+  ],
+  "protection": {
+    "ubuntuConnected": false,
+    "v2FilesChangedByThisWork": false,
+    "productionCutover": false,
+    "stagedCommittedOrPushed": false
+  }
+}

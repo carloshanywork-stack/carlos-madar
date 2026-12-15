@@ -1,0 +1,50 @@
+{
+  "date": "2026-12-14",
+  "package": "C:/Users/Carlos.wok/Desktop/MADAR-V3-DELIVERY",
+  "status": "PARTIAL_REVIEW_PACKAGE",
+  "validation": {
+    "filesExcludingManifest": 375,
+    "sha256ManifestEntries": 375,
+    "sourceFiles": 214,
+    "sourceMirrorMismatches": 0,
+    "brokenRelativeMarkdownLinks": 0,
+    "emptyFiles": 0,
+    "prohibitedFiles": 0
+  },
+  "verificationResults": {
+    "nodeSuite": "157/157 PASS, 0 failed, 0 skipped",
+    "localPostgreSqlIntegration": "PASS, 154 tables / 1290 columns / 1917 constraints / 347 indexes",
+    "syntax": "147 local modules PASS",
+    "boundaries": "PASS",
+    "windowsSourceSmoke": "PASS; app-owned API reports AUTH_NOT_CONFIGURED safely",
+    "windowsPackagedSmoke": "PASS; app-owned API reports AUTH_NOT_CONFIGURED safely",
+    "windowsBuild": "PASS; x64 NSIS installer is unsigned",
+    "baseline": "152/152 pre-existing path fingerprints match"
+  },
+  "windowsInstaller": {
+    "path": "01-WINDOWS/MADAR-V3-Setup.exe",
+    "bytes": 142068186,
+    "sha256": "DD3694E87CA846A51C0A93017A9362170429774E10AD0E67A016A869F08970A4",
+    "signed": false,
+    "installerExecutionTested": false
+  },
+  "includedEvidence": [
+    "windows-auth-slice-2026-12-14.json",
+    "delivery-validation-2026-12-14.json",
+    "windows-safe-storage-runtime-2026-12-14.json",
+    "Android build and historical pre-SQLCipher reports, clearly labeled",
+    "current MADAR V3 source mirror and tracking records"
+  ],
+  "limitations": [
+    "Card04 has no permitted historical source snapshot or approved mapping decisions.",
+    "The Windows package has no configured authentication/database integration and the local API returns AUTH_NOT_CONFIGURED.",
+    "Android SQLCipher runtime requires a device/emulator available through Mobile Dev; §13 acceptance and remaining cards are incomplete.",
+    "This is not a release candidate ready for operational comparison and does not authorize production cutover."
+  ],
+  "protection": {
+    "ubuntuConnected": false,
+    "v2Changed": false,
+    "productionCutover": false,
+    "stagedCommittedOrPushed": false
+  }
+}
