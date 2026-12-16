@@ -1007,6 +1007,52 @@ export function createApiHandler(env = process.env, integrations = {}) {
       }
       return;
     }
+    if (request.url?.startsWith('/api/v3/admin/releases')) {
+      try {
+        const url = new URL(request.url, 'http://127.0.0.1');
+        if (typeof integrations.resolvePrincipal !== 'function') {
+          throw new DomainError('RELEASES_NOT_CONFIGURED', 503, 'إدارة الإصدارات مش متاحة في بيئة الاختبار المحلية.');
+        }
+        const principal = await integrations.resolvePrincipal(request);
+        if (!principal) throw new DomainError('UNAUTHENTICATED', 401, 'سجّل الدخول الأول.');
+        if (request.method === 'GET' && url.pathname === '/api/v3/admin/releases') {
+          if (typeof integrations.listAdminReleases !== 'function') {
+            throw new DomainError('RELEASES_NOT_CONFIGURED', 503, 'إدارة الإصدارات مش متاحة في بيئة الاختبار المحلية.');
+          }
+          const filters = {};
+          for (const name of ['cursor', 'limit', 'status', 'appCode']) {
+            const values = url.searchParams.getAll(name);
+            if (values.length > 1) throw new DomainError('INVALID_RELEASE_FILTER', 400, 'فلتر سجل الإصدارات غير صالح.');
+            if (values.length === 1) filters[name] = name === 'limit' ? Number(values[0]) : values[0];
+          }
+          for (const name of url.searchParams.keys()) {
+            if (!['cursor', 'limit', 'status', 'appCode'].includes(name)) {
+              throw new DomainError('INVALID_RELEASE_FILTER', 400, 'فلتر سجل الإصدارات غير صالح.');
+            }
+          }
+          sendJson(response, 200, await integrations.listAdminReleases(principal, filters));
+        } else if (request.method === 'POST' && url.pathname === '/api/v3/admin/releases') {
+          if (url.searchParams.size > 0) {
+            throw new DomainError('INVALID_RELEASE_FILTER', 400, 'طلب إنشاء الإصدار لا يقبل فلاتر.');
+          }
+          if (typeof integrations.createAdminRelease !== 'function') {
+            throw new DomainError('RELEASES_NOT_CONFIGURED', 503, 'إدارة الإصدارات مش متاحة في بيئة الاختبار المحلية.');
+          }
+          sendJson(response, 201, await integrations.createAdminRelease(principal, await readJsonBody(request)));
+        } else {
+          const match = new RegExp('^/api/v3/admin/releases/(' + UUID_PATH_RE + ')/status$', 'i').exec(url.pathname);
+          if (request.method !== 'PATCH' || !match || url.searchParams.size > 0
+              || typeof integrations.changeAdminReleaseStatus !== 'function') {
+            throw new DomainError('NOT_FOUND', 404, 'المسار مش موجود.');
+          }
+          sendJson(response, 200, await integrations.changeAdminReleaseStatus(principal, match[1], await readJsonBody(request)));
+        }
+      } catch (error) {
+        const safe = toApiError(error, randomUUID());
+        sendJson(response, safe.status, safe.body);
+      }
+      return;
+    }
     if (request.method === 'GET' && request.url?.startsWith('/api/v3/admin/audit')) {
       try {
         const url = new URL(request.url, 'http://127.0.0.1');

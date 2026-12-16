@@ -1,5 +1,13 @@
 # MADAR V3 — نتائج الاختبارات
 
+## 2026-12-16 — إدارة الإصدارات ومعاينة Vercel الثابتة
+- `node --test --test-concurrency=1`: **218/218 PASS**، 0 failed/skipped (390013ms). تشمل tests جديدة لخدمة إدارة الإصدارات وAPI الأدمن.
+- `npm run check:syntax`: **189 local modules PASS**؛ `npm run verify:boundaries`: **PASS**.
+- بروفة static preview عبر Playwright: **29 حالة PASS** (desktop 1440×960 وmobile 390×844)، تشمل كل أقسام الدليل والمخزون والصيانة/GPS والمالية والورشة، تفاصيل مسير الرواتب وملف الموظف ومراكز التكلفة، الصحة وتبويبات الأدمن؛ RTL، 0 horizontal overflow، 0 browser/page/HTTP errors. الدليل `evidence/vercel-static-preview-rehearsal-2026-12-16.json`.
+- `node ..\\.madar-development\\verify-baseline.mjs`: fingerprints لم تسجل تغييرات، لكن check انتهى بـ`HEAD changed from baseline` لأن expected `7bf30cbe…` والحالي `30f171145…`. لم يُعدّل baseline تلقائيًا.
+- لا API/DB أو بيانات واقعية في بروفة المعاينة. لم تُستخدم المعاينة لإثبات سلوك الأعمال أو تخزين عمليات.
+- محاولة Vercel CLI `deploy --temporary --yes --json`: **BLOCKED قبل الإنشاء** بسبب `login_required` (saved login expired)، ولم يصدر URL.
+
 ## 2026-12-15 — ترشيح تذبذب GPS وخدمة وحدة الويب
 - `node --test test/api/web-assets.test.mjs test/maintenance/gps-track-presentation.test.mjs`: **8/8 PASS** (خدمة الأصول 5 + وحدة GPS 3).
 - `npm test -- --test-concurrency=1`: **213/213 PASS** (0 fail/skip، 308977ms).

@@ -198,6 +198,7 @@ async function main() {
     [randomUUID(), gpsSessionId, gpsDeviceId, randomUUID(), cairoServiceDate, String(secondsOffset), latitude, longitude]);
   }
   let gpsTrackEvidence = null;
+  let releaseManagementEvidence = null;
 
   await page.keyboard.press('Control+k');
   assert.equal(await page.locator('#directory-search').evaluate((element) => document.activeElement === element), true,
@@ -392,6 +393,105 @@ async function main() {
   assert.doesNotMatch(historyText, /synthetic_secret_1234/, 'audit history should not expose credentials from the resolution note');
   screenshots.push({ view: 'admin-diagnostic-history', ...(await capture(page, 'admin-diagnostic-history-desktop')) });
 
+  await page.getByRole('tab', { name: 'الإصدارات' }).click();
+  await page.locator('#admin-release-status').waitFor({ state: 'visible' });
+  await page.locator('#results .empty-state').waitFor({ state: 'visible' });
+  screenshots.push({ view: 'admin-releases-empty', ...(await capture(page, 'admin-releases-empty-desktop')) });
+  await page.locator('#create-button').click();
+  await page.locator('#field-appCode').waitFor({ state: 'visible' });
+  await page.locator('#field-appCode').selectOption('windows');
+  await page.locator('#field-sourceTreeDirty').selectOption('false');
+  await page.locator('#field-versionCode').fill('30100');
+  await page.locator('#field-versionName').fill('3.1.0');
+  await page.locator('#field-sourceRevision').fill('30f171145cd2');
+  await page.locator('#field-artifactSha256').fill('a'.repeat(64));
+  await page.locator('#field-signerCertificateSha256').fill('b'.repeat(64));
+  await page.locator('#field-targetPlatform').selectOption('windows-x64');
+  await page.locator('#field-schemaVersion').fill('12');
+  await page.locator('#field-optionalUpdate').check();
+  const createReleaseResponsePromise = page.waitForResponse((response) => response.request().method() === 'POST'
+    && new URL(response.url()).pathname === '/api/v3/admin/releases');
+  const createRefreshPromise = page.waitForResponse((response) => response.request().method() === 'GET'
+    && new URL(response.url()).pathname === '/api/v3/admin/releases');
+  await page.locator('#submit-record').click();
+  const createReleaseResponse = await createReleaseResponsePromise;
+  assert.equal(createReleaseResponse.status(), 201);
+  const createdRelease = await createReleaseResponse.json();
+  assert.equal(createdRelease.status, 'draft');
+  assert.equal(createdRelease.versionCode, 30100);
+  assert.equal(await (await createRefreshPromise).status(), 200);
+  await page.waitForLoadState('networkidle');
+  await page.locator('.conflict-card h3').getByText('Windows · 3.1.0 (#30100)', { exact: true }).waitFor({ state: 'visible' });
+  await page.locator('.conflict-state').getByText('مسودة', { exact: true }).waitFor({ state: 'visible' });
+  assert.match(await page.locator('.conflict-card').innerText(), /windows-x64 · مخطط 12 · تحديث اختياري/);
+  screenshots.push({ view: 'admin-release-draft', ...(await capture(page, 'admin-release-draft-desktop')) });
+
+  await page.locator('.conflict-card').getByRole('button', { name: 'إتاحة للاختبار' }).click();
+  await page.locator('#field-reason').waitFor({ state: 'visible' });
+  await page.locator('#field-reason').fill('اكتمل الفحص المحلي في البروفة الصناعية');
+  const releaseStatusResponsePromise = page.waitForResponse((response) => response.request().method() === 'PATCH'
+    && new URL(response.url()).pathname === `/api/v3/admin/releases/${createdRelease.id}/status`);
+  const statusRefreshPromise = page.waitForResponse((response) => response.request().method() === 'GET'
+    && new URL(response.url()).pathname === '/api/v3/admin/releases');
+  await page.locator('#submit-record').click();
+  const releaseStatusResponse = await releaseStatusResponsePromise;
+  assert.equal(releaseStatusResponse.status(), 200);
+  const updatedRelease = await releaseStatusResponse.json();
+  assert.equal(updatedRelease.status, 'test_available');
+  assert.equal(await (await statusRefreshPromise).status(), 200);
+  await page.waitForLoadState('networkidle');
+  await page.locator('.conflict-state').getByText('متاح للاختبار', { exact: true }).waitFor({ state: 'visible' });
+
+  const statusFilterPromise = page.waitForResponse((response) => response.request().method() === 'GET'
+    && new URL(response.url()).pathname === '/api/v3/admin/releases'
+    && new URL(response.url()).searchParams.get('status') === 'test_available');
+  await page.locator('#admin-release-status').selectOption('test_available');
+  assert.equal(await (await statusFilterPromise).status(), 200);
+  await page.locator('#results .conflict-card').getByText('Windows · 3.1.0 (#30100)', { exact: true }).waitFor({ state: 'visible' });
+  const appFilterPromise = page.waitForResponse((response) => response.request().method() === 'GET'
+    && new URL(response.url()).pathname === '/api/v3/admin/releases'
+    && new URL(response.url()).searchParams.get('status') === 'test_available'
+    && new URL(response.url()).searchParams.get('appCode') === 'windows');
+  await page.locator('#admin-release-app').selectOption('windows');
+  assert.equal(await (await appFilterPromise).status(), 200);
+  screenshots.push({ view: 'admin-release-available', ...(await capture(page, 'admin-release-available-desktop')) });
+  const resetFilterPromise = page.waitForResponse((response) => response.request().method() === 'GET'
+    && new URL(response.url()).pathname === '/api/v3/admin/releases'
+    && !new URL(response.url()).searchParams.has('status')
+    && !new URL(response.url()).searchParams.has('appCode'));
+  await page.locator('#admin-release-status').selectOption('all');
+  await page.locator('#admin-release-app').selectOption('all');
+  assert.equal(await (await resetFilterPromise).status(), 200);
+
+  const releaseAuditPromise = page.waitForResponse((response) => response.request().method() === 'GET'
+    && new URL(response.url()).pathname === '/api/v3/admin/audit'
+    && new URL(response.url()).searchParams.get('entityType') === 'release');
+  await page.locator('.conflict-card').getByRole('button', { name: 'عرض سجل التغييرات' }).click();
+  assert.equal(await (await releaseAuditPromise).status(), 200);
+  await page.locator('.audit-card').first().waitFor({ state: 'visible' });
+  assert.equal(await page.locator('.audit-card').count(), 2, 'a release draft and its test availability must both be audited');
+  const releaseAuditText = await page.locator('.audit-list').innerText();
+  assert.match(releaseAuditText, /release\.status_changed/);
+  assert.match(releaseAuditText, /release\.created/);
+  assert.match(releaseAuditText, /إصدار/);
+  screenshots.push({ view: 'admin-release-history', ...(await capture(page, 'admin-release-history-desktop')) });
+  const releaseRows = await testPool.query('SELECT id, app_code, version_code, version_name, status FROM releases WHERE id=$1', [createdRelease.id]);
+  const releaseTargets = await testPool.query('SELECT platform, schema_version, optional_update FROM release_targets WHERE release_id=$1', [createdRelease.id]);
+  const releaseAuditActions = await testPool.query(`
+    SELECT action FROM audit_log WHERE entity_type='release' AND entity_id=$1 ORDER BY occurred_at ASC
+  `, [createdRelease.id]);
+  releaseManagementEvidence = {
+    releaseId: createdRelease.id,
+    appCode: releaseRows.rows[0]?.app_code,
+    versionCode: Number(releaseRows.rows[0]?.version_code),
+    versionName: releaseRows.rows[0]?.version_name,
+    finalStatus: releaseRows.rows[0]?.status,
+    target: releaseTargets.rows[0] ?? null,
+    auditActions: releaseAuditActions.rows.map((row) => row.action),
+    filtersExercised: ['status=test_available', 'status=test_available&appCode=windows', 'reset'],
+    transitionReason: 'اكتمل الفحص المحلي في البروفة الصناعية'
+  };
+
   const installationId = await page.evaluate(() => localStorage.getItem('madar-v3-web-installation'));
   assert.ok(installationId, 'the synthetic admin should retain its isolated web device id');
   const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, locale: 'ar-EG' });
@@ -421,9 +521,10 @@ async function main() {
     capturedAt: new Date().toISOString(),
     status: 'passed',
     environment: 'temporary synthetic V3 PostgreSQL database; API bound to 127.0.0.1:4174; no external services',
-    checks: ['first-admin setup', 'login', 'empty maintenance directory', 'Ctrl+K search focus', 'dark theme', 'reports screen', 'GPS screen with presentation-only jitter collapse and signal gap split', 'inventory screen', 'admin users screen', 'manual diagnostic import', 'diagnostic resolution and audit history', 'isolated encrypted file indexing', 'real local Defender AMSI scan and accepted state', 'mobile navigation', 'Arabic RTL and no horizontal overflow'],
+    checks: ['first-admin setup', 'login', 'empty maintenance directory', 'Ctrl+K search focus', 'dark theme', 'reports screen', 'GPS screen with presentation-only jitter collapse and signal gap split', 'inventory screen', 'admin users screen', 'manual diagnostic import', 'diagnostic resolution and audit history', 'release management draft creation, test availability, filters, and audit history', 'isolated encrypted file indexing', 'real local Defender AMSI scan and accepted state', 'mobile navigation', 'Arabic RTL and no horizontal overflow'],
     contentReviewEvidence,
     gpsTrackEvidence,
+    releaseManagementEvidence,
     screenshots,
     browserErrors: errors
   };

@@ -1,0 +1,212 @@
+{
+  "result": "PASS",
+  "generatedAt": "2026-12-16T16:12:42.149Z",
+  "previewDirectory": "madar-v3/.artifacts/vercel-preview",
+  "dataMode": "synthetic-only; no API server or database",
+  "checks": [
+    {
+      "label": "auto-login + directory",
+      "title": "العملاء",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "directory المناطق",
+      "title": "المناطق",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "directory المواقع",
+      "title": "المواقع",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "directory الماكينات",
+      "title": "الماكينات",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "inventory stock",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "inventory العُهد",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "inventory بواقي الألواح",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "inventory الحركات",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "maintenance reports",
+      "title": "تقارير الصيانة الشهرية",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "GPS sessions",
+      "title": "GPS والمسارات",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "GPS route proposal",
+      "title": "GPS والمسارات",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "dashboard",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "quotations",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "invoices",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "payroll",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "payroll run detail",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "payroll employee file",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "payroll cost centers",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "treasury",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "profitability report",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "workshop",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "health center",
+      "title": "",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "admin الأجهزة",
+      "title": "الأجهزة",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "admin التعارضات",
+      "title": "تعارضات المزامنة",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "admin الاعتمادات",
+      "title": "اعتمادات العمليات",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "admin تقارير التشخيص",
+      "title": "تقارير التشخيص",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "admin الإصدارات",
+      "title": "سجل الإصدارات",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "admin سجل النشاط",
+      "title": "سجل النشاط",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "dir": "rtl"
+    },
+    {
+      "label": "mobile directory",
+      "title": "العملاء",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "dir": "rtl"
+    }
+  ],
+  "browserErrors": []
+}

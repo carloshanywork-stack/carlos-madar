@@ -1,5 +1,12 @@
 # MADAR V3 — سجل التقدم
 
+## 2026-12-16 — Card25 إدارة الإصدارات + معاينة Vercel static
+- أُضيفت خدمة/مسارات/واجهة لإدارة `releases` و`release_targets` عبر `devices.manage` الموجودة. التحقق من انتقالات الحالة ومتطلبات الهدف والبصمة يتم قبل الإتاحة؛ لا تعديل schema أو migrations أو بيانات قاعدة فعلية.
+- `scripts/build-vercel-preview.mjs` ينسخ واجهة V3 إلى `.artifacts/vercel-preview` ويضيف شريط تحذير وmock محليًا لكل `/api/v3/*`. كل الاستجابات صناعية؛ عمليات الكتابة لا تحفظ. نموذج الدخول يُملأ ويُرسل تلقائيًا للعرض.
+- full serial suite **218/218 PASS**؛ `check:syntax` **189 modules PASS**؛ `verify:boundaries` PASS. Playwright static preview **29 حالة PASS**، وتشمل payroll run detail/employee file/cost centers، RTL، **0 overflow / 0 browser errors**؛ الدليل `evidence/vercel-static-preview-rehearsal-2026-12-16.json`.
+- baseline verifier توقّف على mismatch للـHEAD فقط: baseline يشير إلى `7bf30cbe…` بينما checkout على `30f171145…`. لا تغييرات fingerprint أبلغ عنها؛ لم أُعد كتابة baseline لتجاوز اختلاف التاريخ.
+- محاولة النشر المؤقتة انتهت بـ`login_required` قبل إنشاء deployment؛ يلزم تسجيل دخول مالك Vercel. عند نجاحها يكون الرابط مؤقتًا (60 دقيقة) ويحتاج claim. لا API/DB أو حفظ فعلي ولا نشر دائم بلا تسجيل/claim.
+
 ## 2026-12-15 — ترشيح تذبذب GPS للعرض + خدمة وحدة الويب
 - أُضيفت وحدة `gps-track-presentation.mjs` (haversine، تقسيم فجوة >300 ثانية، تجميع نقاط <12 متر داخل كل مقطع) وطبقت داخل `renderGpsTrack` للعرض فقط. صف الجلسة وAPI يبقيان على البيانات الخام دون تعديل؛ النقاط تُرجع كمراجع أصلية.
 - أُصلح سبب فشل بروفة UI: الوحدة الجديدة لم تكن في قائمة `WEB_ASSETS` الثابتة ففشل تحميل وحدة `app.mjs` بالكامل. سُجلت الوحدة، وأضيف اختبار regression يجلب كل relative import في `app.mjs` ويتأكد أنه يُخدم بـ200 + JavaScript + nosniff.

@@ -1,5 +1,13 @@
 # MADAR V3 — تسليم العمل والاستئناف
 
+## أحدث نقطة — 2026-12-16، Card25 releases ومعاينة static
+- شريحة إدارة الإصدارات مربوطة بالجداول الموجودة `releases` و`release_targets` وبصلاحية `devices.manage` الحالية؛ لا schema/migration/data changes. الاختبارات الجديدة للخدمة وAPI جزء من suite.
+- build preview: `madar-v3/scripts/build-vercel-preview.mjs` ← `.artifacts/vercel-preview`; شريط RTL يعلن بوضوح أن كل البيانات صناعية. الـshim لا يتصل بالخادم أو DB ولا يحتفظ بأي write.
+- التحقق: suite كاملة **218/218 PASS**، syntax **189 modules PASS**، boundaries PASS، Playwright static preview **29 check PASS / 0 errors / 0 horizontal overflow** بما فيها تفاصيل الرواتب/ملف الموظف/مراكز التكلفة، والدليل `evidence/vercel-static-preview-rehearsal-2026-12-16.json`.
+- baseline: fingerprints السابقة لم تُظهر فرقًا، لكن verifier فشل بسبب أن SHA الـHEAD المثبت فيه `7bf30cbe…` أقدم من checkout الحالي `30f171145…`. لا تُغيّر baseline لمجرد إسكات التنبيه دون قرار واعٍ.
+- Card25 تظل IN_PROGRESS كبطاقة كلية (تسجيل الأجهزة/توزيع التحديثات/Android runtime واعتماديات 21–24 مفتوحة). Card04 ما زالت محجوبة بمصدر تاريخي/مصفوفة معتمدة. Android بلا جهاز، LAN/NSIS التفاعلي والسياسات المالية غير محسومة. لا تدّعِ V3 كاملة أو RC تشغيلية.
+- محاولة Vercel CLI رجعت `login_required` (saved login expired)، ولم تنشئ deployment أو URL. أعد تسجيل الدخول من حساب المالك ثم أعد `vercel deploy ... --temporary --yes --json`؛ تحقق من الرابط الحي وبلغ المالك بضرورة claim خلال 60 دقيقة للحفاظ عليه.
+
 ## أحدث نقطة — 2026-12-15، ترشيح تذبذب GPS للعرض وإصلاح خدمة الوحدة
 - أُضيف `madar-v3/apps/web/assets/gps-track-presentation.mjs` ويُستخدم في `renderGpsTrack` للعرض فقط: التقسيم عند فجوة >300ث ثم تجميع نقاط التذبذب <12م لكل مقطع دون تعديل النقاط الأصلية. `apps/api/server.mjs` أصبح يخدم `/assets/gps-track-presentation.mjs` من allowlist الثابت.
 - سبب فشل بروفة الويب الأولى كان 404 للوحدة الجديدة فعطل تحميل module graph قبل نموذج أول أدمن. أضيف اختبار regression يجلب كل relative import في `app.mjs` ويتأكد من 200/JavaScript/nosniff.

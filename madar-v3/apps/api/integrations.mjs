@@ -70,6 +70,11 @@ import {
   importAdminDiagnostic,
   listAdminDiagnostics
 } from '../../src/diagnostics/admin-diagnostics-service.mjs';
+import {
+  changeAdminReleaseStatus,
+  createAdminRelease,
+  listAdminReleases
+} from '../../src/system/release-management-service.mjs';
 
 async function readVerifiedReportPhoto(tx, fileStore, photo) {
   if (!fileStore || typeof fileStore.get !== 'function') {
@@ -165,6 +170,9 @@ export function createV3ApiIntegrations(db, { fileStore = null, transferStagingS
     importAdminDiagnostic: (principal, input) => importAdminDiagnostic(db, principal, input),
     listAdminDiagnostics: (principal, filters) => listAdminDiagnostics(db, principal, filters),
     changeAdminDiagnosticStatus: (principal, diagnosticId, input) => changeAdminDiagnosticStatus(db, principal, diagnosticId, input),
+    listAdminReleases: (principal, filters) => listAdminReleases(db, principal, filters),
+    createAdminRelease: (principal, input) => createAdminRelease(db, principal, input),
+    changeAdminReleaseStatus: (principal, releaseId, input) => changeAdminReleaseStatus(db, principal, releaseId, input),
     getOperationReceipt: (principal, operationId) => getOperationReceipt(db, principal, operationId),
     pullOperationOutcomes: (principal, filters) => pullOperationOutcomes(db, principal, filters),
     listMaintenanceDirectory: (principal, filters) => listMaintenanceDirectory(db, principal, filters),

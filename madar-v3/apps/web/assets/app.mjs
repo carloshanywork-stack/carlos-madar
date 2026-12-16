@@ -37,6 +37,8 @@ const state = {
   adminAuditEntityType: '',
   adminDiagnosticStatus: 'new',
   adminDiagnosticAppCode: 'all',
+  adminReleaseStatus: 'all',
+  adminReleaseAppCode: 'all',
   adminRole: '',
   adminSearch: '',
   reportMonth: new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' }).slice(0, 7),
@@ -1190,14 +1192,15 @@ function formatDuration(start, end) {
 function renderAdminConsole() {
   const content = document.querySelector('.content');
   if (!content) return;
-  content.innerHTML = '<section class="page-heading"><div><p class="eyebrow">إدارة الوصول</p><h1 id="page-title"></h1><p id="page-subtitle"></p></div><button id="create-button" class="button button-primary"><span aria-hidden="true">＋</span> إضافة حساب</button></section><div id="admin-tabs" class="admin-tabs" role="tablist" aria-label="لوحة الإدارة"></div><section id="admin-filters" class="filter-panel" aria-label="تصفية"></section><section id="results" class="table-card" aria-live="polite"></section>';
+  content.innerHTML = '<section class="page-heading"><div><p class="eyebrow">إدارة الوصول</p><h1 id="page-title"></h1><p id="page-subtitle"></p></div><button id="create-button" class="button button-primary"><span aria-hidden="true">＋</span> <span id="create-button-label">إضافة حساب</span></button></section><div id="admin-tabs" class="admin-tabs" role="tablist" aria-label="لوحة الإدارة"></div><section id="admin-filters" class="filter-panel" aria-label="تصفية"></section><section id="results" class="table-card" aria-live="polite"></section>';
   const isUsers = state.adminTab === 'users';
   const isDevices = state.adminTab === 'devices';
   const isConflicts = state.adminTab === 'conflicts';
   const isAudit = state.adminTab === 'audit';
   const isApprovals = state.adminTab === 'approvals';
   const isDiagnostics = state.adminTab === 'diagnostics';
-  const titleText = isUsers ? 'الحسابات' : isDevices ? 'الأجهزة' : isConflicts ? 'تعارضات المزامنة' : isApprovals ? 'اعتمادات العمليات' : isDiagnostics ? 'تقارير التشخيص' : 'سجل النشاط';
+  const isReleases = state.adminTab === 'releases';
+  const titleText = isUsers ? 'الحسابات' : isDevices ? 'الأجهزة' : isConflicts ? 'تعارضات المزامنة' : isApprovals ? 'اعتمادات العمليات' : isDiagnostics ? 'تقارير التشخيص' : isReleases ? 'سجل الإصدارات' : 'سجل النشاط';
   document.querySelector('#page-title').textContent = titleText;
   document.querySelector('#page-subtitle').textContent = isUsers
     ? 'ثلاثة أدوار ثابتة، وربط منفصل بسجل الموظف والتطبيقات المسموحة.'
@@ -1205,16 +1208,23 @@ function renderAdminConsole() {
       : isConflicts ? 'راجع اختلافات التعديلات المتزامنة وسجّل قرارًا وسببًا لكل تعارض.'
         : isApprovals ? 'راجع العمليات المعلّقة ووافق عليها أو ارفضها بسبب موثق.'
           : isDiagnostics ? 'استورد ملفًا منقحًا يدويًا، تابع حالته، وسجّل ملخص الحل في سجل النشاط.'
-            : 'راجع تغييرات MADAR V3 المسجلة مع إخفاء بيانات الدخول وتقليل البيانات الكبيرة.';
+            : isReleases ? 'سجّل حزم الإصدارات وبصماتها وأهداف المنصات، واتحكم في إتاحتها للاختبار فقط.'
+              : 'راجع تغييرات MADAR V3 المسجلة مع إخفاء بيانات الدخول وتقليل البيانات الكبيرة.';
   document.querySelector('#breadcrumbs').innerHTML = 'إدارة النظام <span aria-hidden="true">/</span> <strong>' + titleText + '</strong>';
   const create = document.querySelector('#create-button');
-  create.hidden = !isUsers;
-  create.addEventListener('click', openAdminUserDialog);
+  create.hidden = !(isUsers || isReleases);
+  const createLabel = document.querySelector('#create-button-label');
+  if (createLabel) createLabel.textContent = isReleases ? 'إضافة إصدار' : 'إضافة حساب';
+  create.addEventListener('click', () => {
+    if (isReleases) openAdminReleaseDialog();
+    else openAdminUserDialog();
+  });
   const tabs = document.querySelector('#admin-tabs');
   const tabItems = [['users', 'الحسابات'], ['devices', 'الأجهزة']];
   if (state.profile?.permissionCodes?.includes('conflicts.manage')) tabItems.push(['conflicts', 'التعارضات']);
   if (state.profile?.permissionCodes?.includes('approvals.manage')) tabItems.push(['approvals', 'الاعتمادات']);
   if (state.profile?.permissionCodes?.includes('diagnostics.read')) tabItems.push(['diagnostics', 'تقارير التشخيص']);
+  if (state.profile?.permissionCodes?.includes('devices.manage')) tabItems.push(['releases', 'الإصدارات']);
   if (state.profile?.permissionCodes?.includes('audit.read')) tabItems.push(['audit', 'سجل النشاط']);
   for (const [tab, label] of tabItems) {
     const button = document.createElement('button');
@@ -1299,6 +1309,27 @@ function renderAdminConsole() {
       state.adminDiagnosticAppCode = app.value; state.adminCursor = null; state.adminCursorStack = []; loadAdminRecords();
     });
     renderDiagnosticImportControls(filterPanel);
+  } else if (isReleases) {
+    const statusLabel = document.createElement('label'); statusLabel.className = 'filter-field';
+    const statusCaption = document.createElement('span'); statusCaption.textContent = 'الحالة';
+    const status = document.createElement('select'); status.id = 'admin-release-status'; status.className = 'toolbar-control';
+    status.append(new Option('كل الحالات', 'all'), new Option('مسودة', 'draft'),
+      new Option('متاح للاختبار', 'test_available'), new Option('مسحوب', 'withdrawn'), new Option('مستبدل', 'superseded'));
+    status.value = state.adminReleaseStatus;
+    statusLabel.append(statusCaption, status); filterPanel.append(statusLabel);
+    status.addEventListener('change', () => {
+      state.adminReleaseStatus = status.value; state.adminCursor = null; state.adminCursorStack = []; loadAdminRecords();
+    });
+    const appLabel = document.createElement('label'); appLabel.className = 'filter-field';
+    const appCaption = document.createElement('span'); appCaption.textContent = 'التطبيق';
+    const app = document.createElement('select'); app.id = 'admin-release-app'; app.className = 'toolbar-control';
+    app.append(new Option('كل التطبيقات', 'all'), new Option('الويب', 'web'), new Option('Windows', 'windows'),
+      new Option('MADAR مندوب', 'rep-android'), new Option('MADAR إدارة', 'admin-android'));
+    app.value = state.adminReleaseAppCode;
+    appLabel.append(appCaption, app); filterPanel.append(appLabel);
+    app.addEventListener('change', () => {
+      state.adminReleaseAppCode = app.value; state.adminCursor = null; state.adminCursorStack = []; loadAdminRecords();
+    });
   } else if (isAudit) {
     const entityLabel = document.createElement('label'); entityLabel.className = 'filter-field';
     const entityCaption = document.createElement('span'); entityCaption.textContent = 'نوع السجل';
@@ -1306,7 +1337,7 @@ function renderAdminConsole() {
     entity.append(new Option('كل الأنواع', ''), new Option('ماكينة', 'machine'), new Option('زيارة صيانة', 'maintenance_visit'),
       new Option('كارت صيانة', 'maintenance_card'), new Option('حساب', 'user'), new Option('جهاز', 'device'),
       new Option('ملف', 'file'), new Option('دفعة مالية', 'treasury_entry'), new Option('كشف راتب', 'payroll_run'),
-      new Option('تقرير تشخيص', 'diagnostic'));
+      new Option('تقرير تشخيص', 'diagnostic'), new Option('إصدار', 'release'));
     entity.value = state.adminAuditEntityType;
     entityLabel.append(entityCaption, entity); filterPanel.append(entityLabel);
     entity.addEventListener('change', () => {
@@ -1413,17 +1444,20 @@ async function loadAdminRecords() {
   if (state.adminTab === 'approvals' && state.adminApprovalState !== 'all') query.set('state', state.adminApprovalState);
   if (state.adminTab === 'diagnostics' && state.adminDiagnosticStatus !== 'all') query.set('status', state.adminDiagnosticStatus);
   if (state.adminTab === 'diagnostics' && state.adminDiagnosticAppCode !== 'all') query.set('appCode', state.adminDiagnosticAppCode);
+  if (state.adminTab === 'releases' && state.adminReleaseStatus !== 'all') query.set('status', state.adminReleaseStatus);
+  if (state.adminTab === 'releases' && state.adminReleaseAppCode !== 'all') query.set('appCode', state.adminReleaseAppCode);
   if (state.adminTab === 'audit' && state.adminAuditEntityType) query.set('entityType', state.adminAuditEntityType);
   const path = state.adminTab === 'users' ? '/api/v3/admin/users?'
     : state.adminTab === 'devices' ? '/api/v3/admin/devices?'
       : state.adminTab === 'conflicts' ? '/api/v3/admin/conflicts?'
         : state.adminTab === 'approvals' ? '/api/v3/admin/approvals?'
-          : state.adminTab === 'diagnostics' ? '/api/v3/admin/diagnostics?' : '/api/v3/admin/audit?';
+          : state.adminTab === 'diagnostics' ? '/api/v3/admin/diagnostics?'
+            : state.adminTab === 'releases' ? '/api/v3/admin/releases?' : '/api/v3/admin/audit?';
   try {
     const page = await apiRequest(path + query);
     state.adminPage = { ...page, hasMore: page.hasMore ?? Boolean(page.nextCursor),
       users: page.users ?? [], devices: page.devices ?? [], conflicts: page.conflicts ?? [], approvals: page.approvals ?? [],
-      diagnostics: page.diagnostics ?? [], events: page.events ?? [] };
+      diagnostics: page.diagnostics ?? [], releases: page.releases ?? [], events: page.events ?? [] };
     renderAdminResults();
   } catch (error) {
     results.replaceChildren();
@@ -1442,15 +1476,16 @@ function renderAdminResults() {
   if (!results || !page) return;
   results.replaceChildren();
   const isDiagnostics = state.adminTab === 'diagnostics';
+  const isReleases = state.adminTab === 'releases';
   const items = state.adminTab === 'users' ? page.users : state.adminTab === 'devices' ? page.devices
     : state.adminTab === 'conflicts' ? page.conflicts : state.adminTab === 'approvals' ? page.approvals
-      : isDiagnostics ? page.diagnostics : page.events;
+      : isDiagnostics ? page.diagnostics : isReleases ? page.releases : page.events;
   const head = document.createElement('div'); head.className = 'table-head';
   const heading = document.createElement('div');
   const title = document.createElement('div'); title.className = 'table-title';
   title.textContent = state.adminTab === 'users' ? 'حسابات V3' : state.adminTab === 'devices' ? 'الأجهزة المسجلة'
     : state.adminTab === 'conflicts' ? 'تعارضات المزامنة' : state.adminTab === 'approvals' ? 'اعتمادات العمليات'
-      : isDiagnostics ? 'تقارير التشخيص' : 'سجل نشاط V3';
+      : isDiagnostics ? 'تقارير التشخيص' : isReleases ? 'سجل إصدارات V3' : 'سجل نشاط V3';
   const caption = document.createElement('div'); caption.className = 'table-caption'; caption.textContent = items.length ? 'يعرض ' + items.length + ' سجل في الصفحة' : 'لا توجد سجلات مطابقة.';
   heading.append(title, caption); head.append(heading);
   const badge = document.createElement('span'); badge.className = 'heading-kicker'; badge.innerHTML = '<b>V3</b> صلاحيات خادمية'; head.append(badge);
@@ -1471,6 +1506,10 @@ function renderAdminResults() {
     const list = document.createElement('div'); list.className = 'conflict-list';
     for (const item of items) list.append(renderAdminDiagnosticRow(item));
     results.append(list);
+  } else if (items.length && isReleases) {
+    const list = document.createElement('div'); list.className = 'conflict-list';
+    for (const item of items) list.append(renderAdminReleaseRow(item));
+    results.append(list);
   } else if (items.length) {
     const wrap = document.createElement('div'); wrap.className = 'table-scroll';
     const table = document.createElement('table'); const thead = document.createElement('thead'); const trHead = document.createElement('tr');
@@ -1485,8 +1524,8 @@ function renderAdminResults() {
   } else {
     const empty = document.createElement('div'); empty.className = 'empty-state';
     const inner = document.createElement('div'); const mark = document.createElement('div'); mark.className = 'empty-mark'; mark.textContent = '＋';
-    const title = document.createElement('h3'); title.textContent = state.adminTab === 'users' ? 'مفيش حسابات مطابقة' : state.adminTab === 'devices' ? 'مفيش أجهزة مسجلة' : state.adminTab === 'conflicts' ? 'مفيش تعارضات للحالة دي' : state.adminTab === 'approvals' ? 'مفيش عمليات للحالة دي' : isDiagnostics ? 'مفيش تقارير تشخيص مطابقة' : 'مفيش نشاط مسجل';
-    const message = document.createElement('p'); message.textContent = state.adminTab === 'users' ? 'أنشئ حسابًا واربطه بالدور والتطبيق المسموح.' : state.adminTab === 'devices' ? 'طلبات الأجهزة هتظهر هنا بعد أول محاولة دخول.' : state.adminTab === 'conflicts' ? 'التعارضات الجديدة هتظهر هنا بعد مزامنة عملية متضاربة.' : state.adminTab === 'approvals' ? 'العمليات المحتاجة مراجعة أدمن هتظهر هنا بعد المزامنة.' : isDiagnostics ? 'استورد ملف التشخيص المنقح الذي حفظه التطبيق بعد المراجعة.' : 'الأوامر والتغييرات المسجلة في V3 هتظهر هنا.';
+    const title = document.createElement('h3'); title.textContent = state.adminTab === 'users' ? 'مفيش حسابات مطابقة' : state.adminTab === 'devices' ? 'مفيش أجهزة مسجلة' : state.adminTab === 'conflicts' ? 'مفيش تعارضات للحالة دي' : state.adminTab === 'approvals' ? 'مفيش عمليات للحالة دي' : isDiagnostics ? 'مفيش تقارير تشخيص مطابقة' : isReleases ? 'مفيش إصدارات مطابقة' : 'مفيش نشاط مسجل';
+    const message = document.createElement('p'); message.textContent = state.adminTab === 'users' ? 'أنشئ حسابًا واربطه بالدور والتطبيق المسموح.' : state.adminTab === 'devices' ? 'طلبات الأجهزة هتظهر هنا بعد أول محاولة دخول.' : state.adminTab === 'conflicts' ? 'التعارضات الجديدة هتظهر هنا بعد مزامنة عملية متضاربة.' : state.adminTab === 'approvals' ? 'العمليات المحتاجة مراجعة أدمن هتظهر هنا بعد المزامنة.' : isDiagnostics ? 'استورد ملف التشخيص المنقح الذي حفظه التطبيق بعد المراجعة.' : isReleases ? 'سجّل مسودة إصدار ببصمة الملف وأهداف المنصات قبل إتاحتها للاختبار.' : 'الأوامر والتغييرات المسجلة في V3 هتظهر هنا.';
     inner.append(mark, title, message); empty.append(inner); results.append(empty);
   }
   const pagination = document.createElement('div'); pagination.className = 'pagination';
@@ -1656,6 +1695,127 @@ function renderAdminDiagnosticRow(item) {
   return card;
 }
 
+function renderAdminReleaseRow(release) {
+  const card = document.createElement('article'); card.className = 'conflict-card';
+  const head = document.createElement('div'); head.className = 'conflict-card-head';
+  const appNames = { web: 'الويب', windows: 'Windows', 'rep-android': 'MADAR مندوب', 'admin-android': 'MADAR إدارة' };
+  const statusLabels = { draft: 'مسودة', test_available: 'متاح للاختبار', withdrawn: 'مسحوب', superseded: 'مستبدل' };
+  const title = document.createElement('h3'); title.textContent = `${appNames[release.appCode] ?? release.appCode} · ${release.versionName} (#${release.versionCode})`;
+  const statusBadge = document.createElement('span'); statusBadge.className = 'conflict-state' + (release.status === 'draft' ? ' is-pending' : '');
+  statusBadge.textContent = statusLabels[release.status] ?? release.status;
+  head.append(title, statusBadge); card.append(head);
+  const meta = document.createElement('p'); meta.className = 'conflict-meta';
+  meta.textContent = `مراجعة المصدر: ${release.sourceRevision} · ${release.sourceTreeDirty ? 'شجرة المصدر متسخة' : 'شجرة المصدر نظيفة'} · تاريخ التسجيل: ${new Date(release.createdAt).toLocaleString('ar-EG')}`;
+  card.append(meta);
+  const artifact = document.createElement('p'); artifact.className = 'conflict-meta';
+  artifact.textContent = `بصمة الملف: ${release.artifactSha256}`;
+  card.append(artifact);
+  const signer = document.createElement('p'); signer.className = 'conflict-meta';
+  signer.textContent = release.signerCertificateSha256
+    ? `بصمة شهادة التوقيع: ${release.signerCertificateSha256}`
+    : release.appCode === 'web' ? 'بصمة شهادة التوقيع: غير مطلوبة لتطبيق الويب' : 'بصمة شهادة التوقيع: غير مسجلة (مطلوبة قبل إتاحة الاختبار)';
+  card.append(signer);
+  const releaseTargets = Array.isArray(release.targets) ? release.targets : [];
+  const targets = document.createElement('p'); targets.className = 'conflict-meta';
+  targets.textContent = releaseTargets.length
+    ? 'أهداف المنصات: ' + releaseTargets.map((target) => {
+      const range = [target.minimumVersionCode !== null ? `من ${target.minimumVersionCode}` : null,
+        target.maximumVersionCode !== null ? `إلى ${target.maximumVersionCode}` : null].filter(Boolean).join(' ');
+      return `${target.platform} · مخطط ${target.schemaVersion}${range ? ' · ' + range : ''} · ${target.optionalUpdate ? 'تحديث اختياري' : 'تحديث إلزامي'}`;
+    }).join('، ')
+    : 'أهداف المنصات: غير مسجلة (مطلوبة قبل إتاحة الاختبار)';
+  card.append(targets);
+  const history = document.createElement('button'); history.type = 'button'; history.className = 'button button-quiet';
+  history.textContent = 'عرض سجل التغييرات';
+  history.addEventListener('click', () => {
+    state.adminAuditEntityType = 'release';
+    enterAdminView('audit');
+  });
+  card.append(history);
+  if (state.profile?.permissionCodes?.includes('devices.manage')) {
+    const transitions = release.status === 'draft'
+      ? [['test_available', 'إتاحة للاختبار'], ['withdrawn', 'سحب']]
+      : release.status === 'test_available' ? [['superseded', 'استبدال'], ['withdrawn', 'سحب']] : [];
+    if (transitions.length) {
+      const actions = document.createElement('div'); actions.className = 'row-actions conflict-actions';
+      for (const [nextStatus, label] of transitions) {
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'row-action'; button.textContent = label;
+        button.addEventListener('click', () => openAdminReleaseStatusDialog(release, nextStatus, label));
+        actions.append(button);
+      }
+      card.append(actions);
+    }
+  }
+  return card;
+}
+
+function openAdminReleaseStatusDialog(release, status, label) {
+  const fields = [labelField('سبب نقل الحالة', 'reason', { required: true, full: true, placeholder: 'اكتب سببًا واضحًا يُحفظ في سجل النشاط' })];
+  openDialog(label, fields, async (values) => {
+    await apiRequest('/api/v3/admin/releases/' + encodeURIComponent(release.id) + '/status', {
+      method: 'PATCH',
+      body: JSON.stringify({ expectedStatus: release.status, status, reason: values.reason })
+    });
+  }, label);
+}
+
+function openAdminReleaseDialog() {
+  const appField = labelField('التطبيق', 'appCode', {
+    required: true,
+    options: [
+      { value: 'web', label: 'الويب' },
+      { value: 'windows', label: 'Windows' },
+      { value: 'rep-android', label: 'MADAR مندوب' },
+      { value: 'admin-android', label: 'MADAR إدارة' }
+    ]
+  });
+  const dirtyField = labelField('حالة شجرة المصدر', 'sourceTreeDirty', {
+    required: true,
+    options: [{ value: 'false', label: 'نظيفة' }, { value: 'true', label: 'متسخة' }],
+    value: 'false'
+  });
+  const targetDirty = dirtyField.querySelector('select');
+  targetDirty.value = 'false';
+  const platformField = labelField('منصة هدف الإصدار (اختياري)', 'targetPlatform', {
+    options: [
+      { value: 'windows-x64', label: 'windows-x64' },
+      { value: 'windows-arm64', label: 'windows-arm64' },
+      { value: 'android-arm64-v8a', label: 'android-arm64-v8a' },
+      { value: 'web', label: 'web' }
+    ]
+  });
+  const optionalField = labelField('تحديث اختياري', 'optionalUpdate', { type: 'checkbox', full: true });
+  const fields = [
+    appField,
+    dirtyField,
+    labelField('رقم الإصدار (versionCode)', 'versionCode', { type: 'number', required: true, placeholder: 'مثال 30100' }),
+    labelField('اسم الإصدار (versionName)', 'versionName', { required: true, placeholder: 'مثال 3.1.0' }),
+    labelField('مراجعة المصدر', 'sourceRevision', { required: true, full: true, placeholder: 'مثال 30f1711 أو committish واضح' }),
+    labelField('بصمة ملف الإصدار SHA-256', 'artifactSha256', { required: true, full: true, placeholder: '64 حرفًا صغيرًا' }),
+    labelField('بصمة شهادة التوقيع SHA-256 (اختياري للويب)', 'signerCertificateSha256', { full: true, placeholder: '64 حرفًا صغيرًا' }),
+    platformField,
+    labelField('رقم مخطط البيانات', 'schemaVersion', { type: 'number', value: '1', placeholder: 'مثال 12' }),
+    optionalField
+  ];
+  openDialog('إضافة إصدار جديد', fields, async (values) => {
+    const body = {
+      appCode: values.appCode,
+      versionCode: Number(values.versionCode),
+      versionName: values.versionName.trim(),
+      sourceRevision: values.sourceRevision.trim(),
+      sourceTreeDirty: values.sourceTreeDirty === 'true',
+      artifactSha256: values.artifactSha256.trim(),
+      signerCertificateSha256: values.signerCertificateSha256.trim() || null,
+      targets: values.targetPlatform ? [{
+        platform: values.targetPlatform,
+        schemaVersion: Number(values.schemaVersion),
+        optionalUpdate: Boolean(values.optionalUpdate)
+      }] : []
+    };
+    await apiRequest('/api/v3/admin/releases', { method: 'POST', body: JSON.stringify(body) });
+  }, 'حفظ مسودة الإصدار');
+}
+
 function renderAdminApprovalRow(approval) {
   const card = document.createElement('article'); card.className = 'conflict-card';
   const heading = document.createElement('div'); heading.className = 'conflict-card-head';
@@ -1691,7 +1851,7 @@ function renderAdminAuditEvent(event) {
   const time = document.createElement('time'); time.className = 'conflict-state';
   time.dateTime = event.occurredAt; time.textContent = new Date(event.occurredAt).toLocaleString('ar-EG');
   heading.append(action, time); card.append(heading);
-  const typeLabels = { machine: 'ماكينة', maintenance_visit: 'زيارة صيانة', maintenance_card: 'كارت صيانة', user: 'حساب', device: 'جهاز', file: 'ملف', treasury_entry: 'حركة خزنة', payroll_run: 'كشف راتب' };
+  const typeLabels = { machine: 'ماكينة', maintenance_visit: 'زيارة صيانة', maintenance_card: 'كارت صيانة', user: 'حساب', device: 'جهاز', file: 'ملف', treasury_entry: 'حركة خزنة', payroll_run: 'كشف راتب', diagnostic: 'تقرير تشخيص', release: 'إصدار' };
   const meta = document.createElement('p'); meta.className = 'conflict-meta';
   meta.textContent = `${typeLabels[event.entityType] ?? event.entityType} · ${event.entityId ?? 'بدون كيان'} · حساب ${event.actorId ?? 'غير معروف'} · جهاز ${event.deviceId ?? 'غير معروف'}`;
   card.append(meta);
