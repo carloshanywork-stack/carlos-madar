@@ -212,10 +212,11 @@ test('categorized catalog updates propagate to recorded card and rep inspection 
   const annotatedTexts = await readAllDocxTexts(annotatedDocx.buffer);
   assert.equal(ordinaryTexts.join(' ').includes('ملاحظة زيارة سرية'), false);
   assert.equal(ordinaryTexts.join(' ').includes('ملاحظة بند سرية'), true);
-  assert.equal(ordinaryTexts.join(' ').includes('ملاحظة بطاقة محدثة'), false);
+  assert.equal(ordinaryTexts.join(' ').includes('ملاحظة بطاقة محدثة'), true);
   assert.equal(ordinaryTexts.join(' ').includes('متابعة داخلية الشهر القادم'), false);
   assert.equal(annotatedTexts.join(' ').includes('ملاحظة زيارة سرية'), false);
   assert.equal(annotatedTexts.join(' ').includes('ملاحظة بند سرية'), true);
+  assert.equal(annotatedTexts.join(' ').includes('ملاحظة بطاقة محدثة'), true);
 
   maintenance.deactivateMaintenanceReason(reason.id, admin.id, db);
   const annotatedPptx = await exportModule.buildMaintenancePptxExport({ orderIds: [orderId], includeTechnicalNotes: true }, db);
@@ -225,7 +226,9 @@ test('categorized catalog updates propagate to recorded card and rep inspection 
   assert.equal(pptxTexts.some((text) => text.includes('سبب الإضاءة بعد التعديل')), true, 'Deactivated catalog entries remain visible in historical exports.');
   assert.equal(pptxTexts.some((text) => text.includes('ملاحظة بند سرية')), false);
   assert.equal(pptxTexts.some((text) => /التصنيف:|الإجراء:|الجزء:|بنود الفحص الفني/.test(text)), false);
-  assert.equal(pptxTexts.some((text) => text.includes('ملاحظة زيارة سرية') || text.includes('ملاحظة بطاقة محدثة')), false);
+  assert.equal(pptxTexts.some((text) => text.includes('ملاحظة زيارة سرية')), false);
+  assert.equal(pptxTexts.some((text) => text.includes('2. ملاحظة بطاقة محدثة')), true,
+    'General card notes appear in the PPTX slide header numbered like maintenance reasons.');
   assert.equal(pptxTexts.some((text) => text.includes('متابعة داخلية الشهر القادم')), false);
 
   const longTechnicalNote = 'تفصيل فني طويل '.repeat(45);

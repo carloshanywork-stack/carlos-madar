@@ -1284,10 +1284,10 @@ export default function MaintenanceOrderDetail() {
                 </div>
               </div>
               <Input
-                label="ملاحظة داخلية عامة — لا تظهر في التقرير"
+                label="ملاحظة عامة للماكينة — تظهر في التقرير"
                 value={getCardDraft(card).notes}
-                hint="للتذكيرات أو المعلومات الداخلية. استخدم بند الفحص الفني أعلاه لأي ملاحظة يجب أن تظهر في التقرير."
-                placeholder="اكتب ملاحظة داخلية لهذه الماكينة..."
+                hint="تظهر في تقرير الصيانة مرقّمة ضمن بنود الفحص."
+                placeholder="اكتب ملاحظة عامة لهذه الماكينة..."
                 maxLength={10000}
                 disabled={saving || (order.status === 'archived' && !order.canAssignRepresentatives)}
                 onChange={(event) => updateCardNotesDraft(card, event.target.value)}

@@ -558,8 +558,15 @@ function addArchiveMonthDividerSlide(pptx, month, entries, pageNumber, pageCount
   return slide;
 }
 
+function cardGeneralNoteLines(card) {
+  return String(card?.notes ?? '')
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line && line !== 'غير محدد');
+}
+
 function maintenanceInspectionEntries(card) {
-  return (card.maintenance_lines ?? []).map((line) => {
+  const entries = (card.maintenance_lines ?? []).map((line) => {
     const label = String(line.label ?? '').trim() || String(line.category ?? '').trim() || 'بند فحص';
     const details = [
       line.category && line.category !== label ? `التصنيف: ${line.category}` : '',
@@ -570,6 +577,10 @@ function maintenanceInspectionEntries(card) {
     ].filter(Boolean);
     return { label, note: details.join(' · ') };
   });
+  for (const noteLine of cardGeneralNoteLines(card)) {
+    entries.push({ label: noteLine, note: '' });
+  }
+  return entries;
 }
 
 async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo, primary, secondary, pageNumber, pageCount) {
@@ -613,6 +624,9 @@ async function addMaintenanceCardSlide(pptx, order, card, clientLogo, fixedLogo,
     if (!label || label === 'غير محدد') continue;
     const formatted = maintenanceLineText(label, line);
     if (formatted && !displayReasons.includes(formatted)) displayReasons.push(formatted);
+  }
+  for (const noteLine of cardGeneralNoteLines(card)) {
+    if (!displayReasons.includes(noteLine)) displayReasons.push(noteLine);
   }
   if (displayReasons.length) {
     const fontSize = displayReasons.length === 1 ? 15.5 : (displayReasons.length === 2 ? 12.5 : 11);
@@ -1242,6 +1256,12 @@ export async function buildMaintenanceDocx(orderId, database) {
         String(line.note ?? '').trim() ? `ملاحظة البند: ${String(line.note).trim()}` : '',
       ].filter(Boolean).join(' · ');
       content.push(rtlParagraph(`${label}${details ? ` — ${details}` : ''}`));
+    }
+    const noteLines = cardGeneralNoteLines(card);
+    if (noteLines.length) {
+      noteLines.forEach((noteLine, index) => {
+        content.push(rtlParagraph(`${(card.maintenance_lines?.length ?? 0) + index + 1}. ${noteLine}`));
+      });
     }
     for (const [label, paths] of [['قبل الصيانة', card.before_photos], ['بعد الصيانة', card.after_photos]]) {
       content.push(rtlParagraph(label, { heading: HeadingLevel.HEADING_3 }));

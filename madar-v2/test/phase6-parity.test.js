@@ -415,8 +415,9 @@ test('V2 parity operations cover imports, area maintenance, HR, exports, users, 
   assert.ok(multipleReasonsSlide, 'the machine slide should include both reasons');
   assert.ok(multipleReasonsSlide.includes(`1. ${reasonList.body[0].name}`));
   assert.ok(multipleReasonsSlide.includes(`2. ${reasonList.body[1].name}`));
+  assert.ok(multipleReasonsSlide.includes('3. ملاحظة تُحفظ قبل إعادة التحميل'));
   assert.match(multipleReasonsSlide, /<a:pPr[^>]*rtl="1"/);
-  assert.match(multipleReasonsSlide, /sz="1250"/);
+  assert.match(multipleReasonsSlide, /sz="1100"/);
   assert.doesNotMatch(multipleReasonsSlide, /بنود الفحص الفني|التصنيف:|الإجراء:|الجزء:/);
   const restoreSingleReason = await request(`/api/maintenance/orders/${order.body.id}/cards/${arabicNameCard.id}`, json('PATCH', {
     reasonId: reasonList.body[0].id,
@@ -677,7 +678,7 @@ test('V2 parity operations cover imports, area maintenance, HR, exports, users, 
     .map((name) => readZipEntry(pptx.body, name).then((xml) => xml.toString('utf8'))));
   assert.doesNotMatch(inspectionSlides.join('\n'), /بنود الفحص الفني المسجلة|بنود الفحص الفني|التصنيف:|الإجراء:|الجزء:/,
     'machine slides should show only maintenance reasons in the header without category/action/part blocks');
-  assert.doesNotMatch(inspectionSlides.join('\n'), /ملاحظة تُحفظ قبل إعادة التحميل/);
+  assert.match(inspectionSlides.join('\n'), /[1-9]\. ملاحظة تُحفظ قبل إعادة التحميل/);
   const bulkPptx = await request('/api/maintenance/export/pptx', {
     ...json('POST', {
       orderIds: [order.body.id], reasonId: reasonList.body[0].id, area: 'cairo', groupBy: 'area', showReasonFooter: true,
@@ -728,7 +729,7 @@ test('V2 parity operations cover imports, area maintenance, HR, exports, users, 
   assert.match(docxXml, /مجلدات الرحلة غير المطابقة \(تحتاج مراجعة\)/);
   assert.match(docxXml, /PARITY-PENDING/);
   assert.match(docxXml, /Mystery Side/);
-  assert.doesNotMatch(docxXml, /ملاحظة تُحفظ قبل إعادة التحميل/, 'customer-facing DOCX reports must exclude internal card notes');
+  assert.match(docxXml, /ملاحظة تُحفظ قبل إعادة التحميل/, 'DOCX reports should include general card notes');
   const warehouseExport = await request('/api/warehouse/export.xlsx');
   assert.equal(warehouseExport.response.status, 200);
   assert.equal(warehouseExport.body.subarray(0, 2).toString(), 'PK');
@@ -1066,7 +1067,8 @@ test('maintenance reasons support audited soft deactivation and area analysis ex
   assert.match(reasonDividerSlide, /صفحة 4 من 5/);
   const indexedMachineSlide = (await readZipEntry(queryPptx.body, 'ppt/slides/slide5.xml')).toString('utf8');
   assert.ok(indexedMachineSlide.includes('1. سبب تحليل معدّل'));
-  assert.match(indexedMachineSlide, /sz="1550"/);
+  assert.ok(indexedMachineSlide.includes('2. ملاحظة داخلية لا تظهر في التقرير'));
+  assert.match(indexedMachineSlide, /sz="(1250|1100)"/);
   assert.match(indexedMachineSlide, /<a:pPr[^>]*rtl="1"/);
   assert.match(indexedMachineSlide, /<a:off x="1645920" y="146304"\/><a:ext cx="6035040" cy="777240"\/>/);
   assert.match(indexedMachineSlide, /<a:off x="6071616" y="1234440"\/><a:ext cx="36576" cy="5166360"\/>/);
@@ -1074,7 +1076,6 @@ test('maintenance reasons support audited soft deactivation and area analysis ex
   assert.match(indexedMachineSlide, /After/);
   assert.match(indexedMachineSlide, /Before/);
   assert.doesNotMatch(indexedMachineSlide, /MADAR|رقم الأمر|ماكينة التحليل|الفنيون|ملاحظات فنية|ملاحظات الزيارة|بنود الفحص الفني|التصنيف:|الإجراء:|الجزء:/);
-  assert.doesNotMatch(indexedMachineSlide, /ملاحظة داخلية لا تظهر في التقرير/);
   assert.match(indexedMachineSlide, /صفحة 5 من 5/);
 
   const filteredAnalysis = await request(`/api/maintenance/analysis/areas?from=2026-02-01&to=2026-02-28&reasonId=${reasonId}`);
